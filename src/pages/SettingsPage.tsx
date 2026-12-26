@@ -1,0 +1,382 @@
+import React, { useState } from 'react';
+import {
+  CloudRain,
+  HardDrive,
+  Keyboard,
+  KeyRound,
+  Lock,
+  Moon,
+  Shield,
+  Sun,
+  User,
+} from 'lucide-react';
+import type { AutoLockMinutes, StorageStats, ThemeMode, UserPreferences } from '../types/cloud';
+import { formatBytesBn, formatPercentBn } from '../utils/formatBn';
+import { isValidPinFormat, toAsciiDigits } from '../utils/phoneHelpers';
+import { PWAInstallButton } from '../components/PWAInstallButton';
+
+interface SettingsPageProps {
+  preferences: UserPreferences;
+  stats: StorageStats;
+  storageBackend?: 'b2' | 'local' | 'unconfigured';
+  ambientEnabled: boolean;
+  onToggleAmbient: () => void;
+  onOpenShortcuts: () => void;
+  onUpdateTheme: (theme: ThemeMode) => Promise<void>;
+  onUpdateDisplayName: (name: string) => Promise<void>;
+  onUpdateAiConsent: (consent: boolean) => Promise<void>;
+  onUpdateAutoLock: (minutes: AutoLockMinutes) => Promise<void>;
+  onChangePin: (currentPin: string, newPin: string) => Promise<void>;
+  onLockVault: () => Promise<void>;
+}
+
+const AUTO_LOCK_OPTIONS: Array<{ value: AutoLockMinutes; label: string }> = [
+  { value: 0, label: 'কখনো না' },
+  { value: 5, label: '৫ মিনিট পর' },
+  { value: 15, label: '১৫ মিনিট পর' },
+  { value: 30, label: '৩০ মিনিট পর' },
+];
+
+export const SettingsPage: React.FC<SettingsPageProps> = ({
+  preferences,
+  stats,
+  storageBackend = 'local',
+  ambientEnabled,
+  onToggleAmbient,
+  onOpenShortcuts,
+  onUpdateTheme,
+  onUpdateDisplayName,
+  onUpdateAiConsent,
+  onUpdateAutoLock,
+  onChangePin,
+  onLockVault,
+}) => {
+  const [nameDraft, setNameDraft] = useState(preferences.ownerDisplayName || '');
+  const [savingName, setSavingName] = useState(false);
+
+  const [currentPin, setCurrentPin] = useState('');
+  const [newPin, setNewPin] = useState('');
+  const [confirmPin, setConfirmPin] = useState('');
+  const [pinBusy, setPinBusy] = useState(false);
+  const [pinFeedback, setPinFeedback] = useState<{ tone: 'ok' | 'err'; text: string } | null>(null);
+
+  const handleSaveName = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!nameDraft.trim()) return;
+    setSavingName(true);
+    try {
+      await onUpdateDisplayName(nameDraft.trim());
+    } finally {
+      setSavingName(false);
+    }
+  };
+
+  const handleChangePinSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPinFeedback(null);
+    const cur = toAsciiDigits(currentPin).trim();
+    const nxt = toAsciiDigits(newPin).trim();
+    const cfm = toAsciiDigits(confirmPin).trim();
+
+    if (!isValidPinFormat(cur) || !isValidPinFormat(nxt)) {
+      setPinFeedback({ tone: 'err', text: 'বর্তমান এবং নতুন পিন অবশ্যই ৪ সংখ্যার হতে হবে।' });
+      return;
+    }
+    if (nxt !== cfm) {
+      setPinFeedback({ tone: 'err', text: 'নতুন পিন এবং নিশ্চিত পিন মেলেনি।' });
+      return;
+    }
+    setPinBusy(true);
+    try {
+      await onChangePin(cur, nxt);
+      setCurrentPin('');
+      setNewPin('');
+      setConfirmPin('');
+      setPinFeedback({ tone: 'ok', text: 'নতুন সিকিউরিটি পিন সফলভাবে সংরক্ষিত হয়েছে।' });
+    } catch (err) {
+      setPinFeedback({
+        tone: 'err',
+        text: err instanceof Error ? err.message : 'পিন পরিবর্তন করা যায়নি।',
+      });
+    } finally {
+      setPinBusy(false);
+    }
+  };
+
+  return (
+    <div className="space-y-6 max-w-4xl mx-auto mj-page-enter">
+      <div>
+        <h1 className="text-xl sm:text-2xl font-semibold">সেটিংস</h1>
+        <p className="text-sm text-[var(--mj-text-muted)]">
+          প্রোফাইল, সিকিউরিটি পিন, অটো-লক, থিম ও ব্যক্তিগত ভল্টের নিয়ন্ত্রণ।
+        </p>
+      </div>
+
+      {/* Profile */}
+      <section className="rounded-xl border border-[var(--mj-border)] bg-[var(--mj-surface)] p-5 space-y-4">
+        <div className="flex items-center gap-2 text-sm font-semibold">
+          <User className="w-4 h-4 text-[var(--mj-primary)]" />
+          <h2>মালিকের প্রোফাইল</h2>
+        </div>
+        <form onSubmit={(e) => void handleSaveName(e)} className="space-y-3">
+          <div className="max-w-md space-y-1.5">
+            <label htmlFor="owner-name-field" className="text-xs text-[var(--mj-text-muted)]">
+              প্রদর্শনের নাম
+            </label>
+            <input
+              id="owner-name-field"
+              type="text"
+              value={nameDraft}
+              onChange={(e) => setNameDraft(e.target.value)}
+              maxLength={120}
+              className="w-full rounded-lg border border-[var(--mj-border)] bg-[var(--mj-bg)] px-3 py-2 text-sm outline-none focus:border-[var(--mj-primary)]"
+            />
+          </div>
+          <button
+            type="submit"
+            disabled={savingName}
+            className="px-4 py-2 rounded-lg bg-[var(--mj-primary)] text-[var(--mj-primary-fg)] text-sm font-semibold hover:opacity-90 disabled:opacity-60 cursor-pointer"
+          >
+            {savingName ? 'সংরক্ষণ হচ্ছে…' : 'নাম সংরক্ষণ করুন'}
+          </button>
+        </form>
+      </section>
+
+      {/* Change Security PIN */}
+      <section className="rounded-xl border border-[var(--mj-border)] bg-[var(--mj-surface)] p-5 space-y-4">
+        <div className="flex items-center gap-2 text-sm font-semibold">
+          <KeyRound className="w-4 h-4 text-[var(--mj-primary)]" />
+          <h2>সিকিউরিটি পিন পরিবর্তন</h2>
+        </div>
+        <form onSubmit={(e) => void handleChangePinSubmit(e)} className="space-y-3">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="space-y-1">
+              <label htmlFor="pin-current" className="text-xs text-[var(--mj-text-muted)]">
+                বর্তমান পিন
+              </label>
+              <input
+                id="pin-current"
+                type="password"
+                inputMode="numeric"
+                maxLength={4}
+                value={currentPin}
+                onChange={(e) => setCurrentPin(toAsciiDigits(e.target.value).replace(/\D/g, '').slice(0, 4))}
+                placeholder="••••"
+                className="w-full rounded-lg border border-[var(--mj-border)] bg-[var(--mj-bg)] px-3 py-2 text-sm font-mono tracking-widest outline-none focus:border-[var(--mj-primary)]"
+              />
+            </div>
+            <div className="space-y-1">
+              <label htmlFor="pin-new" className="text-xs text-[var(--mj-text-muted)]">
+                নতুন ৪ সংখ্যার পিন
+              </label>
+              <input
+                id="pin-new"
+                type="password"
+                inputMode="numeric"
+                maxLength={4}
+                value={newPin}
+                onChange={(e) => setNewPin(toAsciiDigits(e.target.value).replace(/\D/g, '').slice(0, 4))}
+                placeholder="••••"
+                className="w-full rounded-lg border border-[var(--mj-border)] bg-[var(--mj-bg)] px-3 py-2 text-sm font-mono tracking-widest outline-none focus:border-[var(--mj-primary)]"
+              />
+            </div>
+            <div className="space-y-1">
+              <label htmlFor="pin-confirm" className="text-xs text-[var(--mj-text-muted)]">
+                নতুন পিন নিশ্চিত করুন
+              </label>
+              <input
+                id="pin-confirm"
+                type="password"
+                inputMode="numeric"
+                maxLength={4}
+                value={confirmPin}
+                onChange={(e) => setConfirmPin(toAsciiDigits(e.target.value).replace(/\D/g, '').slice(0, 4))}
+                placeholder="••••"
+                className="w-full rounded-lg border border-[var(--mj-border)] bg-[var(--mj-bg)] px-3 py-2 text-sm font-mono tracking-widest outline-none focus:border-[var(--mj-primary)]"
+              />
+            </div>
+          </div>
+
+          {pinFeedback && (
+            <div
+              role="alert"
+              className={`rounded-lg border px-3 py-2 text-xs ${
+                pinFeedback.tone === 'ok'
+                  ? 'border-[var(--mj-secondary)]/40 bg-[var(--mj-secondary)]/10 text-[var(--mj-secondary)]'
+                  : 'border-[var(--mj-danger)]/40 bg-[var(--mj-danger)]/10 text-[var(--mj-danger)]'
+              }`}
+            >
+              {pinFeedback.text}
+            </div>
+          )}
+
+          <button
+            type="submit"
+            disabled={pinBusy}
+            className="px-4 py-2 rounded-lg border border-[var(--mj-border)] bg-[var(--mj-elevated)] text-sm font-medium hover:border-[var(--mj-primary)] disabled:opacity-60 cursor-pointer"
+          >
+            {pinBusy ? 'পরিবর্তন হচ্ছে…' : 'পিন পরিবর্তন করুন'}
+          </button>
+        </form>
+      </section>
+
+      {/* Theme & Atmosphere */}
+      <section className="rounded-xl border border-[var(--mj-border)] bg-[var(--mj-surface)] p-5 space-y-4">
+        <h2 className="text-sm font-semibold">রঙের থিম ও পরিবেশ</h2>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <button
+            type="button"
+            onClick={() => void onUpdateTheme('dark')}
+            className={`flex items-center gap-3 p-4 rounded-xl border text-left transition cursor-pointer ${
+              preferences.theme === 'dark'
+                ? 'border-[var(--mj-primary)] bg-[var(--mj-primary)]/10'
+                : 'border-[var(--mj-border)] hover:bg-[var(--mj-elevated)]'
+            }`}
+          >
+            <Moon className="w-5 h-5 text-[var(--mj-primary)] shrink-0" />
+            <div>
+              <div className="text-sm font-medium">মেঘরাত</div>
+              <div className="text-xs text-[var(--mj-text-muted)]">শান্ত গাঢ় নীল রাতের থিম</div>
+            </div>
+          </button>
+          <button
+            type="button"
+            onClick={() => void onUpdateTheme('light')}
+            className={`flex items-center gap-3 p-4 rounded-xl border text-left transition cursor-pointer ${
+              preferences.theme === 'light'
+                ? 'border-[var(--mj-primary)] bg-[var(--mj-primary)]/10'
+                : 'border-[var(--mj-border)] hover:bg-[var(--mj-elevated)]'
+            }`}
+          >
+            <Sun className="w-5 h-5 text-[var(--mj-accent)] shrink-0" />
+            <div>
+              <div className="text-sm font-medium">কাগজবেলা</div>
+              <div className="text-xs text-[var(--mj-text-muted)]">হালকা কাগজের স্নিগ্ধ থিম</div>
+            </div>
+          </button>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-[var(--mj-border)]/70">
+          <button
+            type="button"
+            onClick={onToggleAmbient}
+            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg border border-[var(--mj-border)] bg-[var(--mj-elevated)] text-xs font-medium hover:border-[var(--mj-secondary)] cursor-pointer"
+          >
+            <CloudRain className={`w-4 h-4 ${ambientEnabled ? 'text-[var(--mj-secondary)]' : 'text-[var(--mj-text-muted)]'}`} />
+            <span>বৃষ্টি ও মেঘের অ্যানিমেশন: {ambientEnabled ? 'চালু' : 'বন্ধ'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenShortcuts}
+            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg border border-[var(--mj-border)] bg-[var(--mj-elevated)] text-xs font-medium hover:border-[var(--mj-primary)] cursor-pointer"
+          >
+            <Keyboard className="w-4 h-4 text-[var(--mj-primary)]" />
+            <span>কিবোর্ড শর্টকাট দেখুন (?)</span>
+          </button>
+        </div>
+      </section>
+
+      {/* Auto-Lock & Privacy */}
+      <section className="rounded-xl border border-[var(--mj-border)] bg-[var(--mj-surface)] p-5 space-y-4">
+        <div className="flex items-center gap-2 text-sm font-semibold">
+          <Shield className="w-4 h-4 text-[var(--mj-primary)]" />
+          <h2>অটো-লক ও গোপনীয়তা</h2>
+        </div>
+
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div className="space-y-0.5">
+            <div className="text-sm font-medium">স্বয়ংক্রিয় ভল্ট লক</div>
+            <p className="text-xs text-[var(--mj-text-muted)]">
+              নির্দিষ্ট সময় কোনো কাজ না করলে ভল্টটি আবার পিন পর্দায় লক হয়ে যাবে।
+            </p>
+          </div>
+          <select
+            aria-label="অটো-লক সময়"
+            value={preferences.autoLockMinutes ?? 15}
+            onChange={(e) => void onUpdateAutoLock(Number(e.target.value) as AutoLockMinutes)}
+            className="rounded-lg border border-[var(--mj-border)] bg-[var(--mj-bg)] px-3 py-2 text-sm outline-none focus:border-[var(--mj-primary)] shrink-0"
+          >
+            {AUTO_LOCK_OPTIONS.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <label className="flex items-start justify-between gap-4 pt-3 border-t border-[var(--mj-border)]/70 cursor-pointer">
+          <div className="space-y-1">
+            <div className="text-sm font-medium">ঐচ্ছিক AI খোঁজের অনুমতি</div>
+            <p className="text-xs text-[var(--mj-text-muted)] leading-relaxed">
+              চালু থাকলে আপনি স্পষ্টভাবে বোতাম চাপলেই কেবল ফাইলের নাম, ট্যাগ ও বিবরণ AI খোঁজে পাঠানো হবে। ফাইলের ভেতরের মূল বিষয়বস্তু কখনোই পাঠানো হয় না।
+            </p>
+          </div>
+          <input
+            type="checkbox"
+            checked={preferences.aiSearchConsent}
+            onChange={(e) => void onUpdateAiConsent(e.target.checked)}
+            className="mt-1 h-4 w-4 accent-[var(--mj-primary)] cursor-pointer"
+          />
+        </label>
+
+        <div className="pt-2">
+          <PWAInstallButton variant="settings" />
+        </div>
+      </section>
+
+      {/* Vault Storage Summary */}
+      <section className="rounded-xl border border-[var(--mj-border)] bg-[var(--mj-surface)] p-5 space-y-2.5">
+        <div className="flex items-center gap-2 text-sm font-semibold">
+          <HardDrive className="w-4 h-4 text-[var(--mj-secondary)]" />
+          <h2>স্টোরেজ সারসংক্ষেপ</h2>
+        </div>
+        <div className="text-xs text-[var(--mj-text-muted)] tabular-nums space-y-1">
+          <div>
+            ব্যবহৃত জায়গা: {formatBytesBn(stats.usedBytes)} / {formatBytesBn(stats.quotaBytes)} ({formatPercentBn(stats.usagePercent)})
+          </div>
+          <div>
+            খালি জায়গা: {formatBytesBn(stats.availableBytes)}
+          </div>
+          <div className="pt-1 flex items-center gap-2">
+            <span
+              className={`w-2 h-2 rounded-full shrink-0 ${
+                storageBackend === 'b2'
+                  ? 'bg-[var(--mj-secondary)]'
+                  : storageBackend === 'unconfigured'
+                  ? 'bg-[var(--mj-danger)]'
+                  : 'bg-[var(--mj-accent)]'
+              }`}
+              aria-hidden="true"
+            />
+            <span>
+              {storageBackend === 'b2'
+                ? 'সংরক্ষণের জায়গা: Backblaze B2 ক্লাউড (স্থায়ী ও নিরাপদ)'
+                : storageBackend === 'unconfigured'
+                ? 'সংরক্ষণের জায়গা: Backblaze B2 এখনো যুক্ত করা হয়নি'
+                : 'সংরক্ষণের জায়গা: অস্থায়ী প্রিভিউ স্টোরেজ (ডিপ্লয়ের সময় Backblaze B2 যুক্ত করুন)'}
+            </span>
+          </div>
+        </div>
+        <div className="h-2 w-full rounded-full bg-[var(--mj-bg)] overflow-hidden">
+          <div
+            className="h-full rounded-full bg-[var(--mj-primary)] mj-progress-shimmer transition-all"
+            style={{ width: `${Math.min(100, stats.usagePercent)}%` }}
+          />
+        </div>
+      </section>
+
+      {/* Lock Vault */}
+      <div className="pt-2">
+        <button
+          type="button"
+          onClick={() => void onLockVault()}
+          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg border border-[var(--mj-danger)]/40 text-[var(--mj-danger)] text-sm font-medium hover:bg-[var(--mj-danger)]/10 transition cursor-pointer"
+        >
+          <Lock className="w-4 h-4" />
+          <span>ভল্ট লক করুন</span>
+        </button>
+      </div>
+    </div>
+  );
+};

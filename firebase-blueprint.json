@@ -1,0 +1,122 @@
+{
+  "entities": {
+    "Folder": {
+      "title": "Folder",
+      "description": "Personal nested folder (খোপ) owned by the single owner.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "description": { "type": "string", "maxLength": 400 },
+        "color": { "type": "string", "enum": ["indigo", "teal", "amber", "rose", "slate", "emerald", "violet"] },
+        "icon": { "type": "string", "enum": ["folder", "book", "image", "film", "music", "archive", "briefcase", "heart", "star", "code"] },
+        "parentId": { "type": "string", "maxLength": 128 },
+        "starred": { "type": "boolean" },
+        "trashed": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "name", "color", "icon", "parentId", "starred", "trashed", "createdAt", "updatedAt"]
+    },
+    "FileItem": {
+      "title": "FileItem",
+      "description": "Metadata record for a file stored remotely in cloud object storage.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 255 },
+        "originalName": { "type": "string", "minLength": 1, "maxLength": 255 },
+        "storagePath": { "type": "string", "minLength": 1, "maxLength": 512 },
+        "downloadUrl": { "type": "string", "maxLength": 2048 },
+        "mimeType": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "extension": { "type": "string", "maxLength": 24 },
+        "category": { "type": "string", "enum": ["image", "video", "document", "audio", "archive", "other"] },
+        "size": { "type": "integer" },
+        "folderId": { "type": "string", "maxLength": 128 },
+        "starred": { "type": "boolean" },
+        "trashed": { "type": "boolean" },
+        "tags": { "type": "array" },
+        "description": { "type": "string", "maxLength": 600 },
+        "checksum": { "type": "string", "maxLength": 128 },
+        "width": { "type": "integer" },
+        "height": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "trashedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "name", "originalName", "storagePath", "mimeType", "extension", "category", "size", "folderId", "starred", "trashed", "tags", "createdAt", "updatedAt"]
+    },
+    "ActivityLog": {
+      "title": "ActivityLog",
+      "description": "Audit timeline event for file and folder actions.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "action": { "type": "string", "enum": ["upload", "rename", "move", "download", "star", "unstar", "delete", "restore", "permanent_delete", "folder_create", "folder_rename", "folder_delete"] },
+        "targetName": { "type": "string", "minLength": 1, "maxLength": 255 },
+        "targetId": { "type": "string", "maxLength": 128 },
+        "targetType": { "type": "string", "enum": ["file", "folder"] },
+        "details": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "action", "targetName", "targetType", "createdAt"]
+    },
+    "UserPreferences": {
+      "title": "UserPreferences",
+      "description": "Owner UI and storage preferences persisted across devices.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "theme": { "type": "string", "enum": ["dark", "light"] },
+        "defaultView": { "type": "string", "enum": ["grid", "list"] },
+        "storageQuotaBytes": { "type": "integer" },
+        "aiSearchConsent": { "type": "boolean" },
+        "ownerDisplayName": { "type": "string", "maxLength": 120 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "theme", "defaultView", "storageQuotaBytes", "aiSearchConsent", "updatedAt"]
+    },
+    "DeviceSession": {
+      "title": "DeviceSession",
+      "description": "Active browser or device session metadata for the owner.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "deviceLabel": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "deviceType": { "type": "string", "enum": ["desktop", "mobile", "tablet"] },
+        "browser": { "type": "string", "maxLength": 80 },
+        "os": { "type": "string", "maxLength": 80 },
+        "revoked": { "type": "boolean" },
+        "lastSeenAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "deviceLabel", "deviceType", "browser", "os", "revoked", "lastSeenAt", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{ownerId}/folders/{folderId}": {
+      "schema": { "$ref": "#/entities/Folder" },
+      "description": "Nested folders owned by the single owner."
+    },
+    "/users/{ownerId}/files/{fileId}": {
+      "schema": { "$ref": "#/entities/FileItem" },
+      "description": "Remote file metadata records owned by the single owner."
+    },
+    "/users/{ownerId}/activities/{activityId}": {
+      "schema": { "$ref": "#/entities/ActivityLog" },
+      "description": "Audit timeline of file and folder actions."
+    },
+    "/users/{ownerId}/preferences/{prefId}": {
+      "schema": { "$ref": "#/entities/UserPreferences" },
+      "description": "Owner UI and privacy preferences (doc ID 'settings')."
+    },
+    "/users/{ownerId}/devices/{deviceId}": {
+      "schema": { "$ref": "#/entities/DeviceSession" },
+      "description": "Active owner device sessions for review and revocation."
+    }
+  }
+}

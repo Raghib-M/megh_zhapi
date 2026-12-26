@@ -1,0 +1,217 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net — default deny all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    // Single-owner strict allowlist with verified email enforcement
+    function isVerifiedOwner() {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && request.auth.token.email == 'raghib.rm2008@gmail.com';
+    }
+
+    function isOwnerPath(ownerId) {
+      return isVerifiedOwner() && request.auth.uid == ownerId;
+    }
+
+    function isValidOptionalString(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isValidOptionalInt(data, field, minVal, maxVal) {
+      return !(field in data) || (data[field] is int && data[field] >= minVal && data[field] <= maxVal);
+    }
+
+    // Entity validation blueprints
+    function isValidFolder(data, ownerId, folderId) {
+      return data.keys().hasAll(['id', 'ownerId', 'name', 'color', 'icon', 'parentId', 'starred', 'trashed', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'name', 'description', 'color', 'icon', 'parentId', 'starred', 'trashed', 'createdAt', 'updatedAt'])
+        && data.id == folderId
+        && data.ownerId == ownerId
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && isValidOptionalString(data, 'description', 400)
+        && data.color in ['indigo', 'teal', 'amber', 'rose', 'slate', 'emerald', 'violet']
+        && data.icon in ['folder', 'book', 'image', 'film', 'music', 'archive', 'briefcase', 'heart', 'star', 'code']
+        && data.parentId is string && data.parentId.size() <= 128
+        && data.starred is bool
+        && data.trashed is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFileItem(data, ownerId, fileId) {
+      return data.keys().hasAll(['id', 'ownerId', 'name', 'originalName', 'storagePath', 'mimeType', 'extension', 'category', 'size', 'folderId', 'starred', 'trashed', 'tags', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'name', 'originalName', 'storagePath', 'downloadUrl', 'mimeType', 'extension', 'category', 'size', 'folderId', 'starred', 'trashed', 'tags', 'description', 'checksum', 'width', 'height', 'createdAt', 'updatedAt', 'trashedAt'])
+        && data.id == fileId
+        && data.ownerId == ownerId
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 255
+        && data.originalName is string && data.originalName.size() >= 1 && data.originalName.size() <= 255
+        && data.storagePath is string && data.storagePath.size() >= 1 && data.storagePath.size() <= 512
+        && isValidOptionalString(data, 'downloadUrl', 2048)
+        && data.mimeType is string && data.mimeType.size() >= 1 && data.mimeType.size() <= 128
+        && data.extension is string && data.extension.size() <= 24
+        && data.category in ['image', 'video', 'document', 'audio', 'archive', 'other']
+        && data.size is int && data.size >= 0 && data.size <= 5368709120
+        && data.folderId is string && data.folderId.size() <= 128
+        && data.starred is bool
+        && data.trashed is bool
+        && data.tags is list && data.tags.size() <= 12
+        && (data.tags.size() == 0 || (data.tags[0] is string && data.tags[0].size() <= 40))
+        && isValidOptionalString(data, 'description', 600)
+        && isValidOptionalString(data, 'checksum', 128)
+        && isValidOptionalInt(data, 'width', 0, 50000)
+        && isValidOptionalInt(data, 'height', 0, 50000)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && (!('trashedAt' in data) || data.trashedAt is timestamp || data.trashedAt == null);
+    }
+
+    function isValidActivity(data, ownerId, activityId) {
+      return data.keys().hasAll(['id', 'ownerId', 'action', 'targetName', 'targetType', 'createdAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'action', 'targetName', 'targetId', 'targetType', 'details', 'createdAt'])
+        && data.id == activityId
+        && data.ownerId == ownerId
+        && data.action in ['upload', 'rename', 'move', 'download', 'star', 'unstar', 'delete', 'restore', 'permanent_delete', 'folder_create', 'folder_rename', 'folder_delete']
+        && data.targetName is string && data.targetName.size() >= 1 && data.targetName.size() <= 255
+        && isValidOptionalString(data, 'targetId', 128)
+        && data.targetType in ['file', 'folder']
+        && isValidOptionalString(data, 'details', 300)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidPreferences(data, ownerId) {
+      return data.keys().hasAll(['ownerId', 'theme', 'defaultView', 'storageQuotaBytes', 'aiSearchConsent', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'theme', 'defaultView', 'storageQuotaBytes', 'aiSearchConsent', 'ownerDisplayName', 'updatedAt'])
+        && data.ownerId == ownerId
+        && data.theme in ['dark', 'light']
+        && data.defaultView in ['grid', 'list']
+        && data.storageQuotaBytes is int && data.storageQuotaBytes >= 104857600 && data.storageQuotaBytes <= 1099511627776
+        && data.aiSearchConsent is bool
+        && isValidOptionalString(data, 'ownerDisplayName', 120)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDeviceSession(data, ownerId, deviceId) {
+      return data.keys().hasAll(['id', 'ownerId', 'deviceLabel', 'deviceType', 'browser', 'os', 'revoked', 'lastSeenAt', 'createdAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'deviceLabel', 'deviceType', 'browser', 'os', 'revoked', 'lastSeenAt', 'createdAt'])
+        && data.id == deviceId
+        && data.ownerId == ownerId
+        && data.deviceLabel is string && data.deviceLabel.size() >= 1 && data.deviceLabel.size() <= 120
+        && data.deviceType in ['desktop', 'mobile', 'tablet']
+        && data.browser is string && data.browser.size() <= 80
+        && data.os is string && data.os.size() <= 80
+        && data.revoked is bool
+        && data.lastSeenAt is timestamp
+        && data.createdAt is timestamp;
+    }
+
+    // Folders (খোপ)
+    match /users/{ownerId}/folders/{folderId} {
+      allow get: if isValidId(ownerId) && isValidId(folderId) && isOwnerPath(ownerId);
+      allow list: if isOwnerPath(ownerId) && resource.data.ownerId == request.auth.uid;
+      allow create: if isValidId(ownerId) && isValidId(folderId)
+        && isOwnerPath(ownerId)
+        && isValidFolder(incoming(), ownerId, folderId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(ownerId) && isValidId(folderId)
+        && isOwnerPath(ownerId)
+        && isValidFolder(incoming(), ownerId, folderId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'color', 'icon', 'parentId', 'starred', 'trashed', 'updatedAt']);
+      allow delete: if isValidId(ownerId) && isValidId(folderId) && isOwnerPath(ownerId);
+    }
+
+    // Files (আমার ঝাঁপি metadata)
+    match /users/{ownerId}/files/{fileId} {
+      allow get: if isValidId(ownerId) && isValidId(fileId) && isOwnerPath(ownerId);
+      allow list: if isOwnerPath(ownerId) && resource.data.ownerId == request.auth.uid;
+      allow create: if isValidId(ownerId) && isValidId(fileId)
+        && isOwnerPath(ownerId)
+        && isValidFileItem(incoming(), ownerId, fileId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(ownerId) && isValidId(fileId)
+        && isOwnerPath(ownerId)
+        && isValidFileItem(incoming(), ownerId, fileId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().storagePath == existing().storagePath
+        && incoming().originalName == existing().originalName
+        && incoming().size == existing().size
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'folderId', 'starred', 'trashed', 'trashedAt', 'tags', 'description', 'downloadUrl', 'updatedAt']);
+      allow delete: if isValidId(ownerId) && isValidId(fileId) && isOwnerPath(ownerId);
+    }
+
+    // Activity timeline (কাজের ইতিহাস)
+    match /users/{ownerId}/activities/{activityId} {
+      allow get: if isValidId(ownerId) && isValidId(activityId) && isOwnerPath(ownerId);
+      allow list: if isOwnerPath(ownerId) && resource.data.ownerId == request.auth.uid;
+      allow create: if isValidId(ownerId) && isValidId(activityId)
+        && isOwnerPath(ownerId)
+        && isValidActivity(incoming(), ownerId, activityId)
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(ownerId) && isValidId(activityId) && isOwnerPath(ownerId);
+    }
+
+    // User preferences (সেটিংস)
+    match /users/{ownerId}/preferences/{prefId} {
+      allow get: if isValidId(ownerId) && isValidId(prefId) && prefId == 'settings' && isOwnerPath(ownerId);
+      allow list: if false;
+      allow create: if isValidId(ownerId) && prefId == 'settings'
+        && isOwnerPath(ownerId)
+        && isValidPreferences(incoming(), ownerId)
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(ownerId) && prefId == 'settings'
+        && isOwnerPath(ownerId)
+        && isValidPreferences(incoming(), ownerId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['theme', 'defaultView', 'storageQuotaBytes', 'aiSearchConsent', 'ownerDisplayName', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // Device sessions (আমার ডিভাইস)
+    match /users/{ownerId}/devices/{deviceId} {
+      allow get: if isValidId(ownerId) && isValidId(deviceId) && isOwnerPath(ownerId);
+      allow list: if isOwnerPath(ownerId) && resource.data.ownerId == request.auth.uid;
+      allow create: if isValidId(ownerId) && isValidId(deviceId)
+        && isOwnerPath(ownerId)
+        && isValidDeviceSession(incoming(), ownerId, deviceId)
+        && incoming().createdAt == request.time
+        && incoming().lastSeenAt == request.time;
+      allow update: if isValidId(ownerId) && isValidId(deviceId)
+        && isOwnerPath(ownerId)
+        && isValidDeviceSession(incoming(), ownerId, deviceId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().lastSeenAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['deviceLabel', 'browser', 'os', 'revoked', 'lastSeenAt']);
+      allow delete: if isValidId(ownerId) && isValidId(deviceId) && isOwnerPath(ownerId);
+    }
+  }
+}

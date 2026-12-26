@@ -1,0 +1,752 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --font-sans: 'Hind Siliguri', 'Noto Sans Bengali', system-ui, -apple-system, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+
+    /* কাগজবেলা — Light Theme */
+    --mj-bg: #F5F6F2;
+    --mj-sidebar: #ECEEE8;
+    --mj-surface: #FFFFFF;
+    --mj-elevated: #F8F9F6;
+    --mj-border: #DCE0D8;
+    --mj-text: #202A39;
+    --mj-text-muted: #5A677B;
+    --mj-primary: #4F68CE;
+    --mj-primary-hover: #4058B8;
+    --mj-primary-fg: #FFFFFF;
+    --mj-secondary: #1E9E8E;
+    --mj-accent: #C7922E;
+    --mj-danger: #C94444;
+  }
+
+  .dark {
+    /* মেঘরাত — Dark Theme (MONSOON DIGITAL) */
+    --mj-bg: #0C1220;
+    --mj-sidebar: #101827;
+    --mj-surface: #172337;
+    --mj-elevated: #1D2C43;
+    --mj-border: #293851;
+    --mj-text: #EEF2FA;
+    --mj-text-muted: #94A4BE;
+    --mj-primary: #91A8FF;
+    --mj-primary-hover: #A6B8FF;
+    --mj-primary-fg: #0C1220;
+    --mj-secondary: #62D6C5;
+    --mj-accent: #EBC77C;
+    --mj-danger: #F07676;
+  }
+
+  html {
+    font-family: var(--font-sans);
+    background-color: var(--mj-bg);
+    color: var(--mj-text);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background-color: var(--mj-bg);
+    color: var(--mj-text);
+    transition: background-color 320ms cubic-bezier(0.16, 1, 0.3, 1), color 260ms ease;
+  }
+
+  button, a, input, select, textarea {
+    font-family: inherit;
+  }
+
+  /* Subtle Monsoon Digital scrollbars */
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: color-mix(in srgb, var(--mj-border) 85%, transparent);
+    border-radius: 999px;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: color-mix(in srgb, var(--mj-primary) 55%, var(--mj-border));
+  }
+}
+
+/* Tactile subtle monsoon grid surface */
+.mj-canvas-texture {
+  background-image: radial-gradient(color-mix(in srgb, var(--mj-border) 48%, transparent) 1px, transparent 1px);
+  background-size: 28px 28px;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.text-balance {
+  text-wrap: balance;
+}
+
+/* ============================================================
+   MONSOON DIGITAL MOTION SYSTEM — lively, tactile, GPU-smooth
+   ============================================================ */
+
+@keyframes mjFadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes mjPageEnter {
+  from {
+    opacity: 0;
+    transform: translateY(12px) scale(0.992);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes mjStaggerIn {
+  from {
+    opacity: 0;
+    transform: translateY(12px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes mjModalPop {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes mjBackdropFade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes mjMenuPop {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes mjToastSlide {
+  from {
+    opacity: 0;
+    transform: translateX(36px) scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+}
+
+@keyframes mjToastTimer {
+  from { transform: scaleX(1); }
+  to { transform: scaleX(0); }
+}
+
+@keyframes mjSlideUp {
+  from {
+    opacity: 0;
+    transform: translateY(18px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes mjFloatSlow {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-6px);
+  }
+}
+
+@keyframes mjCloudCanopyHover {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-2.6px);
+  }
+}
+
+@keyframes mjClaspGlint {
+  0%, 72%, 100% { opacity: 1; transform: scale(1); }
+  84% { opacity: 0.72; transform: scale(1.06); }
+}
+
+@keyframes mjDropPulse {
+  0% {
+    transform: translateY(0) scale(0.6);
+    opacity: 0;
+  }
+  25% { opacity: 0.9; }
+  100% {
+    transform: translateY(10px) scale(1);
+    opacity: 0;
+  }
+}
+
+@keyframes mjCloudDriftRight {
+  0% { transform: translateX(-18vw); }
+  100% { transform: translateX(118vw); }
+}
+
+@keyframes mjCloudDriftLeft {
+  0% { transform: translateX(118vw); }
+  100% { transform: translateX(-22vw); }
+}
+
+@keyframes mjRainFall {
+  0% {
+    transform: translate3d(0, -14vh, 0) rotate(13deg);
+    opacity: 0;
+  }
+  12% {
+    opacity: var(--mj-rain-opacity, 0.25);
+  }
+  88% {
+    opacity: var(--mj-rain-opacity, 0.25);
+  }
+  100% {
+    transform: translate3d(-16vw, 114vh, 0) rotate(13deg);
+    opacity: 0;
+  }
+}
+
+@keyframes mjMoteFloat {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(0.75);
+    opacity: 0.18;
+  }
+  50% {
+    transform: translate3d(var(--mj-mote-x, 12px), var(--mj-mote-y, -24px), 0) scale(1.25);
+    opacity: 0.85;
+  }
+}
+
+@keyframes mjRippleExpand {
+  0% {
+    transform: scale(0.6);
+    opacity: 0.55;
+  }
+  100% {
+    transform: scale(2.4);
+    opacity: 0;
+  }
+}
+
+@keyframes mjDropzoneRipple {
+  0% {
+    transform: scale(0.82);
+    opacity: 0.55;
+  }
+  100% {
+    transform: scale(1.18);
+    opacity: 0;
+  }
+}
+
+@keyframes mjStarPop {
+  0% { transform: scale(1); }
+  32% { transform: scale(1.48) rotate(-14deg); }
+  68% { transform: scale(0.88) rotate(8deg); }
+  100% { transform: scale(1) rotate(0deg); }
+}
+
+@keyframes mjBurstRay {
+  0% {
+    transform: scale(0.45);
+    opacity: 0.95;
+  }
+  100% {
+    transform: scale(1.9);
+    opacity: 0;
+  }
+}
+
+@keyframes mjShimmerSweep {
+  0% { transform: translateX(-120%) skewX(-18deg); }
+  100% { transform: translateX(240%) skewX(-18deg); }
+}
+
+@keyframes mjProgressStripes {
+  0% { background-position: 0 0; }
+  100% { background-position: 32px 0; }
+}
+
+@keyframes mjIconBob {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-4px); }
+}
+
+@keyframes mjOrbitSlow {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+@keyframes mjDashFlow {
+  to { stroke-dashoffset: -40; }
+}
+
+@keyframes mjNodeBreathe {
+  0%, 100% { transform: scale(1); opacity: 0.14; }
+  50% { transform: scale(1.22); opacity: 0.34; }
+}
+
+@keyframes mjCheckPop {
+  0% { transform: scale(0.3) rotate(-18deg); opacity: 0; }
+  65% { transform: scale(1.22) rotate(6deg); opacity: 1; }
+  100% { transform: scale(1) rotate(0deg); opacity: 1; }
+}
+
+@keyframes mjSkyGlow {
+  0%, 100% { opacity: 0.4; }
+  50% { opacity: 0.78; }
+}
+
+@keyframes mjBreatheRing {
+  0%, 100% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--mj-primary) 26%, transparent);
+  }
+  50% {
+    box-shadow: 0 0 0 8px color-mix(in srgb, var(--mj-primary) 0%, transparent);
+  }
+}
+
+/* Utility classes */
+.mj-fade-in {
+  animation: mjFadeIn 280ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.mj-page-enter {
+  animation: mjPageEnter 340ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.mj-stagger-item {
+  animation: mjStaggerIn 360ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation-delay: var(--mj-delay, 0ms);
+}
+
+.mj-modal-in {
+  animation: mjModalPop 260ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.mj-backdrop-in {
+  animation: mjBackdropFade 200ms ease-out both;
+}
+
+.mj-menu-pop {
+  transform-origin: bottom right;
+  animation: mjMenuPop 180ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.mj-toast-slide {
+  animation: mjToastSlide 320ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.mj-toast-timer {
+  transform-origin: left center;
+  animation: mjToastTimer 4500ms linear forwards;
+}
+
+.mj-slide-up {
+  animation: mjSlideUp 260ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.mj-float-slow {
+  animation: mjFloatSlow 4.2s ease-in-out infinite;
+}
+
+.mj-icon-bob {
+  animation: mjIconBob 2.2s ease-in-out infinite;
+}
+
+.mj-star-pop {
+  animation: mjStarPop 420ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.mj-star-burst {
+  animation: mjBurstRay 480ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.mj-check-pop {
+  animation: mjCheckPop 360ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.mj-ripple-ring {
+  animation: mjRippleExpand 2.8s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+
+.mj-dropzone-ripple {
+  animation: mjDropzoneRipple 680ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.mj-sky-glow {
+  animation: mjSkyGlow 7s ease-in-out infinite;
+}
+
+.mj-fab-breathe {
+  animation: mjBreatheRing 2.8s ease-in-out infinite;
+}
+
+/* Tactile card lift with subtle hover sheen */
+.mj-card-lively {
+  position: relative;
+  overflow: hidden;
+  transition: transform 220ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 220ms ease,
+    background-color 220ms ease,
+    box-shadow 260ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.mj-card-lively:hover {
+  transform: translateY(-3px);
+  box-shadow: 0 12px 28px -12px color-mix(in srgb, var(--mj-primary) 28%, rgba(0, 0, 0, 0.28));
+}
+
+.mj-card-lively:active {
+  transform: translateY(-1px) scale(0.99);
+}
+
+/* Specular sheen sweep for hero CTAs & featured cards */
+.mj-btn-sheen {
+  position: relative;
+  overflow: hidden;
+  transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1), opacity 180ms ease, box-shadow 220ms ease;
+}
+
+.mj-btn-sheen::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 48%;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    rgba(255, 255, 255, 0.26),
+    transparent
+  );
+  transform: translateX(-140%) skewX(-18deg);
+  pointer-events: none;
+}
+
+.mj-btn-sheen:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 8px 20px -8px color-mix(in srgb, var(--mj-primary) 55%, transparent);
+}
+
+.mj-btn-sheen:hover::after {
+  animation: mjShimmerSweep 680ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.mj-btn-sheen:active {
+  transform: translateY(0) scale(0.975);
+}
+
+/* Tactile folder icon tilt on group hover */
+.mj-folder-tilt {
+  transition: transform 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.group:hover .mj-folder-tilt,
+button:hover > .mj-folder-tilt {
+  transform: translateY(-2px) rotate(-6deg) scale(1.07);
+}
+
+/* Animated striped shimmer progress bar */
+.mj-progress-shimmer {
+  background-image: linear-gradient(
+    -45deg,
+    rgba(255, 255, 255, 0.2) 25%,
+    transparent 25%,
+    transparent 50%,
+    rgba(255, 255, 255, 0.2) 50%,
+    rgba(255, 255, 255, 0.2) 75%,
+    transparent 75%,
+    transparent
+  );
+  background-size: 32px 32px;
+  animation: mjProgressStripes 0.9s linear infinite;
+}
+
+/* Animated logo canopy + raindrop micro accents */
+.mj-logo-canopy {
+  transform-origin: center bottom;
+  transition: transform 320ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.mj-logo-alive .mj-logo-canopy,
+.group:hover .mj-logo-canopy {
+  animation: mjCloudCanopyHover 2.8s ease-in-out infinite;
+}
+
+.mj-logo-clasp {
+  transform-origin: center;
+}
+
+.mj-logo-alive .mj-logo-clasp {
+  animation: mjClaspGlint 4s ease-in-out infinite;
+}
+
+.mj-logo-drop {
+  opacity: 0;
+}
+
+.mj-logo-alive .mj-logo-drop-1 {
+  animation: mjDropPulse 2.2s ease-in-out infinite 0s;
+}
+
+.mj-logo-alive .mj-logo-drop-2 {
+  animation: mjDropPulse 2.2s ease-in-out infinite 0.7s;
+}
+
+.mj-logo-alive .mj-logo-drop-3 {
+  animation: mjDropPulse 2.2s ease-in-out infinite 1.4s;
+}
+
+/* Ambient monsoon sky particles */
+.mj-cloud-drift-1 {
+  animation: mjCloudDriftRight 62s linear infinite;
+}
+.mj-cloud-drift-2 {
+  animation: mjCloudDriftLeft 78s linear infinite;
+}
+.mj-cloud-drift-3 {
+  animation: mjCloudDriftRight 94s linear infinite;
+}
+
+.mj-raindrop {
+  animation: mjRainFall var(--mj-rain-dur, 1.3s) linear infinite;
+  animation-delay: var(--mj-rain-delay, 0s);
+}
+
+.mj-mote {
+  animation: mjMoteFloat var(--mj-mote-dur, 7s) ease-in-out infinite;
+  animation-delay: var(--mj-mote-delay, 0s);
+}
+
+/* Constellation energy lines & breathing halos */
+.mj-constellation-edge {
+  stroke-dasharray: 5 5;
+  animation: mjDashFlow 3.4s linear infinite;
+}
+
+.mj-constellation-orbit {
+  transform-origin: 500px 310px;
+  animation: mjOrbitSlow 120s linear infinite;
+}
+
+.mj-node-halo {
+  transform-origin: center;
+  animation: mjNodeBreathe 4.2s ease-in-out infinite;
+}
+
+/* Theme toggle smooth morph */
+.mj-theme-icon {
+  transition: transform 360ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+button:hover .mj-theme-icon {
+  transform: rotate(22deg) scale(1.12);
+}
+
+/* Nav item sliding hover */
+.mj-nav-item {
+  position: relative;
+  transition: background-color 180ms ease, color 180ms ease, transform 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.mj-nav-item:hover {
+  transform: translateX(3px);
+}
+
+.mj-nav-item:active {
+  transform: translateX(1px) scale(0.985);
+}
+
+/* Animated text & PIN Vault motion */
+@keyframes mjTextShimmer {
+  0% { background-position: 0% 50%; }
+  100% { background-position: 200% 50%; }
+}
+
+@keyframes mjWordRise {
+  from {
+    opacity: 0;
+    transform: translateY(12px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes mjCursorBlink {
+  0%, 49% { opacity: 1; }
+  50%, 100% { opacity: 0; }
+}
+
+@keyframes mjCharWave {
+  0%, 100% { transform: translateY(0px); }
+  50% { transform: translateY(-3px); }
+}
+
+@keyframes mjPinDotPop {
+  0% { transform: scale(0.5); opacity: 0.4; }
+  65% { transform: scale(1.28); opacity: 1; }
+  100% { transform: scale(1); opacity: 1; }
+}
+
+@keyframes mjShake {
+  0%, 100% { transform: translateX(0); }
+  16% { transform: translateX(-8px); }
+  33% { transform: translateX(8px); }
+  50% { transform: translateX(-6px); }
+  66% { transform: translateX(6px); }
+  83% { transform: translateX(-2px); }
+}
+
+@keyframes mjUnlockBurst {
+  0% {
+    transform: scale(0.96);
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--mj-secondary) 55%, transparent);
+  }
+  60% {
+    transform: scale(1.015);
+    box-shadow: 0 0 0 18px color-mix(in srgb, var(--mj-secondary) 0%, transparent);
+  }
+  100% {
+    transform: scale(1);
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--mj-secondary) 0%, transparent);
+  }
+}
+
+.mj-text-shimmer {
+  background-image: linear-gradient(
+    90deg,
+    var(--mj-text) 0%,
+    var(--mj-primary) 34%,
+    var(--mj-secondary) 58%,
+    var(--mj-accent) 78%,
+    var(--mj-text) 100%
+  );
+  background-size: 220% auto;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: mjTextShimmer 7s linear infinite;
+}
+
+.mj-word-rise {
+  display: inline-block;
+  animation: mjWordRise 460ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation-delay: var(--mj-word-delay, 0ms);
+}
+
+.mj-cursor-blink {
+  animation: mjCursorBlink 0.9s step-end infinite;
+}
+
+.mj-char-wave {
+  display: inline-block;
+  animation: mjCharWave 2.6s ease-in-out infinite;
+  animation-delay: var(--mj-wave-delay, 0ms);
+}
+
+.mj-pin-dot-pop {
+  animation: mjPinDotPop 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.mj-shake {
+  animation: mjShake 420ms cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
+}
+
+.mj-unlock-burst {
+  animation: mjUnlockBurst 520ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mj-fade-in,
+  .mj-page-enter,
+  .mj-stagger-item,
+  .mj-modal-in,
+  .mj-backdrop-in,
+  .mj-menu-pop,
+  .mj-toast-slide,
+  .mj-toast-timer,
+  .mj-slide-up,
+  .mj-float-slow,
+  .mj-icon-bob,
+  .mj-star-pop,
+  .mj-star-burst,
+  .mj-check-pop,
+  .mj-ripple-ring,
+  .mj-dropzone-ripple,
+  .mj-sky-glow,
+  .mj-fab-breathe,
+  .mj-progress-shimmer,
+  .mj-cloud-drift-1,
+  .mj-cloud-drift-2,
+  .mj-cloud-drift-3,
+  .mj-raindrop,
+  .mj-mote,
+  .mj-constellation-edge,
+  .mj-constellation-orbit,
+  .mj-node-halo,
+  .mj-text-shimmer,
+  .mj-word-rise,
+  .mj-cursor-blink,
+  .mj-char-wave,
+  .mj-pin-dot-pop,
+  .mj-shake,
+  .mj-unlock-burst,
+  .mj-logo-alive .mj-logo-canopy,
+  .mj-logo-alive .mj-logo-clasp,
+  .mj-logo-alive .mj-logo-drop-1,
+  .mj-logo-alive .mj-logo-drop-2,
+  .mj-logo-alive .mj-logo-drop-3 {
+    animation: none !important;
+  }
+
+  .mj-text-shimmer {
+    background-image: none !important;
+    color: var(--mj-text) !important;
+    -webkit-text-fill-color: var(--mj-text) !important;
+  }
+
+  .mj-card-lively:hover,
+  .mj-btn-sheen:hover,
+  .mj-nav-item:hover {
+    transform: none !important;
+  }
+}

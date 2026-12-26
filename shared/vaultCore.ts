@@ -1,0 +1,415 @@
+/**
+ * Pure Web Standards vault domain types, PBKDF2 PIN hashing, HMAC Bearer tokens,
+ * and sanitization helpers shared between server.ts (Express) and
+ * functions/api/[[path]].ts (Cloudflare Pages Functions).
+ */
+
+export const DEFAULT_QUOTA_BYTES = 10 * 1024 * 1024 * 1024; // 10 GB (Backblaze B2 free tier)
+export const MAX_UPLOAD_BYTES_NODE = 100 * 1024 * 1024; // 100 MB on Express
+export const MAX_UPLOAD_BYTES_EDGE = 90 * 1024 * 1024; // 90 MB safe ceiling on Cloudflare free Workers
+export const SESSION_TTL_MS = 1000 * 60 * 60 * 12; // 12 hours
+export const MAX_PIN_FAILS = 5;
+export const PIN_LOCK_DURATION_MS = 15 * 60 * 1000;
+export const B2_DB_KEY = '_meghjhanpi/vault-db.json';
+export const B2_FILES_PREFIX = 'files/';
+
+const TEXT_ENCODER = new TextEncoder();
+const TEXT_DECODER = new TextDecoder();
+const PBKDF2_ITERATIONS = 100_000;
+
+export interface StoredFolder {
+  id: string;
+  ownerId: string;
+  name: string;
+  description?: string;
+  color: string;
+  icon: string;
+  parentId: string;
+  starred: boolean;
+  trashed: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface StoredFileItem {
+  id: string;
+  ownerId: string;
+  name: string;
+  originalName: string;
+  storagePath: string;
+  mimeType: string;
+  extension: string;
+  category: string;
+  size: number;
+  folderId: string;
+  starred: boolean;
+  trashed: boolean;
+  tags: string[];
+  description?: string;
+  checksum?: string;
+  width?: number;
+  height?: number;
+  createdAt: string;
+  updatedAt: string;
+  trashedAt?: string | null;
+}
+
+export interface StoredQuickNote {
+  id: string;
+  ownerId: string;
+  title: string;
+  content: string;
+  color: string;
+  pinned: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface StoredActivity {
+  id: string;
+  ownerId: string;
+  action: string;
+  targetName: string;
+  targetId?: string;
+  targetType: 'file' | 'folder' | 'note' | 'security';
+  details?: string;
+  createdAt: string;
+}
+
+export interface StoredDevice {
+  id: string;
+  ownerId: string;
+  deviceLabel: string;
+  deviceType: 'desktop' | 'mobile' | 'tablet';
+  browser: string;
+  os: string;
+  revoked: boolean;
+  lastSeenAt: string;
+  createdAt: string;
+}
+
+export interface StoredPreferences {
+  ownerId: string;
+  theme: 'dark' | 'light';
+  defaultView: 'grid' | 'list';
+  storageQuotaBytes: number;
+  aiSearchConsent: boolean;
+  autoLockMinutes: 0 | 5 | 15 | 30;
+  ownerDisplayName: string;
+  updatedAt: string;
+}
+
+export interface PinLockState {
+  fails: number;
+  lockedUntil: number;
+}
+
+export interface VaultDb {
+  pinHash?: string;
+  revokedNonces?: string[];
+  lockout?: PinLockState;
+  folders: StoredFolder[];
+  files: StoredFileItem[];
+  notes: StoredQuickNote[];
+  activities: StoredActivity[];
+  devices: StoredDevice[];
+  preferences: StoredPreferences;
+}
+
+export interface TokenPayload {
+  sub: 'owner';
+  devId?: string;
+  exp: number;
+  nonce: string;
+}
+
+export const STARTER_FOLDER_DEFS = [
+  { name: 'ব্যক্তিগত', description: 'নিজের প্রয়োজনীয় ফাইল ও তথ্য', color: 'indigo', icon: 'heart' },
+  { name: 'ছবি ও স্মৃতি', description: 'প্রিয় মুহূর্ত ও অ্যালবাম', color: 'teal', icon: 'image' },
+  { name: 'গুরুত্বপূর্ণ ডকুমেন্ট', description: 'PDF, সার্টিফিকেট ও কাগজপত্র', color: 'amber', icon: 'briefcase' },
+  { name: 'পড়াশোনা ও নোট', description: 'লেকচার শিট, বই ও খসড়া', color: 'emerald', icon: 'book' },
+] as const;
+
+export const ALLOWED_FOLDER_COLORS = ['indigo', 'teal', 'amber', 'rose', 'slate', 'emerald', 'violet'];
+export const ALLOWED_FOLDER_ICONS = ['folder', 'book', 'image', 'film', 'music', 'archive', 'briefcase', 'heart', 'star', 'code'];
+export const ALLOWED_NOTE_COLORS = ['indigo', 'teal', 'amber', 'rose', 'emerald', 'slate'];
+export const ACTIVE_UNSAFE_EXTENSIONS = ['svg', 'html', 'htm', 'xhtml', 'xml'];
+
+export function createEmptyVaultDb(quotaBytes = DEFAULT_QUOTA_BYTES): VaultDb {
+  return {
+    folders: [],
+    files: [],
+    notes: [],
+    activities: [],
+    devices: [],
+    revokedNonces: [],
+    preferences: {
+      ownerId: 'owner',
+      theme: 'dark',
+      defaultView: 'grid',
+      storageQuotaBytes: quotaBytes,
+      aiSearchConsent: false,
+      autoLockMinutes: 15,
+      ownerDisplayName: 'মালিক',
+      updatedAt: new Date().toISOString(),
+    },
+  };
+}
+
+export function normalizeVaultDb(parsed: Partial<VaultDb> | null | undefined, quotaBytes = DEFAULT_QUOTA_BYTES): VaultDb {
+  const empty = createEmptyVaultDb(quotaBytes);
+  if (!parsed || typeof parsed !== 'object') return empty;
+  return {
+    ...empty,
+    ...parsed,
+    folders: Array.isArray(parsed.folders) ? parsed.folders : [],
+    files: Array.isArray(parsed.files) ? parsed.files : [],
+    notes: Array.isArray(parsed.notes) ? parsed.notes : [],
+    activities: Array.isArray(parsed.activities) ? parsed.activities : [],
+    devices: Array.isArray(parsed.devices) ? parsed.devices : [],
+    revokedNonces: Array.isArray(parsed.revokedNonces) ? parsed.revokedNonces.slice(-100) : [],
+    preferences: {
+      ...empty.preferences,
+      ...(parsed.preferences || {}),
+      storageQuotaBytes: quotaBytes,
+    },
+  };
+}
+
+function bytesToHex(bytes: Uint8Array): string {
+  let out = '';
+  for (let i = 0; i < bytes.length; i++) {
+    out += bytes[i].toString(16).padStart(2, '0');
+  }
+  return out;
+}
+
+function hexToBytes(hex: string): Uint8Array | null {
+  if (!hex || hex.length % 2 !== 0 || !/^[0-9a-f]+$/i.test(hex)) return null;
+  const out = new Uint8Array(hex.length / 2);
+  for (let i = 0; i < out.length; i++) {
+    out[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  }
+  return out;
+}
+
+function timingSafeEqualBytes(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) {
+    diff |= a[i] ^ b[i];
+  }
+  return diff === 0;
+}
+
+function toBase64Url(bytes: Uint8Array): string {
+  let binary = '';
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function fromBase64Url(str: string): Uint8Array | null {
+  try {
+    const padded = str.replace(/-/g, '+').replace(/_/g, '/');
+    const padLen = (4 - (padded.length % 4)) % 4;
+    const binary = atob(padded + '='.repeat(padLen));
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return bytes;
+  } catch {
+    return null;
+  }
+}
+
+export function randomHex(byteCount: number): string {
+  const bytes = new Uint8Array(byteCount);
+  crypto.getRandomValues(bytes);
+  return bytesToHex(bytes);
+}
+
+export function generateId(prefix: string): string {
+  return `${prefix}_${Date.now().toString(36)}_${randomHex(5)}`;
+}
+
+export async function computeSha256Hex(data: Uint8Array): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', data as BufferSource);
+  return bytesToHex(new Uint8Array(digest));
+}
+
+export async function hashPinWeb(pin: string, saltHex?: string): Promise<string> {
+  const salt = saltHex ? hexToBytes(saltHex) : crypto.getRandomValues(new Uint8Array(16));
+  if (!salt) throw new Error('Invalid salt');
+  const keyMaterial = await crypto.subtle.importKey(
+    'raw',
+    TEXT_ENCODER.encode(pin) as BufferSource,
+    'PBKDF2',
+    false,
+    ['deriveBits']
+  );
+  const bits = await crypto.subtle.deriveBits(
+    { name: 'PBKDF2', hash: 'SHA-256', salt: salt as BufferSource, iterations: PBKDF2_ITERATIONS },
+    keyMaterial,
+    256
+  );
+  return `pbkdf2$${bytesToHex(salt)}$${bytesToHex(new Uint8Array(bits))}`;
+}
+
+export async function verifyPinWeb(pin: string, stored: string): Promise<boolean> {
+  const parts = stored.split('$');
+  if (parts.length !== 3 || parts[0] !== 'pbkdf2') return false;
+  const [, saltHex, expectedHex] = parts;
+  const expected = hexToBytes(expectedHex);
+  const salt = hexToBytes(saltHex);
+  if (!salt || !expected) return false;
+  try {
+    const keyMaterial = await crypto.subtle.importKey(
+      'raw',
+      TEXT_ENCODER.encode(pin) as BufferSource,
+      'PBKDF2',
+      false,
+      ['deriveBits']
+    );
+    const bits = await crypto.subtle.deriveBits(
+      { name: 'PBKDF2', hash: 'SHA-256', salt: salt as BufferSource, iterations: PBKDF2_ITERATIONS },
+      keyMaterial,
+      256
+    );
+    return timingSafeEqualBytes(new Uint8Array(bits), expected);
+  } catch {
+    return false;
+  }
+}
+
+export async function deriveSigningSecretHex(env: {
+  SESSION_SECRET?: string;
+  B2_APPLICATION_KEY?: string;
+}): Promise<string> {
+  if (env.SESSION_SECRET && env.SESSION_SECRET.trim()) {
+    return env.SESSION_SECRET.trim();
+  }
+  if (env.B2_APPLICATION_KEY && env.B2_APPLICATION_KEY.trim()) {
+    const digest = await crypto.subtle.digest(
+      'SHA-256',
+      TEXT_ENCODER.encode(`meghjhanpi-session-v1:${env.B2_APPLICATION_KEY.trim()}`) as BufferSource
+    );
+    return bytesToHex(new Uint8Array(digest));
+  }
+  return randomHex(32);
+}
+
+async function importHmacKey(secret: string): Promise<CryptoKey> {
+  return crypto.subtle.importKey(
+    'raw',
+    TEXT_ENCODER.encode(secret) as BufferSource,
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign']
+  );
+}
+
+export async function signTokenWeb(payload: TokenPayload, secret: string): Promise<string> {
+  const encoded = toBase64Url(TEXT_ENCODER.encode(JSON.stringify(payload)));
+  const key = await importHmacKey(secret);
+  const sig = await crypto.subtle.sign('HMAC', key, TEXT_ENCODER.encode(encoded) as BufferSource);
+  return `${encoded}.${toBase64Url(new Uint8Array(sig))}`;
+}
+
+export async function verifyTokenWeb(
+  token: string,
+  secret: string,
+  db?: VaultDb
+): Promise<TokenPayload | null> {
+  const parts = token.split('.');
+  if (parts.length !== 2) return null;
+  const [encoded, sigB64] = parts;
+  if (!encoded || !sigB64) return null;
+  const providedSig = fromBase64Url(sigB64);
+  if (!providedSig) return null;
+
+  try {
+    const key = await importHmacKey(secret);
+    const expectedSig = new Uint8Array(
+      await crypto.subtle.sign('HMAC', key, TEXT_ENCODER.encode(encoded) as BufferSource)
+    );
+    if (!timingSafeEqualBytes(providedSig, expectedSig)) return null;
+
+    const payloadBytes = fromBase64Url(encoded);
+    if (!payloadBytes) return null;
+    const payload = JSON.parse(TEXT_DECODER.decode(payloadBytes)) as TokenPayload;
+    if (!payload || payload.sub !== 'owner' || typeof payload.exp !== 'number') return null;
+    if (Date.now() > payload.exp) return null;
+    if (db?.revokedNonces?.includes(payload.nonce)) return null;
+    if (payload.devId && db) {
+      const device = db.devices.find((d) => d.id === payload.devId);
+      if (device?.revoked) return null;
+    }
+    return payload;
+  } catch {
+    return null;
+  }
+}
+
+export function sanitizeId(raw: string): string | null {
+  if (typeof raw !== 'string') return null;
+  if (!/^[a-zA-Z0-9_-]{1,128}$/.test(raw)) return null;
+  return raw;
+}
+
+export function safeFileName(raw: string): string {
+  const base = raw
+    .replace(/[/\\:*?"<>|\x00-\x1f]/g, '_')
+    .replace(/\.\.+/g, '.')
+    .trim()
+    .slice(0, 140);
+  return base || 'file';
+}
+
+export function getExt(name: string): string {
+  const idx = name.lastIndexOf('.');
+  if (idx <= 0 || idx === name.length - 1) return '';
+  return name.slice(idx + 1).toLowerCase().slice(0, 24);
+}
+
+export function classifyExt(mime: string, ext: string): string {
+  const m = mime.toLowerCase();
+  const e = ext.toLowerCase();
+  if (m.startsWith('image/') || ['jpg', 'jpeg', 'png', 'gif', 'webp', 'svg', 'bmp', 'heic', 'avif'].includes(e)) return 'image';
+  if (m.startsWith('video/') || ['mp4', 'webm', 'mov', 'mkv', 'avi', 'm4v'].includes(e)) return 'video';
+  if (m.startsWith('audio/') || ['mp3', 'wav', 'ogg', 'm4a', 'flac', 'aac'].includes(e)) return 'audio';
+  if (['zip', 'rar', '7z', 'tar', 'gz', 'bz2'].includes(e)) return 'archive';
+  if (
+    m.includes('pdf') ||
+    m.startsWith('text/') ||
+    ['pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'txt', 'md', 'csv', 'json', 'xml'].includes(e)
+  ) return 'document';
+  return 'other';
+}
+
+export function appendActivityToDb(
+  db: VaultDb,
+  entry: {
+    action: string;
+    targetName: string;
+    targetId?: string;
+    targetType: 'file' | 'folder' | 'note' | 'security';
+    details?: string;
+  }
+): void {
+  db.activities.unshift({
+    id: generateId('act'),
+    ownerId: 'owner',
+    action: entry.action,
+    targetName: entry.targetName.slice(0, 255),
+    targetId: entry.targetId?.slice(0, 128),
+    targetType: entry.targetType,
+    details: entry.details?.slice(0, 300),
+    createdAt: new Date().toISOString(),
+  });
+  if (db.activities.length > 250) {
+    db.activities = db.activities.slice(0, 250);
+  }
+}

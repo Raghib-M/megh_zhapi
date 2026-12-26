@@ -1,0 +1,8 @@
+{
+  "name": "Remix মেঘঝাঁপি",
+  "description": "আমার ফাইল, আমার নিজের আকাশ। — একক মালিকের জন্য আধুনিক, নিরাপদ ও ব্যক্তিগত ক্লাউড স্টোরেজ।",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
