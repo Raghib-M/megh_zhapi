@@ -157,11 +157,16 @@ async function apiJson<T>(
   if (options.body !== undefined) {
     headers['Content-Type'] = 'application/json';
   }
-  const res = await fetch(url, {
-    method: options.method || 'GET',
-    headers,
-    body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
-  });
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      method: options.method || 'GET',
+      headers,
+      body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+    });
+  } catch {
+    throw new Error('সার্ভারের সাথে সংযোগ করা যায়নি। ইন্টারনেট সংযোগ যাচাই করে আবার চেষ্টা করুন।');
+  }
 
   let data: Record<string, unknown> = {};
   try {
@@ -174,7 +179,20 @@ async function apiJson<T>(
     throw new UnauthorizedError(typeof data.error === 'string' ? data.error : undefined);
   }
   if (!res.ok) {
-    throw new Error(typeof data.error === 'string' ? data.error : 'সার্ভারের সাথে যোগাযোগ করা যায়নি।');
+    if (typeof data.error === 'string' && data.error.trim()) {
+      throw new Error(data.error);
+    }
+    if (res.status === 404 || res.status === 405) {
+      throw new Error(
+        `এই ঠিকানায় সার্ভার API চালু নেই (HTTP ${res.status})। অনুগ্রহ করে মূল Cloudflare Pages লিংকটি ব্যবহার করুন।`
+      );
+    }
+    if (res.status >= 500) {
+      throw new Error(
+        `সার্ভারে সাময়িক ত্রুটি হয়েছে (HTTP ${res.status})। Backblaze B2 সেটিংস ও ডিপ্লয়মেন্ট যাচাই করুন।`
+      );
+    }
+    throw new Error('সার্ভারের সাথে যোগাযোগ করা যায়নি।');
   }
   return data as T;
 }

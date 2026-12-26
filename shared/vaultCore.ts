@@ -15,7 +15,7 @@ export const B2_FILES_PREFIX = 'files/';
 
 const TEXT_ENCODER = new TextEncoder();
 const TEXT_DECODER = new TextDecoder();
-const PBKDF2_ITERATIONS = 100_000;
+const PBKDF2_ITERATIONS = 25_000;
 
 export interface StoredFolder {
   id: string;
@@ -240,6 +240,12 @@ export async function computeSha256Hex(data: Uint8Array): Promise<string> {
   return bytesToHex(new Uint8Array(digest));
 }
 
+export async function timingSafeEqualPin(candidate: string, expected: string): Promise<boolean> {
+  const a = new Uint8Array(await crypto.subtle.digest('SHA-256', TEXT_ENCODER.encode(`mj-pin:${candidate}`) as BufferSource));
+  const b = new Uint8Array(await crypto.subtle.digest('SHA-256', TEXT_ENCODER.encode(`mj-pin:${expected}`) as BufferSource));
+  return timingSafeEqualBytes(a, b);
+}
+
 export async function hashPinWeb(pin: string, saltHex?: string): Promise<string> {
   const salt = saltHex ? hexToBytes(saltHex) : crypto.getRandomValues(new Uint8Array(16));
   if (!salt) throw new Error('Invalid salt');
@@ -255,13 +261,24 @@ export async function hashPinWeb(pin: string, saltHex?: string): Promise<string>
     keyMaterial,
     256
   );
-  return `pbkdf2$${bytesToHex(salt)}$${bytesToHex(new Uint8Array(bits))}`;
+  return `pbkdf2$${PBKDF2_ITERATIONS}$${bytesToHex(salt)}$${bytesToHex(new Uint8Array(bits))}`;
 }
 
 export async function verifyPinWeb(pin: string, stored: string): Promise<boolean> {
   const parts = stored.split('$');
-  if (parts.length !== 3 || parts[0] !== 'pbkdf2') return false;
-  const [, saltHex, expectedHex] = parts;
+  let iterations = 100_000;
+  let saltHex = '';
+  let expectedHex = '';
+  if (parts.length === 4 && parts[0] === 'pbkdf2') {
+    iterations = Number(parts[1]) || PBKDF2_ITERATIONS;
+    saltHex = parts[2];
+    expectedHex = parts[3];
+  } else if (parts.length === 3 && parts[0] === 'pbkdf2') {
+    saltHex = parts[1];
+    expectedHex = parts[2];
+  } else {
+    return false;
+  }
   const expected = hexToBytes(expectedHex);
   const salt = hexToBytes(saltHex);
   if (!salt || !expected) return false;
@@ -274,7 +291,7 @@ export async function verifyPinWeb(pin: string, stored: string): Promise<boolean
       ['deriveBits']
     );
     const bits = await crypto.subtle.deriveBits(
-      { name: 'PBKDF2', hash: 'SHA-256', salt: salt as BufferSource, iterations: PBKDF2_ITERATIONS },
+      { name: 'PBKDF2', hash: 'SHA-256', salt: salt as BufferSource, iterations },
       keyMaterial,
       256
     );

@@ -378,16 +378,16 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                       type="button"
                       onClick={() => handleDigit(key)}
                       aria-label={isClear ? 'পিন মুছে ফেলুন' : isDel ? 'একটি সংখ্যা মুছুন' : `সংখ্যা ${toBengaliDigits(key)}`}
-                      className={`h-11 rounded-xl border text-sm font-medium transition-all duration-150 active:scale-95 cursor-pointer flex items-center justify-center ${
+                      className={`h-12 rounded-xl border transition-all duration-150 active:scale-95 cursor-pointer flex items-center justify-center ${
                         isClear || isDel
-                          ? 'border-[var(--mj-border)] bg-[var(--mj-elevated)]/70 text-[var(--mj-text-muted)] hover:text-[var(--mj-text)] hover:border-[var(--mj-primary)]/40'
-                          : 'border-[var(--mj-border)] bg-[var(--mj-elevated)] text-[var(--mj-text)] text-base tabular-nums hover:border-[var(--mj-primary)]/60 hover:bg-[var(--mj-primary)]/10'
+                          ? 'text-xs font-medium border-[var(--mj-border)] bg-[var(--mj-elevated)]/70 text-[var(--mj-text-muted)] hover:text-[var(--mj-text)] hover:border-[var(--mj-primary)]/40'
+                          : 'text-lg font-semibold border-[var(--mj-border)] bg-[var(--mj-elevated)] text-[var(--mj-text)] tabular-nums hover:border-[var(--mj-primary)]/60 hover:bg-[var(--mj-primary)]/10'
                       }`}
                     >
                       {isDel ? (
                         <Delete className="w-4 h-4" />
                       ) : isClear ? (
-                        <span className="text-xs">মুছুন</span>
+                        <span>মুছুন</span>
                       ) : (
                         <span>{toBengaliDigits(key)}</span>
                       )}

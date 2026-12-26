@@ -769,7 +769,7 @@ app.delete('/api/vault/folders/:id', requirePinSession, (req: AuthedRequest, res
 });
 
 // Create inline text / markdown file directly in vault
-app.post('/api/vault/files/text', requirePinSession, (req: AuthedRequest, res: Response) => {
+app.post('/api/vault/files/text', requirePinSession, async (req: AuthedRequest, res: Response) => {
   const { name, content, folderId } = req.body as { name?: unknown; content?: unknown; folderId?: unknown };
   const rawName = typeof name === 'string' ? name.trim().slice(0, 200) : '';
   const rawContent = typeof content === 'string' ? content : '';
@@ -789,13 +789,17 @@ app.post('/api/vault/files/text', requirePinSession, (req: AuthedRequest, res: R
   }
   const ext = getExt(finalName);
   const mimeType = ext === 'md' ? 'text/markdown' : 'text/plain';
-  if (B2_CONFIG) {
-    void b2PutObject(B2_CONFIG, relStoragePath, new Uint8Array(buf), mimeType).catch((err) => {
-      console.error('B2 text upload error:', err instanceof Error ? err.message : String(err));
-    });
-  } else if (fullDiskPath) {
-    fs.mkdirSync(path.dirname(fullDiskPath), { recursive: true });
-    fs.writeFileSync(fullDiskPath, buf);
+  try {
+    if (B2_CONFIG) {
+      await b2PutObject(B2_CONFIG, relStoragePath, new Uint8Array(buf), mimeType);
+    } else if (fullDiskPath) {
+      fs.mkdirSync(path.dirname(fullDiskPath), { recursive: true });
+      fs.writeFileSync(fullDiskPath, buf);
+    }
+  } catch (err) {
+    console.error('Text upload error:', err instanceof Error ? err.message : String(err));
+    res.status(502).json({ error: 'টেক্সট ফাইলটি সংরক্ষণ করা যায়নি।' });
+    return;
   }
 
   const now = new Date().toISOString();
@@ -945,7 +949,7 @@ app.post('/api/vault/files/bulk-trash', requirePinSession, (req: AuthedRequest, 
   res.json({ ok: true, count });
 });
 
-app.delete('/api/vault/files/:id', requirePinSession, (req: AuthedRequest, res: Response) => {
+app.delete('/api/vault/files/:id', requirePinSession, async (req: AuthedRequest, res: Response) => {
   const id = sanitizeId(String(req.params.id || ''));
   const idx = id ? vaultDb.files.findIndex((f) => f.id === id) : -1;
   if (idx === -1) {
@@ -954,7 +958,7 @@ app.delete('/api/vault/files/:id', requirePinSession, (req: AuthedRequest, res: 
   }
   const [removed] = vaultDb.files.splice(idx, 1);
   if (B2_CONFIG) {
-    void b2DeleteObject(B2_CONFIG, removed.storagePath).catch(() => {});
+    await b2DeleteObject(B2_CONFIG, removed.storagePath).catch(() => {});
   } else {
     const fullPath = safeResolveVaultFile(removed.storagePath);
     if (fullPath && fs.existsSync(fullPath)) {
@@ -974,14 +978,13 @@ app.delete('/api/vault/files/:id', requirePinSession, (req: AuthedRequest, res: 
   res.json({ ok: true });
 });
 
-app.post('/api/vault/trash/empty', requirePinSession, (_req: AuthedRequest, res: Response) => {
+app.post('/api/vault/trash/empty', requirePinSession, async (_req: AuthedRequest, res: Response) => {
   const trashedFiles = vaultDb.files.filter((f) => f.trashed);
   const trashedFolders = vaultDb.folders.filter((f) => f.trashed);
-  for (const file of trashedFiles) {
-    if (B2_CONFIG) {
-      void b2DeleteObject(B2_CONFIG, file.storagePath).catch(() => {});
-      continue;
-    }
+  if (B2_CONFIG) {
+    await Promise.all(trashedFiles.map((f) => b2DeleteObject(B2_CONFIG, f.storagePath).catch(() => {})));
+  } else {
+    for (const file of trashedFiles) {
     const fullPath = safeResolveVaultFile(file.storagePath);
     if (fullPath && fs.existsSync(fullPath)) {
       try {
@@ -993,6 +996,7 @@ app.post('/api/vault/trash/empty', requirePinSession, (_req: AuthedRequest, res:
       } catch {
         // ignore cleanup error
       }
+    }
     }
   }
   vaultDb.files = vaultDb.files.filter((f) => !f.trashed);

@@ -39,6 +39,7 @@ import {
   SESSION_TTL_MS,
   signTokenWeb,
   STARTER_FOLDER_DEFS,
+  timingSafeEqualPin,
   verifyPinWeb,
   verifyTokenWeb,
   type StoredFileItem,
@@ -52,14 +53,6 @@ interface PagesContext {
   request: Request;
   env: EnvLike;
   params: { path?: string | string[] };
-}
-
-let cachedDefaultPinHash: string | null = null;
-async function getDefaultPinHash(): Promise<string> {
-  if (!cachedDefaultPinHash) {
-    cachedDefaultPinHash = await hashPinWeb('8815');
-  }
-  return cachedDefaultPinHash;
 }
 
 function jsonResponse(data: unknown, status = 200): Response {
@@ -118,14 +111,16 @@ async function verifyCandidatePin(candidate: string, db: VaultDb): Promise<boole
   if (db.pinHash) {
     return verifyPinWeb(candidate, db.pinHash);
   }
-  const fallback = await getDefaultPinHash();
-  return verifyPinWeb(candidate, fallback);
+  return timingSafeEqualPin(candidate, '8815');
 }
 
 export async function onRequest(context: PagesContext): Promise<Response> {
   const { request, env } = context;
   const url = new URL(request.url);
   const method = request.method.toUpperCase();
+  if (method === 'OPTIONS') {
+    return new Response(null, { status: 204 });
+  }
   const segments = Array.isArray(context.params.path)
     ? context.params.path
     : typeof context.params.path === 'string' && context.params.path
@@ -789,7 +784,26 @@ export async function onRequest(context: PagesContext): Promise<Response> {
 
     return jsonResponse({ error: 'অনুরোধকৃত API পথটি পাওয়া যায়নি।' }, 404);
   } catch (err) {
-    console.error('Pages Function error:', err instanceof Error ? err.message : String(err));
+    const msg = err instanceof Error ? err.message : String(err);
+    console.error('Pages Function error:', msg);
+    if (/Backblaze B2 .* \(403\)/i.test(msg)) {
+      return jsonResponse(
+        { error: 'Backblaze B2 অনুমোদন ব্যর্থ হয়েছে (403)। B2_KEY_ID, B2_APPLICATION_KEY ও Read/Write অনুমতি যাচাই করুন।' },
+        502
+      );
+    }
+    if (/Backblaze B2 .* \(404\)/i.test(msg)) {
+      return jsonResponse(
+        { error: 'Backblaze B2 বাকেটটি পাওয়া যায়নি (404)। B2_BUCKET_NAME ও B2_ENDPOINT হুবহু মিলিয়ে নিন।' },
+        502
+      );
+    }
+    if (/fetch failed|dns|name not resolved/i.test(msg)) {
+      return jsonResponse(
+        { error: 'Backblaze B2 সার্ভারে পৌঁছানো যায়নি। B2_ENDPOINT ঠিক আছে কি না দেখুন (যেমন s3.us-west-004.backblazeb2.com)।' },
+        502
+      );
+    }
     return jsonResponse({ error: 'সার্ভারে একটি সাময়িক ত্রুটি হয়েছে। আবার চেষ্টা করুন।' }, 500);
   }
 }

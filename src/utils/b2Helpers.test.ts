@@ -6,6 +6,7 @@ import {
   hashPinWeb,
   safeFileName,
   signTokenWeb,
+  timingSafeEqualPin,
   verifyPinWeb,
   verifyTokenWeb,
 } from '../../shared/vaultCore';
@@ -39,9 +40,12 @@ test('encodeS3Key encodes Bengali filenames and spaces while keeping slashes', (
   assert.equal(classifyExt('image/png', 'png'), 'image');
 });
 
-test('Web Crypto PBKDF2 PIN hashing and HMAC token verification work', async () => {
+test('Web Crypto PBKDF2 PIN hashing, fast compare, and HMAC token verification work', async () => {
+  assert.equal(await timingSafeEqualPin('1234', '1234'), true);
+  assert.equal(await timingSafeEqualPin('1234', '9999'), false);
+
   const hash = await hashPinWeb('1234');
-  assert.ok(hash.startsWith('pbkdf2$'));
+  assert.ok(hash.startsWith('pbkdf2$25000$'));
   assert.equal(await verifyPinWeb('1234', hash), true);
   assert.equal(await verifyPinWeb('9999', hash), false);
 
