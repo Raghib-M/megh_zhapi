@@ -74,6 +74,7 @@ import {
 import type {
   ActivityLog,
   AutoLockMinutes,
+  BnFontStyle,
   DeviceSession,
   FileCategory,
   FileItem,
@@ -172,6 +173,14 @@ const MeghjhanpiWorkspace: React.FC = () => {
       return true;
     }
   });
+  const [bnFont, setBnFont] = useState<BnFontStyle>(() => {
+    try {
+      const saved = localStorage.getItem('meghjhanpi_bn_font');
+      return saved === 'modern' || saved === 'rounded' ? saved : 'literary';
+    } catch {
+      return 'literary';
+    }
+  });
   const [section, setSection] = useState<NavSection>('dashboard');
   const [currentFolderId, setCurrentFolderId] = useState('');
   const [initialCategory, setInitialCategory] = useState<FileCategory | 'all'>('all');
@@ -260,6 +269,15 @@ const MeghjhanpiWorkspace: React.FC = () => {
       // ignore storage errors
     }
   }, [theme]);
+
+  useEffect(() => {
+    document.documentElement.setAttribute('data-bn-font', bnFont);
+    try {
+      localStorage.setItem('meghjhanpi_bn_font', bnFont);
+    } catch {
+      // ignore storage errors
+    }
+  }, [bnFont]);
 
   const toggleAmbient = useCallback(() => {
     setAmbientEnabled((prev) => {
@@ -743,7 +761,7 @@ const MeghjhanpiWorkspace: React.FC = () => {
           >
             <MeghjhanpiLogo size={34} animated={ambientEnabled} />
             <div className="min-w-0">
-              <div className="text-base font-semibold leading-tight tracking-tight">
+              <div className="mj-font-display text-lg leading-tight tracking-tight">
                 <AnimatedText mode="shimmer" text="মেঘঝাঁপি" />
               </div>
               <div className="text-[11px] text-[var(--mj-text-muted)] truncate">
@@ -897,7 +915,9 @@ const MeghjhanpiWorkspace: React.FC = () => {
             >
               <Menu className="w-4 h-4" />
             </button>
-            <div className="text-base sm:text-lg font-semibold truncate">{PAGE_TITLES[section]}</div>
+            <div className="mj-font-display text-lg sm:text-xl truncate">
+              <AnimatedText key={section} mode="ink" text={PAGE_TITLES[section]} staggerMs={45} />
+            </div>
           </div>
 
           <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
@@ -1184,6 +1204,18 @@ const MeghjhanpiWorkspace: React.FC = () => {
                   }
                   stats={stats}
                   storageBackend={storageBackend}
+                  bnFont={bnFont}
+                  onChangeBnFont={(font) => {
+                    setBnFont(font);
+                    pushToast(
+                      font === 'literary'
+                        ? 'সাহিত্যিক (Tiro Bangla) ফন্ট চালু হয়েছে।'
+                        : font === 'modern'
+                        ? 'আধুনিক (Anek Bangla) ফন্ট চালু হয়েছে।'
+                        : 'কোমল (Baloo Da 2) ফন্ট চালু হয়েছে।',
+                      'success'
+                    );
+                  }}
                   ambientEnabled={ambientEnabled}
                   onToggleAmbient={toggleAmbient}
                   onOpenShortcuts={() => setShortcutsOpen(true)}

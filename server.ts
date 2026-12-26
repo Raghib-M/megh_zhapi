@@ -168,7 +168,7 @@ interface StoredDevice {
 interface StoredPreferences {
   ownerId: string;
   theme: 'dark' | 'light';
-  defaultView: 'grid' | 'list';
+  defaultView: 'grid' | 'list' | 'mosaic';
   storageQuotaBytes: number;
   aiSearchConsent: boolean;
   autoLockMinutes: 0 | 5 | 15 | 30;
@@ -1080,7 +1080,9 @@ app.delete('/api/vault/activities', requirePinSession, (_req: AuthedRequest, res
 app.patch('/api/vault/preferences', requirePinSession, (req: AuthedRequest, res: Response) => {
   const patch = req.body as Record<string, unknown>;
   if (patch.theme === 'dark' || patch.theme === 'light') vaultDb.preferences.theme = patch.theme;
-  if (patch.defaultView === 'grid' || patch.defaultView === 'list') vaultDb.preferences.defaultView = patch.defaultView;
+  if (patch.defaultView === 'grid' || patch.defaultView === 'list' || patch.defaultView === 'mosaic') {
+    vaultDb.preferences.defaultView = patch.defaultView;
+  }
   if (typeof patch.aiSearchConsent === 'boolean') vaultDb.preferences.aiSearchConsent = patch.aiSearchConsent;
   if (patch.autoLockMinutes === 0 || patch.autoLockMinutes === 5 || patch.autoLockMinutes === 15 || patch.autoLockMinutes === 30) {
     vaultDb.preferences.autoLockMinutes = patch.autoLockMinutes;

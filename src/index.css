@@ -3,7 +3,8 @@
 
 @layer base {
   :root {
-    --font-sans: 'Hind Siliguri', 'Noto Sans Bengali', system-ui, -apple-system, sans-serif;
+    --font-display: 'Tiro Bangla', 'Anek Bangla', Georgia, serif;
+    --font-sans: 'Anek Bangla', system-ui, -apple-system, sans-serif;
     --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
 
     /* কাগজবেলা — Light Theme */
@@ -47,6 +48,21 @@
     -moz-osx-font-smoothing: grayscale;
   }
 
+  html[data-bn-font='literary'] {
+    --font-display: 'Tiro Bangla', 'Anek Bangla', Georgia, serif;
+    --font-sans: 'Anek Bangla', system-ui, -apple-system, sans-serif;
+  }
+
+  html[data-bn-font='modern'] {
+    --font-display: 'Anek Bangla', system-ui, -apple-system, sans-serif;
+    --font-sans: 'Anek Bangla', system-ui, -apple-system, sans-serif;
+  }
+
+  html[data-bn-font='rounded'] {
+    --font-display: 'Baloo Da 2', 'Anek Bangla', system-ui, sans-serif;
+    --font-sans: 'Baloo Da 2', 'Anek Bangla', system-ui, sans-serif;
+  }
+
   body {
     margin: 0;
     min-height: 100vh;
@@ -88,6 +104,16 @@
 
 .text-balance {
   text-wrap: balance;
+}
+
+.mj-font-display {
+  font-family: var(--font-display);
+  letter-spacing: 0.005em;
+}
+
+html[data-bn-font='literary'] .mj-font-display,
+html:not([data-bn-font]) .mj-font-display {
+  font-weight: 400;
 }
 
 /* ============================================================
@@ -652,6 +678,14 @@ button:hover .mj-theme-icon {
 }
 
 .mj-text-shimmer {
+  display: inline-block;
+  padding-top: 0.2em;
+  padding-bottom: 0.14em;
+  padding-inline: 0.1em;
+  margin-top: -0.2em;
+  margin-bottom: -0.14em;
+  margin-inline: -0.1em;
+  line-height: 1.38;
   background-image: linear-gradient(
     90deg,
     var(--mj-text) 0%,
@@ -695,6 +729,142 @@ button:hover .mj-theme-icon {
   animation: mjUnlockBurst 520ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
+/* Additional unique Bengali text & preview studio animations */
+@keyframes mjInkReveal {
+  0% {
+    opacity: 0;
+    filter: blur(7px);
+    transform: translateY(8px) scale(0.98);
+  }
+  100% {
+    opacity: 1;
+    filter: blur(0);
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes mjCurtainRise {
+  0% {
+    opacity: 0;
+    transform: translateY(110%);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes mjSplitGlow {
+  0%, 100% {
+    filter: drop-shadow(0 0 0px transparent);
+    opacity: 0.92;
+  }
+  50% {
+    filter: drop-shadow(0 0 14px color-mix(in srgb, var(--mj-secondary) 52%, transparent));
+    opacity: 1;
+  }
+}
+
+@keyframes mjRotatePhraseIn {
+  0% {
+    opacity: 0;
+    transform: translateY(14px) rotateX(-38deg);
+    filter: blur(3px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) rotateX(0deg);
+    filter: blur(0);
+  }
+}
+
+@keyframes mjVinylSpin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+@keyframes mjSlideshowProgress {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
+}
+
+.mj-ink-word {
+  display: inline-block;
+  animation: mjInkReveal 620ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation-delay: var(--mj-ink-delay, 0ms);
+}
+
+.mj-curtain-mask {
+  display: inline-block;
+  overflow: hidden;
+  vertical-align: bottom;
+  padding-top: 0.2em;
+  padding-bottom: 0.14em;
+  padding-inline: 0.06em;
+  margin-top: -0.2em;
+  margin-bottom: -0.14em;
+  margin-inline: -0.06em;
+}
+
+.mj-curtain-inner {
+  display: inline-block;
+  animation: mjCurtainRise 540ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation-delay: var(--mj-curtain-delay, 0ms);
+}
+
+.mj-split-glow {
+  display: inline-block;
+  animation: mjSplitGlow 3.6s ease-in-out infinite;
+  animation-delay: var(--mj-glow-delay, 0ms);
+}
+
+.mj-rotate-phrase {
+  display: inline-block;
+  transform-origin: center bottom;
+  animation: mjRotatePhraseIn 460ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.mj-vinyl-spin {
+  animation: mjVinylSpin 11s linear infinite;
+}
+
+.mj-vinyl-paused {
+  animation-play-state: paused;
+}
+
+.mj-slideshow-bar {
+  transform-origin: left center;
+  animation: mjSlideshowProgress 4000ms linear forwards;
+}
+
+.mj-mosaic-grid {
+  column-count: 1;
+  column-gap: 1rem;
+}
+
+@media (min-width: 640px) {
+  .mj-mosaic-grid {
+    column-count: 2;
+  }
+}
+
+@media (min-width: 1024px) {
+  .mj-mosaic-grid {
+    column-count: 3;
+  }
+}
+
+@media (min-width: 1280px) {
+  .mj-mosaic-grid {
+    column-count: 4;
+  }
+}
+
+.mj-mosaic-item {
+  break-inside: avoid;
+  margin-bottom: 1rem;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .mj-fade-in,
   .mj-page-enter,
@@ -730,6 +900,12 @@ button:hover .mj-theme-icon {
   .mj-pin-dot-pop,
   .mj-shake,
   .mj-unlock-burst,
+  .mj-ink-word,
+  .mj-curtain-inner,
+  .mj-split-glow,
+  .mj-rotate-phrase,
+  .mj-vinyl-spin,
+  .mj-slideshow-bar,
   .mj-logo-alive .mj-logo-canopy,
   .mj-logo-alive .mj-logo-clasp,
   .mj-logo-alive .mj-logo-drop-1,

@@ -30,12 +30,14 @@ export const LivelyStarButton: React.FC<LivelyStarButtonProps> = ({
 
   const iconClass = size === 'sm' ? 'w-3.5 h-3.5' : 'w-4 h-4';
 
+  const hasPosition = /\b(absolute|fixed|sticky|relative)\b/.test(className);
+
   return (
     <button
       type="button"
       onClick={handleClick}
       aria-label={label}
-      className={`relative inline-flex items-center justify-center cursor-pointer transition-transform active:scale-90 ${className}`}
+      className={`${hasPosition ? '' : 'relative '}inline-flex items-center justify-center cursor-pointer transition-transform active:scale-90 ${className}`}
     >
       {burstKey > 0 && starred && (
         <svg

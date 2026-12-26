@@ -36,7 +36,8 @@ export type ActivityAction =
   | 'login';
 
 export type ThemeMode = 'dark' | 'light';
-export type ViewMode = 'grid' | 'list';
+export type ViewMode = 'grid' | 'list' | 'mosaic';
+export type BnFontStyle = 'literary' | 'modern' | 'rounded';
 export type AutoLockMinutes = 0 | 5 | 15 | 30;
 
 export type NavSection =

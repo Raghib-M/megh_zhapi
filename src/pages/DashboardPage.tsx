@@ -21,6 +21,8 @@ import {
   NOTE_ACCENTS,
 } from '../utils/formatBn';
 import { getBengaliGreeting, getBengaliSkyMood, getStaggerDelayMs } from '../utils/motionHelpers';
+import { computeVaultInsights } from '../utils/previewHelpers';
+import { isSafeDownloadUrl } from '../utils/fileHelpers';
 import { CATEGORY_ACCENTS, FileTypeIcon } from '../components/FileTypeIcon';
 import { FolderGlyph } from '../components/FolderGlyph';
 import { AnimatedCounter } from '../components/AnimatedCounter';
@@ -71,7 +73,11 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
   const skyMood = useMemo(() => getBengaliSkyMood(), []);
 
   const activeFiles = files.filter((f) => !f.trashed);
+  const insights = useMemo(() => computeVaultInsights(files), [files]);
   const recentFiles = activeFiles.slice(0, 6);
+  const recentImages = activeFiles
+    .filter((f) => f.category === 'image' && f.extension.toLowerCase() !== 'svg' && isSafeDownloadUrl(f.downloadUrl))
+    .slice(0, 4);
   const favFiles = activeFiles.filter((f) => f.starred).slice(0, 4);
   const recentFolders = folders.filter((f) => !f.trashed).slice(0, 4);
   const recentNotes = [...notes]
@@ -97,26 +103,48 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
           style={{ '--mj-delay': '30ms' } as React.CSSProperties}
         >
           <div className="text-xs font-medium text-[var(--mj-secondary)]">
-            <AnimatedText mode="wave" text={skyMood} />
+            <AnimatedText mode="glow" text={skyMood} />
           </div>
-          <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight">
+          <h1 className="mj-font-display text-3xl sm:text-4xl leading-tight text-balance">
             <AnimatedText
-              mode="shimmer"
+              mode="ink"
               text={`${greeting}${ownerDisplayName ? `, ${ownerDisplayName}` : ''}!`}
+              staggerMs={80}
             />
           </h1>
-          <div className="text-sm sm:text-base text-[var(--mj-text-muted)] min-h-[1.5rem]">
+          <div className="text-sm sm:text-base text-[var(--mj-text-muted)] min-h-[1.6rem]">
             <AnimatedText
-              mode="typewriter"
+              mode="rotate"
               phrases={[
                 'আপনার সব ফাইল এক জায়গায়, সব ডিভাইসের জন্য।',
                 'সিকিউরিটি পিন সুরক্ষায় নিরাপদ আপনার ব্যক্তিগত আকাশ।',
+                'ফাইল মোজাইক ভিউ, ছবি ফিল্টার ও সাহিত্যিক পাঠ্য প্রিভিউ চালু আছে।',
                 'দ্রুত নোট লিখুন বা সরাসরি নতুন টেক্সট ফাইল তৈরি করুন।',
               ]}
-              typingSpeedMs={38}
-              pauseMs={2800}
+              pauseMs={3400}
             />
           </div>
+          {activeFiles.length > 0 && (
+            <div className="pt-1 flex items-center gap-2 flex-wrap text-xs text-[var(--mj-text-muted)] tabular-nums">
+              <span>প্রিয়: {formatNumberBn(insights.starredCount)}</span>
+              <span aria-hidden="true">·</span>
+              <span>ট্যাগযুক্ত: {formatNumberBn(insights.taggedCount)}</span>
+              <span aria-hidden="true">·</span>
+              <span>খোপছাড়া: {formatNumberBn(insights.uncategorizedCount)}</span>
+              {insights.largestFile && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <button
+                    type="button"
+                    onClick={() => onPreviewFile(insights.largestFile!)}
+                    className="text-[var(--mj-primary)] hover:underline cursor-pointer truncate max-w-[240px]"
+                  >
+                    সবচেয়ে বড়: {insights.largestFile.name} ({formatBytesBn(insights.largestFile.size)})
+                  </button>
+                </>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Alive drag & drop upload hero */}
@@ -248,10 +276,49 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
       {/* Main content + side analytics column */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
         <div className="xl:col-span-8 space-y-8">
+          {/* Aesthetic recent image gallery strip (shown when photos exist) */}
+          {recentImages.length > 0 && (
+            <section className="space-y-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="mj-font-display text-lg">সাম্প্রতিক ছবির গ্যালারি</h2>
+                <button
+                  type="button"
+                  onClick={() => onNavigate('files', '', 'image')}
+                  className="group inline-flex items-center gap-1 text-xs text-[var(--mj-primary)] hover:underline cursor-pointer whitespace-nowrap"
+                >
+                  <span>সব ছবি দেখুন</span>
+                  <ArrowRight className="w-3.5 h-3.5 transition-transform group-hover:translate-x-1" />
+                </button>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                {recentImages.map((img, idx) => (
+                  <button
+                    key={img.id}
+                    type="button"
+                    onClick={() => onPreviewFile(img)}
+                    style={{ '--mj-delay': `${getStaggerDelayMs(idx, 45, 220)}ms` } as React.CSSProperties}
+                    className="group mj-stagger-item relative aspect-[4/3] rounded-xl overflow-hidden border border-[var(--mj-border)] bg-[var(--mj-surface)] cursor-pointer"
+                  >
+                    <img
+                      src={img.downloadUrl}
+                      alt={img.name}
+                      loading="lazy"
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-108"
+                    />
+                    <div className="absolute inset-x-0 bottom-0 p-2.5 bg-gradient-to-t from-black/75 via-black/30 to-transparent text-left">
+                      <div className="text-[11px] font-medium text-white truncate">{img.name}</div>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </section>
+          )}
+
           {/* Recently added files */}
           <section className="space-y-3.5">
             <div className="flex items-center justify-between gap-2">
-              <h2 className="text-base font-semibold">সম্প্রতি যোগ করা</h2>
+              <h2 className="mj-font-display text-lg">সম্প্রতি যোগ করা</h2>
               <button
                 type="button"
                 onClick={() => onNavigate('files')}
@@ -320,7 +387,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
           {/* Recent folders */}
           <section className="space-y-3.5">
             <div className="flex items-center justify-between gap-2">
-              <h2 className="text-base font-semibold">সাম্প্রতিক খোপ</h2>
+              <h2 className="mj-font-display text-lg">সাম্প্রতিক খোপ</h2>
               <button
                 type="button"
                 onClick={() => onNavigate('folders')}

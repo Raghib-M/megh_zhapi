@@ -8,9 +8,10 @@ import {
   Moon,
   Shield,
   Sun,
+  Type,
   User,
 } from 'lucide-react';
-import type { AutoLockMinutes, StorageStats, ThemeMode, UserPreferences } from '../types/cloud';
+import type { AutoLockMinutes, BnFontStyle, StorageStats, ThemeMode, UserPreferences } from '../types/cloud';
 import { formatBytesBn, formatPercentBn } from '../utils/formatBn';
 import { isValidPinFormat, toAsciiDigits } from '../utils/phoneHelpers';
 import { PWAInstallButton } from '../components/PWAInstallButton';
@@ -19,6 +20,8 @@ interface SettingsPageProps {
   preferences: UserPreferences;
   stats: StorageStats;
   storageBackend?: 'b2' | 'local' | 'unconfigured';
+  bnFont?: BnFontStyle;
+  onChangeBnFont?: (font: BnFontStyle) => void;
   ambientEnabled: boolean;
   onToggleAmbient: () => void;
   onOpenShortcuts: () => void;
@@ -29,6 +32,30 @@ interface SettingsPageProps {
   onChangePin: (currentPin: string, newPin: string) => Promise<void>;
   onLockVault: () => Promise<void>;
 }
+
+const FONT_OPTIONS: Array<{ value: BnFontStyle; label: string; sample: string; note: string; fontFamily: string }> = [
+  {
+    value: 'literary',
+    label: 'সাহিত্যিক',
+    sample: 'আমার নিজের আকাশ',
+    note: 'Tiro Bangla ও Anek Bangla',
+    fontFamily: "'Tiro Bangla', Georgia, serif",
+  },
+  {
+    value: 'modern',
+    label: 'আধুনিক',
+    sample: 'আমার নিজের আকাশ',
+    note: 'Anek Bangla জ্যামিতিক রূপ',
+    fontFamily: "'Anek Bangla', sans-serif",
+  },
+  {
+    value: 'rounded',
+    label: 'কোমল',
+    sample: 'আমার নিজের আকাশ',
+    note: 'Baloo Da 2 গোলাকার রূপ',
+    fontFamily: "'Baloo Da 2', sans-serif",
+  },
+];
 
 const AUTO_LOCK_OPTIONS: Array<{ value: AutoLockMinutes; label: string }> = [
   { value: 0, label: 'কখনো না' },
@@ -41,6 +68,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   preferences,
   stats,
   storageBackend = 'local',
+  bnFont = 'literary',
+  onChangeBnFont,
   ambientEnabled,
   onToggleAmbient,
   onOpenShortcuts,
@@ -255,6 +284,39 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
             </div>
           </button>
         </div>
+
+        {/* Bengali Font Mood Selector */}
+        {onChangeBnFont && (
+          <div className="pt-3 border-t border-[var(--mj-border)]/70 space-y-2.5">
+            <div className="flex items-center gap-2 text-xs font-semibold text-[var(--mj-text)]">
+              <Type className="w-4 h-4 text-[var(--mj-secondary)]" />
+              <span>বাংলা ফন্টের শৈলী</span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              {FONT_OPTIONS.map((opt) => {
+                const active = bnFont === opt.value;
+                return (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    onClick={() => onChangeBnFont(opt.value)}
+                    className={`p-3.5 rounded-xl border text-left transition cursor-pointer space-y-1 ${
+                      active
+                        ? 'border-[var(--mj-secondary)] bg-[var(--mj-secondary)]/12'
+                        : 'border-[var(--mj-border)] hover:bg-[var(--mj-elevated)]'
+                    }`}
+                  >
+                    <div className="text-xs font-semibold text-[var(--mj-text-muted)]">{opt.label}</div>
+                    <div className="text-lg leading-snug text-[var(--mj-text)]" style={{ fontFamily: opt.fontFamily }}>
+                      {opt.sample}
+                    </div>
+                    <div className="text-[11px] text-[var(--mj-text-muted)]">{opt.note}</div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
         <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-[var(--mj-border)]/70">
           <button

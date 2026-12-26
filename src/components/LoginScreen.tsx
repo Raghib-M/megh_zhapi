@@ -172,7 +172,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
       <header className="relative z-10 flex items-center justify-between px-6 md:px-10 h-[68px]">
         <div className="group flex items-center gap-3">
           <MeghjhanpiLogo size={34} animated={ambientEnabled} />
-          <span className="text-lg font-semibold tracking-tight whitespace-nowrap">
+          <span className="mj-font-display text-xl leading-normal py-0.5 tracking-tight whitespace-nowrap">
             <AnimatedText mode="shimmer" text="মেঘঝাঁপি" />
           </span>
         </div>
@@ -218,16 +218,16 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
               className="mj-stagger-item text-xs font-medium tracking-wide text-[var(--mj-secondary)]"
               style={{ '--mj-delay': '40ms' } as React.CSSProperties}
             >
-              <AnimatedText mode="wave" text="ব্যক্তিগত ক্লাউড ভল্ট · সিকিউরিটি পিন সুরক্ষা" />
+              <AnimatedText mode="glow" text="ব্যক্তিগত ক্লাউড ভল্ট · সিকিউরিটি পিন সুরক্ষা" />
             </div>
 
-            <h1 className="text-3xl sm:text-5xl lg:text-[3.35rem] font-semibold leading-[1.18] tracking-tight text-balance">
-              <AnimatedText mode="words" text="আমার ফাইল," staggerMs={90} />{' '}
+            <h1 className="mj-font-display text-4xl sm:text-5xl lg:text-[3.6rem] leading-[1.34] text-balance">
+              <AnimatedText mode="ink" text="আমার ফাইল," staggerMs={110} />{' '}
               <AnimatedText mode="shimmer" text="আমার নিজের আকাশ।" />
             </h1>
 
             <div className="min-h-[2.2rem] text-sm sm:text-lg text-[var(--mj-text-muted)] max-w-xl leading-relaxed">
-              <AnimatedText mode="typewriter" phrases={TAGLINE_PHRASES} typingSpeedMs={42} pauseMs={2600} />
+              <AnimatedText mode="rotate" phrases={TAGLINE_PHRASES} pauseMs={3200} />
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-5 pt-4 border-t border-[var(--mj-border)]/70">
@@ -304,7 +304,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                   <MeghjhanpiLogo size={46} animated={ambientEnabled} className="relative z-10 mj-float-slow" />
                 </div>
                 <div>
-                  <h2 className="text-lg font-semibold leading-tight">পিন দিয়ে প্রবেশ করুন</h2>
+                  <h2 className="mj-font-display text-xl leading-tight">পিন দিয়ে প্রবেশ করুন</h2>
                   <p className="text-xs text-[var(--mj-text-muted)]">ব্যক্তিগত ভল্ট প্রবেশদ্বার</p>
                 </div>
               </div>

@@ -699,7 +699,9 @@ export async function onRequest(context: PagesContext): Promise<Response> {
     if (method === 'PATCH' && apiPath === '/vault/preferences') {
       const patch = (await readJsonBody(request)) || {};
       if (patch.theme === 'dark' || patch.theme === 'light') db.preferences.theme = patch.theme;
-      if (patch.defaultView === 'grid' || patch.defaultView === 'list') db.preferences.defaultView = patch.defaultView;
+      if (patch.defaultView === 'grid' || patch.defaultView === 'list' || patch.defaultView === 'mosaic') {
+        db.preferences.defaultView = patch.defaultView;
+      }
       if (typeof patch.aiSearchConsent === 'boolean') db.preferences.aiSearchConsent = patch.aiSearchConsent;
       if (patch.autoLockMinutes === 0 || patch.autoLockMinutes === 5 || patch.autoLockMinutes === 15 || patch.autoLockMinutes === 30) {
         db.preferences.autoLockMinutes = patch.autoLockMinutes;

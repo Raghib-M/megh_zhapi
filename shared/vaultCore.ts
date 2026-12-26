@@ -91,7 +91,7 @@ export interface StoredDevice {
 export interface StoredPreferences {
   ownerId: string;
   theme: 'dark' | 'light';
-  defaultView: 'grid' | 'list';
+  defaultView: 'grid' | 'list' | 'mosaic';
   storageQuotaBytes: number;
   aiSearchConsent: boolean;
   autoLockMinutes: 0 | 5 | 15 | 30;
