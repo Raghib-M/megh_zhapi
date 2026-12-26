@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { encodeS3Key, parseB2Endpoint, readB2Config } from '../../shared/b2Storage';
+import { encodeS3Key, getMissingB2Vars, parseB2Endpoint, readB2Config } from '../../shared/b2Storage';
 import {
   classifyExt,
   hashPinWeb,
@@ -21,13 +21,27 @@ test('parseB2Endpoint normalizes URLs and extracts Backblaze region', () => {
     region: 'eu-central-003',
   });
   assert.equal(readB2Config({ B2_KEY_ID: 'only-one' }), null);
-  assert.ok(
-    readB2Config({
+  assert.deepEqual(getMissingB2Vars({ B2_KEY_ID: 'only-one' }), [
+    'B2_APPLICATION_KEY',
+    'B2_BUCKET_NAME',
+    'B2_ENDPOINT',
+  ]);
+  const quotedCfg = readB2Config({
+    B2_KEY_ID: '"k1"',
+    B2_APPLICATION_KEY: "'s1'",
+    B2_BUCKET_NAME: 'my-vault',
+    B2_ENDPOINT: 's3.us-west-004.backblazeb2.com',
+  });
+  assert.equal(quotedCfg?.keyId, 'k1');
+  assert.equal(quotedCfg?.applicationKey, 's1');
+  assert.deepEqual(
+    getMissingB2Vars({
       B2_KEY_ID: 'k1',
       B2_APPLICATION_KEY: 's1',
       B2_BUCKET_NAME: 'my-vault',
       B2_ENDPOINT: 's3.us-west-004.backblazeb2.com',
-    })
+    }),
+    []
   );
 });
 

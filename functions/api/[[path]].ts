@@ -10,6 +10,7 @@ import {
   b2PutObject,
   b2ReadJson,
   b2WriteJson,
+  getMissingB2Vars,
   readB2Config,
   type B2Config,
   type EnvLike,
@@ -137,22 +138,25 @@ export async function onRequest(context: PagesContext): Promise<Response> {
   }
 
   if (method === 'GET' && apiPath === '/config/public') {
+    const missingB2Vars = b2 ? [] : getMissingB2Vars(env);
     return jsonResponse({
       defaultQuotaBytes: quotaBytes,
       aiSearchAvailable: aiAvailable,
       authMode: 'pin',
       storageBackend: b2 ? 'b2' : 'unconfigured',
+      ...(missingB2Vars.length > 0 ? { missingB2Vars } : {}),
     });
   }
 
   if (!b2) {
-    return jsonResponse(
-      {
-        error:
-          'Backblaze B2 সংযুক্ত করা হয়নি। Cloudflare Pages → Settings → Environment variables-এ B2_KEY_ID, B2_APPLICATION_KEY, B2_BUCKET_NAME এবং B2_ENDPOINT যোগ করুন।',
-      },
-      503
-    );
+    const missingVars = getMissingB2Vars(env);
+    const errorMsg =
+      missingVars.length === 4
+        ? 'Cloudflare-এর এই Deployment-এ ৪টি Backblaze B2 ভ্যারিয়েবল (B2_KEY_ID, B2_APPLICATION_KEY, B2_BUCKET_NAME, B2_ENDPOINT) আসেনি। Settings-এ Save করার পর Deployments → Retry deployment দিন এবং Production সিলেক্ট করা আছে কি না দেখুন।'
+        : missingVars.length > 0
+        ? `নিচের Backblaze B2 ভ্যারিয়েবলগুলো পাওয়া যায়নি বা বানান ভুল আছে: ${missingVars.join(', ')}। নাম ঠিক করে Save ও Retry deployment দিন।`
+        : 'B2_ENDPOINT সঠিক নয় (উদাহরণ: s3.us-west-004.backblazeb2.com)।';
+    return jsonResponse({ error: errorMsg, missingB2Vars: missingVars }, 503);
   }
 
   const signingSecret = await deriveSigningSecretHex(env);

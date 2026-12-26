@@ -30,11 +30,31 @@ export function parseB2Endpoint(rawEndpoint: string): { host: string; region: st
   return { host, region };
 }
 
+function cleanEnvValue(value: string | undefined): string {
+  const trimmed = (value || '').trim();
+  if (
+    (trimmed.startsWith('"') && trimmed.endsWith('"') && trimmed.length >= 2) ||
+    (trimmed.startsWith("'") && trimmed.endsWith("'") && trimmed.length >= 2)
+  ) {
+    return trimmed.slice(1, -1).trim();
+  }
+  return trimmed;
+}
+
+export function getMissingB2Vars(env: EnvLike): string[] {
+  const missing: string[] = [];
+  if (!cleanEnvValue(env.B2_KEY_ID)) missing.push('B2_KEY_ID');
+  if (!cleanEnvValue(env.B2_APPLICATION_KEY)) missing.push('B2_APPLICATION_KEY');
+  if (!cleanEnvValue(env.B2_BUCKET_NAME)) missing.push('B2_BUCKET_NAME');
+  if (!cleanEnvValue(env.B2_ENDPOINT)) missing.push('B2_ENDPOINT');
+  return missing;
+}
+
 export function readB2Config(env: EnvLike): B2Config | null {
-  const keyId = (env.B2_KEY_ID || '').trim();
-  const applicationKey = (env.B2_APPLICATION_KEY || '').trim();
-  const bucket = (env.B2_BUCKET_NAME || '').trim();
-  const rawEndpoint = (env.B2_ENDPOINT || '').trim();
+  const keyId = cleanEnvValue(env.B2_KEY_ID);
+  const applicationKey = cleanEnvValue(env.B2_APPLICATION_KEY);
+  const bucket = cleanEnvValue(env.B2_BUCKET_NAME);
+  const rawEndpoint = cleanEnvValue(env.B2_ENDPOINT);
   if (!keyId || !applicationKey || !bucket || !rawEndpoint) {
     return null;
   }
