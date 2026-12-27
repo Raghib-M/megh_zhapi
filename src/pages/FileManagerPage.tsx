@@ -812,7 +812,7 @@ export const FileManagerPage: React.FC<FileManagerPageProps> = ({
             ) : null
           ) : viewMode === 'grid' ? (
             /* Editorial Gallery Grid */
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 min-[1600px]:grid-cols-5 gap-4 min-[1600px]:gap-5">
               {visibleFiles.map((file, idx) => {
                 const isSelected = selectedIds.has(file.id);
                 const showThumb =

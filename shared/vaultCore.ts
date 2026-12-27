@@ -104,6 +104,32 @@ export interface PinLockState {
   lockedUntil: number;
 }
 
+export interface StoredStoragePool {
+  id: string;
+  ownerId: string;
+  name: string;
+  provider:
+    | 'backblaze_b2'
+    | 'google_drive'
+    | 'cloudflare_r2'
+    | 'mega'
+    | 'proton_drive'
+    | 'mediafire'
+    | 'github_releases'
+    | 'custom_s3'
+    | 'webdav';
+  quotaBytes: number;
+  envPrefix?: string;
+  bucketName?: string;
+  endpointHost?: string;
+  externalUrl?: string;
+  routingRule: 'all' | 'image' | 'video' | 'document' | 'audio' | 'archive' | 'backup';
+  notes?: string;
+  enabled: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface VaultDb {
   pinHash?: string;
   revokedNonces?: string[];
@@ -113,6 +139,7 @@ export interface VaultDb {
   notes: StoredQuickNote[];
   activities: StoredActivity[];
   devices: StoredDevice[];
+  storagePools?: StoredStoragePool[];
   preferences: StoredPreferences;
 }
 
@@ -135,6 +162,62 @@ export const ALLOWED_FOLDER_ICONS = ['folder', 'book', 'image', 'film', 'music',
 export const ALLOWED_NOTE_COLORS = ['indigo', 'teal', 'amber', 'rose', 'emerald', 'slate'];
 export const ACTIVE_UNSAFE_EXTENSIONS = ['svg', 'html', 'htm', 'xhtml', 'xml'];
 
+export const ALLOWED_POOL_PROVIDERS = [
+  'backblaze_b2',
+  'google_drive',
+  'cloudflare_r2',
+  'mega',
+  'proton_drive',
+  'mediafire',
+  'github_releases',
+  'custom_s3',
+  'webdav',
+] as const;
+
+export const ALLOWED_ROUTING_RULES = ['all', 'image', 'video', 'document', 'audio', 'archive', 'backup'] as const;
+
+export function sanitizeExternalUrl(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim().slice(0, 500);
+  if (!trimmed) return undefined;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return undefined;
+    return parsed.toString();
+  } catch {
+    return undefined;
+  }
+}
+
+export function detectConfiguredEnvPools(env: Record<string, string | undefined>): Array<{
+  prefix: string;
+  provider: 'backblaze_b2' | 'cloudflare_r2' | 'custom_s3';
+  configured: boolean;
+  bucketName?: string;
+}> {
+  const candidates: Array<{ prefix: string; provider: 'backblaze_b2' | 'cloudflare_r2' | 'custom_s3' }> = [
+    { prefix: 'B2_POOL_2', provider: 'backblaze_b2' },
+    { prefix: 'B2_POOL_3', provider: 'backblaze_b2' },
+    { prefix: 'B2_POOL_4', provider: 'backblaze_b2' },
+    { prefix: 'B2_POOL_5', provider: 'backblaze_b2' },
+    { prefix: 'R2', provider: 'cloudflare_r2' },
+    { prefix: 'S3_POOL_2', provider: 'custom_s3' },
+  ];
+  return candidates.map(({ prefix, provider }) => {
+    const keyId = (env[`${prefix}_KEY_ID`] || '').trim();
+    const appKey = (env[`${prefix}_APPLICATION_KEY`] || '').trim();
+    const bucket = (env[`${prefix}_BUCKET_NAME`] || '').trim();
+    const endpoint = (env[`${prefix}_ENDPOINT`] || '').trim();
+    const configured = Boolean(keyId && appKey && bucket && endpoint);
+    return {
+      prefix,
+      provider,
+      configured,
+      ...(configured ? { bucketName: bucket } : {}),
+    };
+  });
+}
+
 export function createEmptyVaultDb(quotaBytes = DEFAULT_QUOTA_BYTES): VaultDb {
   return {
     folders: [],
@@ -142,6 +225,7 @@ export function createEmptyVaultDb(quotaBytes = DEFAULT_QUOTA_BYTES): VaultDb {
     notes: [],
     activities: [],
     devices: [],
+    storagePools: [],
     revokedNonces: [],
     preferences: {
       ownerId: 'owner',
@@ -167,6 +251,7 @@ export function normalizeVaultDb(parsed: Partial<VaultDb> | null | undefined, qu
     notes: Array.isArray(parsed.notes) ? parsed.notes : [],
     activities: Array.isArray(parsed.activities) ? parsed.activities : [],
     devices: Array.isArray(parsed.devices) ? parsed.devices : [],
+    storagePools: Array.isArray(parsed.storagePools) ? parsed.storagePools : [],
     revokedNonces: Array.isArray(parsed.revokedNonces) ? parsed.revokedNonces.slice(-100) : [],
     preferences: {
       ...empty.preferences,

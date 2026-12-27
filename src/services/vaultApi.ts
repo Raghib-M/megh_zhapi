@@ -3,12 +3,16 @@ import type {
   AuthSession,
   AutoLockMinutes,
   DeviceSession,
+  EnvPoolStatus,
   FileItem,
   Folder,
   FolderColor,
   FolderIconName,
   NoteColor,
+  PoolRoutingRule,
   QuickNote,
+  StoragePool,
+  StoragePoolProvider,
   ThemeMode,
   UserPreferences,
   ViewMode,
@@ -577,6 +581,101 @@ export async function saveVaultPreferences(
 export async function revokeVaultDevice(token: string, deviceId: string): Promise<void> {
   await apiJson(`/api/vault/devices/${encodeURIComponent(deviceId)}/revoke`, {
     method: 'POST',
+    token,
+  });
+}
+
+// Multi-Storage Pools
+export interface PrimaryPoolInfo {
+  provider: StoragePoolProvider;
+  configured: boolean;
+  backend: 'b2' | 'local';
+  bucketName: string;
+  quotaBytes: number;
+}
+
+export interface StoragePoolsResponse {
+  pools: StoragePool[];
+  envPools: EnvPoolStatus[];
+  primaryPool: PrimaryPoolInfo;
+}
+
+function mapStoragePool(raw: Record<string, unknown>): StoragePool {
+  return {
+    id: String(raw.id || ''),
+    ownerId: String(raw.ownerId || 'owner'),
+    name: String(raw.name || ''),
+    provider: (raw.provider as StoragePoolProvider) || 'backblaze_b2',
+    quotaBytes: Number(raw.quotaBytes || 10 * 1024 * 1024 * 1024),
+    envPrefix: typeof raw.envPrefix === 'string' ? raw.envPrefix : undefined,
+    bucketName: typeof raw.bucketName === 'string' ? raw.bucketName : undefined,
+    endpointHost: typeof raw.endpointHost === 'string' ? raw.endpointHost : undefined,
+    externalUrl: typeof raw.externalUrl === 'string' ? raw.externalUrl : undefined,
+    routingRule: (raw.routingRule as PoolRoutingRule) || 'backup',
+    notes: typeof raw.notes === 'string' ? raw.notes : undefined,
+    enabled: raw.enabled !== false,
+    createdAt: toDate(raw.createdAt),
+    updatedAt: toDate(raw.updatedAt),
+  };
+}
+
+export async function fetchStoragePools(token: string): Promise<StoragePoolsResponse> {
+  const data = await apiJson<{
+    pools: Record<string, unknown>[];
+    envPools: EnvPoolStatus[];
+    primaryPool: PrimaryPoolInfo;
+  }>('/api/storage-pools', { token });
+  return {
+    pools: (data.pools || []).map(mapStoragePool),
+    envPools: Array.isArray(data.envPools) ? data.envPools : [],
+    primaryPool: data.primaryPool,
+  };
+}
+
+export interface CreateStoragePoolPayload {
+  name: string;
+  provider: StoragePoolProvider;
+  quotaBytes: number;
+  envPrefix?: string;
+  bucketName?: string;
+  endpointHost?: string;
+  externalUrl?: string;
+  routingRule: PoolRoutingRule;
+  notes?: string;
+  enabled?: boolean;
+}
+
+export async function createStoragePool(
+  token: string,
+  payload: CreateStoragePoolPayload
+): Promise<StoragePool> {
+  const data = await apiJson<{ pool: Record<string, unknown> }>('/api/storage-pools', {
+    method: 'POST',
+    token,
+    body: payload,
+  });
+  return mapStoragePool(data.pool);
+}
+
+export async function updateStoragePool(
+  token: string,
+  poolId: string,
+  patch: Partial<CreateStoragePoolPayload>
+): Promise<StoragePool> {
+  const data = await apiJson<{ pool: Record<string, unknown> }>(
+    `/api/storage-pools/${encodeURIComponent(poolId)}`,
+    {
+      method: 'PATCH',
+      token,
+      body: patch,
+    }
+  );
+  return mapStoragePool(data.pool);
+}
+
+export async function deleteStoragePool(token: string, poolId: string): Promise<void> {
+  await apiJson(`/api/storage-pools/${encodeURIComponent(poolId)}`, {
+    method: 'DELETE',
     token,
   });
 }

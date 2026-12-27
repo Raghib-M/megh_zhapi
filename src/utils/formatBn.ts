@@ -88,6 +88,8 @@ export const ACTIVITY_LABELS_BN: Record<ActivityAction, string> = {
   note_update: 'নোট হালনাগাদ করা হয়েছে',
   note_delete: 'নোট মুছে ফেলা হয়েছে',
   pin_change: 'সিকিউরিটি পিন বদলানো হয়েছে',
+  storage_pool_create: 'নতুন স্টোরেজ পুল যুক্ত হয়েছে',
+  storage_pool_delete: 'স্টোরেজ পুল সরানো হয়েছে',
   login: 'ভল্টে প্রবেশ করা হয়েছে',
 };
 

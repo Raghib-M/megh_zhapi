@@ -33,11 +33,25 @@ export type ActivityAction =
   | 'note_update'
   | 'note_delete'
   | 'pin_change'
+  | 'storage_pool_create'
+  | 'storage_pool_delete'
   | 'login';
 
 export type ThemeMode = 'dark' | 'light';
 export type ViewMode = 'grid' | 'list' | 'mosaic';
-export type BnFontStyle = 'literary' | 'modern' | 'rounded';
+export type BnFontStyle =
+  | 'shishir'
+  | 'kuyasha'
+  | 'showpnopuri'
+  | 'mayaboti'
+  | 'sangbadpatra'
+  | 'ekushey'
+  | 'purnopran'
+  | 'tatsama'
+  | 'sirajee'
+  | 'nolua'
+  | 'snigdha'
+  | 'sorolota';
 export type AutoLockMinutes = 0 | 5 | 15 | 30;
 
 export type NavSection =
@@ -51,8 +65,46 @@ export type NavSection =
   | 'activity'
   | 'trash'
   | 'storage'
+  | 'storage-pools'
   | 'devices'
   | 'settings';
+
+export type StoragePoolProvider =
+  | 'backblaze_b2'
+  | 'google_drive'
+  | 'cloudflare_r2'
+  | 'mega'
+  | 'proton_drive'
+  | 'mediafire'
+  | 'github_releases'
+  | 'custom_s3'
+  | 'webdav';
+
+export type PoolRoutingRule = 'all' | 'image' | 'video' | 'document' | 'audio' | 'archive' | 'backup';
+
+export interface StoragePool {
+  id: string;
+  ownerId: string;
+  name: string;
+  provider: StoragePoolProvider;
+  quotaBytes: number;
+  envPrefix?: string;
+  bucketName?: string;
+  endpointHost?: string;
+  externalUrl?: string;
+  routingRule: PoolRoutingRule;
+  notes?: string;
+  enabled: boolean;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export interface EnvPoolStatus {
+  prefix: string;
+  provider: 'backblaze_b2' | 'cloudflare_r2' | 'custom_s3';
+  configured: boolean;
+  bucketName?: string;
+}
 
 export interface AuthSession {
   token: string;

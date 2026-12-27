@@ -401,8 +401,8 @@ export const FilePreviewModal: React.FC<FilePreviewModalProps> = ({
           alt=""
           aria-hidden="true"
           referrerPolicy="no-referrer"
-          className="pointer-events-none fixed inset-0 w-full h-full object-cover opacity-[0.14] blur-3xl scale-125 transition-all duration-700"
-          style={{ filter: `blur(64px) ${getImageFilterCss(filterId) === 'none' ? '' : getImageFilterCss(filterId)}` }}
+          className="pointer-events-none fixed inset-0 w-full h-full object-cover opacity-[0.14] scale-120 transition-all duration-700"
+          style={{ filter: `blur(36px) ${getImageFilterCss(filterId) === 'none' ? '' : getImageFilterCss(filterId)}` }}
         />
       )}
 

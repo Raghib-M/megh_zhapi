@@ -8,6 +8,7 @@ import {
   Moon,
   Shield,
   Sun,
+  Tv,
   Type,
   User,
 } from 'lucide-react';
@@ -15,6 +16,11 @@ import type { AutoLockMinutes, BnFontStyle, StorageStats, ThemeMode, UserPrefere
 import { formatBytesBn, formatPercentBn } from '../utils/formatBn';
 import { isValidPinFormat, toAsciiDigits } from '../utils/phoneHelpers';
 import { PWAInstallButton } from '../components/PWAInstallButton';
+import {
+  MeghjhanpiWordmark,
+  WORDMARK_STYLE_OPTIONS,
+  type WordmarkStyle,
+} from '../components/MeghjhanpiWordmark';
 
 interface SettingsPageProps {
   preferences: UserPreferences;
@@ -22,6 +28,10 @@ interface SettingsPageProps {
   storageBackend?: 'b2' | 'local' | 'unconfigured';
   bnFont?: BnFontStyle;
   onChangeBnFont?: (font: BnFontStyle) => void;
+  wordmarkStyle?: WordmarkStyle;
+  onChangeWordmarkStyle?: (style: WordmarkStyle) => void;
+  tvMode?: boolean;
+  onToggleTvMode?: () => void;
   ambientEnabled: boolean;
   onToggleAmbient: () => void;
   onOpenShortcuts: () => void;
@@ -33,27 +43,114 @@ interface SettingsPageProps {
   onLockVault: () => Promise<void>;
 }
 
-const FONT_OPTIONS: Array<{ value: BnFontStyle; label: string; sample: string; note: string; fontFamily: string }> = [
+const FONT_GROUPS: Array<{
+  title: string;
+  options: Array<{
+    value: BnFontStyle;
+    label: string;
+    sample: string;
+    note: string;
+    fontFamily: string;
+  }>;
+}> = [
   {
-    value: 'literary',
-    label: 'সাহিত্যিক',
-    sample: 'আমার নিজের আকাশ',
-    note: 'Tiro Bangla ও Anek Bangla',
-    fontFamily: "'Tiro Bangla', Georgia, serif",
+    title: 'কাব্যিক ও মেঘলা',
+    options: [
+      {
+        value: 'shishir',
+        label: 'আলিনুর শিশির',
+        sample: 'আমার নিজের আকাশ',
+        note: 'মোঃ আলিনুর ইসলাম · মেঘলা ও কাব্যিক',
+        fontFamily: "'AlinurShishir', 'Anek Bangla', sans-serif",
+      },
+      {
+        value: 'kuyasha',
+        label: 'আলিনুর কুয়াশা',
+        sample: 'আমার নিজের আকাশ',
+        note: 'মোঃ আলিনুর ইসলাম · কুয়াশাচ্ছন্ন রূপ',
+        fontFamily: "'AlinurKuyasha', 'Anek Bangla', sans-serif",
+      },
+      {
+        value: 'showpnopuri',
+        label: 'আলিনুর স্বপ্নপুরী',
+        sample: 'আমার নিজের আকাশ',
+        note: 'মোঃ আলিনুর ইসলাম · স্বপ্নিল শিরোনাম',
+        fontFamily: "'AlinurShowpnopuri', 'Anek Bangla', sans-serif",
+      },
+      {
+        value: 'mayaboti',
+        label: 'আলিনুর মায়াবতী',
+        sample: 'আমার নিজের আকাশ',
+        note: 'মোঃ আলিনুর ইসলাম · ক্যালিগ্রাফিক রূপ',
+        fontFamily: "'AlinurMayaboti', 'Anek Bangla', sans-serif",
+      },
+    ],
   },
   {
-    value: 'modern',
-    label: 'আধুনিক',
-    sample: 'আমার নিজের আকাশ',
-    note: 'Anek Bangla জ্যামিতিক রূপ',
-    fontFamily: "'Anek Bangla', sans-serif",
+    title: 'শিরোনাম ও ঐতিহ্য',
+    options: [
+      {
+        value: 'sangbadpatra',
+        label: 'আলিনুর সংবাদপত্র ২',
+        sample: 'আমার নিজের আকাশ',
+        note: 'মোঃ আলিনুর ইসলাম · ছিন্ন মাত্রা শিরোনাম',
+        fontFamily: "'AlinurSangbadpatra2', 'Anek Bangla', sans-serif",
+      },
+      {
+        value: 'ekushey',
+        label: 'মেহেদী একুশে',
+        sample: 'আমার নিজের আকাশ',
+        note: 'মোঃ আলিনুর ইসলাম · একুশে ঐতিহ্য',
+        fontFamily: "'MehdiEkushey', 'Anek Bangla', sans-serif",
+      },
+      {
+        value: 'purnopran',
+        label: 'পূর্ণ প্রাণ',
+        sample: 'আমার নিজের আকাশ',
+        note: 'মোঃ হাসান মাহমুদ পলাশ · সজীব আধুনিক',
+        fontFamily: "'PurnoPran', 'Anek Bangla', sans-serif",
+      },
+      {
+        value: 'tatsama',
+        label: 'আলিনুর তৎসম',
+        sample: 'আমার নিজের আকাশ',
+        note: 'মোঃ আলিনুর ইসলাম · ধ্রুপদি ও সাহিত্যিক',
+        fontFamily: "'AlinurTatsama', 'Anek Bangla', serif",
+      },
+    ],
   },
   {
-    value: 'rounded',
-    label: 'কোমল',
-    sample: 'আমার নিজের আকাশ',
-    note: 'Baloo Da 2 গোলাকার রূপ',
-    fontFamily: "'Baloo Da 2', sans-serif",
+    title: 'হস্তলিপি ও শান্ত রূপ',
+    options: [
+      {
+        value: 'sirajee',
+        label: 'সিরাজী সানজার',
+        sample: 'আমার নিজের আকাশ',
+        note: 'মোঃ সিরাজুল ইসলাম · ক্লাসিক হস্তলিপি',
+        fontFamily: "'SirajeeSanjar', 'Anek Bangla', serif",
+      },
+      {
+        value: 'nolua',
+        label: 'সবুজ নলুয়া',
+        sample: 'আমার নিজের আকাশ',
+        note: 'আবদুর রহিম · জৈব তুলির লেখা',
+        fontFamily: "'ShobujNolua', 'Anek Bangla', sans-serif",
+      },
+      {
+        value: 'snigdha',
+        label: 'আলিনুর স্নিগ্ধা',
+        sample: 'আমার নিজের আকাশ',
+        note: 'মোঃ আলিনুর ইসলাম · পুরো অ্যাপে কোমল',
+        fontFamily: "'AlinurSnigdha', 'Anek Bangla', sans-serif",
+      },
+      {
+        value: 'sorolota',
+        label: 'সাব্বির সরলতা',
+        sample: 'আমার নিজের আকাশ',
+        note: 'মোঃ সাজ্জাদ হোসেন সাব্বীর · পুরো অ্যাপে সরল',
+        fontFamily: "'SabbirSorolota', 'Anek Bangla', sans-serif",
+      },
+    ],
   },
 ];
 
@@ -68,8 +165,12 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   preferences,
   stats,
   storageBackend = 'local',
-  bnFont = 'literary',
+  bnFont = 'shishir',
   onChangeBnFont,
+  wordmarkStyle = 'cloud',
+  onChangeWordmarkStyle,
+  tvMode = false,
+  onToggleTvMode,
   ambientEnabled,
   onToggleAmbient,
   onOpenShortcuts,
@@ -133,7 +234,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   };
 
   return (
-    <div className="space-y-6 max-w-4xl mx-auto mj-page-enter">
+    <div className="space-y-6 max-w-5xl 2xl:max-w-6xl mx-auto mj-page-enter">
       <div>
         <h1 className="text-xl sm:text-2xl font-semibold">সেটিংস</h1>
         <p className="text-sm text-[var(--mj-text-muted)]">
@@ -285,32 +386,42 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           </button>
         </div>
 
-        {/* Bengali Font Mood Selector */}
-        {onChangeBnFont && (
-          <div className="pt-3 border-t border-[var(--mj-border)]/70 space-y-2.5">
-            <div className="flex items-center gap-2 text-xs font-semibold text-[var(--mj-text)]">
-              <Type className="w-4 h-4 text-[var(--mj-secondary)]" />
-              <span>বাংলা ফন্টের শৈলী</span>
+        {/* Meghjhanpi Symbol-Typography Wordmark Selector */}
+        {onChangeWordmarkStyle && (
+          <div className="pt-3 border-t border-[var(--mj-border)]/70 space-y-3">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div className="flex items-center gap-2 text-xs font-semibold text-[var(--mj-text)]">
+                <Type className="w-4 h-4 text-[var(--mj-accent)]" />
+                <span>মেঘঝাঁপি ক্যালিগ্রাফি লোগো</span>
+              </div>
+              <span className="text-[11px] text-[var(--mj-text-muted)]">
+                ৩টি হাতে-আঁকা বাংলা শৈলী
+              </span>
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-              {FONT_OPTIONS.map((opt) => {
-                const active = bnFont === opt.value;
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              {WORDMARK_STYLE_OPTIONS.map((opt) => {
+                const active = wordmarkStyle === opt.id;
                 return (
                   <button
-                    key={opt.value}
+                    key={opt.id}
                     type="button"
-                    onClick={() => onChangeBnFont(opt.value)}
-                    className={`p-3.5 rounded-xl border text-left transition cursor-pointer space-y-1 ${
+                    onClick={() => onChangeWordmarkStyle(opt.id)}
+                    className={`p-3.5 rounded-xl border text-left transition cursor-pointer flex flex-col justify-between gap-2.5 ${
                       active
-                        ? 'border-[var(--mj-secondary)] bg-[var(--mj-secondary)]/12'
+                        ? 'border-[var(--mj-accent)] bg-[var(--mj-accent)]/12 ring-1 ring-[var(--mj-accent)]/40'
                         : 'border-[var(--mj-border)] hover:bg-[var(--mj-elevated)]'
                     }`}
                   >
-                    <div className="text-xs font-semibold text-[var(--mj-text-muted)]">{opt.label}</div>
-                    <div className="text-lg leading-snug text-[var(--mj-text)]" style={{ fontFamily: opt.fontFamily }}>
-                      {opt.sample}
+                    <div className="flex justify-center py-2">
+                      <MeghjhanpiWordmark variant={opt.id} size="md" animated={active} />
                     </div>
-                    <div className="text-[11px] text-[var(--mj-text-muted)]">{opt.note}</div>
+                    <div className="space-y-0.5">
+                      <div className="text-xs font-semibold text-[var(--mj-text)] flex items-center justify-between gap-2">
+                        <span>{opt.label}</span>
+                        <span className="text-[10px] font-normal text-[var(--mj-text-muted)]">{opt.fontLabel}</span>
+                      </div>
+                      <div className="text-[10px] text-[var(--mj-text-muted)] leading-snug line-clamp-2">{opt.note}</div>
+                    </div>
                   </button>
                 );
               })}
@@ -318,15 +429,82 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           </div>
         )}
 
+        {/* Bengali Font Mood Selector — 12 unique Lipighor free fonts */}
+        {onChangeBnFont && (
+          <div className="pt-3 border-t border-[var(--mj-border)]/70 space-y-4">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div className="flex items-center gap-2 text-xs font-semibold text-[var(--mj-text)]">
+                <Type className="w-4 h-4 text-[var(--mj-secondary)]" />
+                <span>বাংলা ফন্টের শৈলী (১২টি লিপিঘর ফ্রি ফন্ট)</span>
+              </div>
+              <span className="text-[11px] text-[var(--mj-text-muted)]">
+                সৌজন্যে: লিপিঘর (lipighor.com)
+              </span>
+            </div>
+
+            {FONT_GROUPS.map((group) => (
+              <div key={group.title} className="space-y-2">
+                <div className="text-[11px] font-medium text-[var(--mj-text-muted)] tracking-wide">
+                  {group.title}
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                  {group.options.map((opt) => {
+                    const active = bnFont === opt.value;
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        onClick={() => onChangeBnFont(opt.value)}
+                        className={`p-3.5 rounded-xl border text-left transition cursor-pointer space-y-1.5 ${
+                          active
+                            ? 'border-[var(--mj-secondary)] bg-[var(--mj-secondary)]/12 ring-1 ring-[var(--mj-secondary)]/40'
+                            : 'border-[var(--mj-border)] hover:bg-[var(--mj-elevated)]'
+                        }`}
+                      >
+                        <div className="text-xs font-medium text-[var(--mj-text-muted)] truncate">{opt.label}</div>
+                        <div
+                          className="text-lg xl:text-xl leading-snug text-[var(--mj-text)]"
+                          style={{ fontFamily: opt.fontFamily, fontWeight: 400 }}
+                        >
+                          {opt.sample}
+                        </div>
+                        <div className="text-[11px] text-[var(--mj-text-muted)] leading-snug line-clamp-1">{opt.note}</div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+
         <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-[var(--mj-border)]/70">
-          <button
-            type="button"
-            onClick={onToggleAmbient}
-            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg border border-[var(--mj-border)] bg-[var(--mj-elevated)] text-xs font-medium hover:border-[var(--mj-secondary)] cursor-pointer"
-          >
-            <CloudRain className={`w-4 h-4 ${ambientEnabled ? 'text-[var(--mj-secondary)]' : 'text-[var(--mj-text-muted)]'}`} />
-            <span>বৃষ্টি ও মেঘের অ্যানিমেশন: {ambientEnabled ? 'চালু' : 'বন্ধ'}</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2.5">
+            {onToggleTvMode && (
+              <button
+                type="button"
+                onClick={onToggleTvMode}
+                aria-pressed={tvMode}
+                className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-lg border text-xs font-medium transition cursor-pointer ${
+                  tvMode
+                    ? 'border-[var(--mj-accent)] bg-[var(--mj-accent)]/15 text-[var(--mj-accent)]'
+                    : 'border-[var(--mj-border)] bg-[var(--mj-elevated)] hover:border-[var(--mj-accent)]'
+                }`}
+              >
+                <Tv className="w-4 h-4" />
+                <span>টিভি মোড (বড় পর্দা ও রিমোট): {tvMode ? 'চালু' : 'বন্ধ'}</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={onToggleAmbient}
+              className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg border border-[var(--mj-border)] bg-[var(--mj-elevated)] text-xs font-medium hover:border-[var(--mj-secondary)] cursor-pointer"
+            >
+              <CloudRain className={`w-4 h-4 ${ambientEnabled ? 'text-[var(--mj-secondary)]' : 'text-[var(--mj-text-muted)]'}`} />
+              <span>বৃষ্টি ও মেঘের অ্যানিমেশন: {ambientEnabled ? 'চালু' : 'বন্ধ'}</span>
+            </button>
+          </div>
 
           <button
             type="button"

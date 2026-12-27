@@ -12,6 +12,7 @@ import {
   Sun,
 } from 'lucide-react';
 import { MeghjhanpiLogo } from './MeghjhanpiLogo';
+import { MeghjhanpiWordmark, readStoredWordmarkStyle, type WordmarkStyle } from './MeghjhanpiWordmark';
 import { MonsoonSkyAmbient } from './MonsoonSkyAmbient';
 import { AnimatedText } from './AnimatedText';
 import { toAsciiDigits, toBengaliDigits } from '../utils/phoneHelpers';
@@ -19,6 +20,7 @@ import type { ThemeMode } from '../types/cloud';
 
 interface LoginScreenProps {
   theme: ThemeMode;
+  wordmarkStyle?: WordmarkStyle;
   ambientEnabled?: boolean;
   onToggleAmbient?: () => void;
   onToggleTheme: () => void;
@@ -40,6 +42,7 @@ const TAGLINE_PHRASES = [
 
 export const LoginScreen: React.FC<LoginScreenProps> = ({
   theme,
+  wordmarkStyle,
   ambientEnabled = true,
   onToggleAmbient,
   onToggleTheme,
@@ -48,6 +51,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
   authError,
   onClearError,
 }) => {
+  const activeWordmark = wordmarkStyle || readStoredWordmarkStyle();
   const [pin, setPin] = useState('');
   const [localError, setLocalError] = useState<string | null>(null);
   const [shakeKey, setShakeKey] = useState(0);
@@ -169,12 +173,10 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
       <MonsoonSkyAmbient enabled={ambientEnabled} intensity="full" />
 
       {/* Top bar */}
-      <header className="relative z-10 flex items-center justify-between px-6 md:px-10 h-[68px]">
+      <header className="relative z-10 flex items-center justify-between px-6 md:px-10 min-[1600px]:px-14 h-[64px] md:h-[72px] shrink-0">
         <div className="group flex items-center gap-3">
-          <MeghjhanpiLogo size={34} animated={ambientEnabled} />
-          <span className="mj-font-display text-xl leading-normal py-0.5 tracking-tight whitespace-nowrap">
-            <AnimatedText mode="shimmer" text="মেঘঝাঁপি" />
-          </span>
+          <MeghjhanpiLogo size={36} animated={ambientEnabled} />
+          <MeghjhanpiWordmark variant={activeWordmark} size="md" animated={ambientEnabled} />
         </div>
         <div className="flex items-center gap-2 shrink-0">
           {onToggleAmbient && (
@@ -210,18 +212,23 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
       </header>
 
       {/* Main split showcase */}
-      <main className="relative z-10 flex-1 flex items-center justify-center px-5 py-8">
-        <div className="w-full max-w-5xl grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-center">
+      <main className="relative z-10 flex-1 flex items-center justify-center px-5 md:px-10 min-[1600px]:px-14 py-4 md:py-6 mj-tv-short-compact">
+        <div className="w-full max-w-6xl min-[1600px]:max-w-[1380px] grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 min-[1600px]:gap-16 items-center">
           {/* Left: Animated Bengali brand story */}
           <div className="lg:col-span-7 space-y-5 lg:space-y-6 order-2 lg:order-1">
             <div
-              className="mj-stagger-item text-xs font-medium tracking-wide text-[var(--mj-secondary)]"
+              className="mj-stagger-item space-y-4"
               style={{ '--mj-delay': '40ms' } as React.CSSProperties}
             >
-              <AnimatedText mode="glow" text="ব্যক্তিগত ক্লাউড ভল্ট · সিকিউরিটি পিন সুরক্ষা" />
+              <div className="text-xs font-medium tracking-wide text-[var(--mj-secondary)]">
+                <AnimatedText mode="glow" text="ব্যক্তিগত ক্লাউড ভল্ট · সিকিউরিটি পিন সুরক্ষা" />
+              </div>
+              <div className="pt-1">
+                <MeghjhanpiWordmark variant={activeWordmark} size="hero" animated={ambientEnabled} />
+              </div>
             </div>
 
-            <h1 className="mj-font-display text-4xl sm:text-5xl lg:text-[3.6rem] leading-[1.34] text-balance">
+            <h1 className="mj-font-display text-2xl sm:text-3xl lg:text-[2.25rem] min-[1600px]:text-[2.6rem] leading-[1.34] text-balance text-[var(--mj-text)]/92">
               <AnimatedText mode="ink" text="আমার ফাইল," staggerMs={110} />{' '}
               <AnimatedText mode="shimmer" text="আমার নিজের আকাশ।" />
             </h1>
@@ -281,7 +288,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
               style={{
                 transform: `translate3d(${parallax.x * -0.28}px, ${parallax.y * -0.22}px, 0)`,
               }}
-              className={`rounded-2xl border border-[var(--mj-border)] bg-[var(--mj-surface)]/92 backdrop-blur-md p-6 sm:p-7 space-y-5 shadow-2xl transition-transform duration-300 ease-out ${
+              className={`rounded-2xl border border-[var(--mj-border)] bg-[var(--mj-surface)]/92 backdrop-blur-md p-5 sm:p-6 lg:p-7 space-y-4 lg:space-y-5 shadow-2xl transition-transform duration-300 ease-out ${
                 displayError ? 'mj-shake border-[var(--mj-danger)]/55' : ''
               } ${unlocking ? 'mj-unlock-burst border-[var(--mj-secondary)]' : ''}`}
             >
@@ -368,7 +375,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
               )}
 
               {/* Tactile Numeric Keypad */}
-              <div className="grid grid-cols-3 gap-2" aria-label="পিন কিপ্যাড">
+              <div className="mj-tv-keypad-compact grid grid-cols-3 gap-2" aria-label="পিন কিপ্যাড">
                 {KEYPAD_KEYS.map((key) => {
                   const isClear = key === 'C';
                   const isDel = key === 'DEL';

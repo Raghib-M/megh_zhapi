@@ -1,9 +1,95 @@
 @import "tailwindcss";
 @custom-variant dark (&:where(.dark, .dark *));
 
+/* Self-hosted free Unicode Bengali fonts from Lipighor (lipighor.com/freefont.html) */
+@font-face {
+  font-family: 'AlinurShishir';
+  src: url('/fonts/AlinurShishir.woff2') format('woff2');
+  font-weight: 400 700;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'AlinurSangbadpatra2';
+  src: url('/fonts/AlinurSangbadpatra2.woff2') format('woff2');
+  font-weight: 400 700;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'AlinurMayaboti';
+  src: url('/fonts/AlinurMayaboti.woff2') format('woff2');
+  font-weight: 400 700;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'AlinurTatsama';
+  src: url('/fonts/AlinurTatsama.woff2') format('woff2');
+  font-weight: 400 700;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'AlinurSnigdha';
+  src: url('/fonts/AlinurSnigdha.woff2') format('woff2');
+  font-weight: 400 700;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'SabbirSorolota';
+  src: url('/fonts/SabbirSorolota.woff2') format('woff2');
+  font-weight: 400 700;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'AlinurKuyasha';
+  src: url('/fonts/AlinurKuyasha.woff2') format('woff2');
+  font-weight: 400 700;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'AlinurShowpnopuri';
+  src: url('/fonts/AlinurShowpnopuri.woff2') format('woff2');
+  font-weight: 400 700;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'MehdiEkushey';
+  src: url('/fonts/MehdiEkushey.woff2') format('woff2');
+  font-weight: 400 700;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'PurnoPran';
+  src: url('/fonts/PurnoPran.woff2') format('woff2');
+  font-weight: 400 700;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'SirajeeSanjar';
+  src: url('/fonts/SirajeeSanjar.woff2') format('woff2');
+  font-weight: 400 700;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'ShobujNolua';
+  src: url('/fonts/ShobujNolua.woff2') format('woff2');
+  font-weight: 400 700;
+  font-style: normal;
+  font-display: swap;
+}
+
 @layer base {
   :root {
-    --font-display: 'Tiro Bangla', 'Anek Bangla', Georgia, serif;
+    --font-display: 'AlinurShishir', 'Anek Bangla', system-ui, sans-serif;
     --font-sans: 'Anek Bangla', system-ui, -apple-system, sans-serif;
     --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
 
@@ -48,19 +134,105 @@
     -moz-osx-font-smoothing: grayscale;
   }
 
-  html[data-bn-font='literary'] {
-    --font-display: 'Tiro Bangla', 'Anek Bangla', Georgia, serif;
+  html[data-bn-font='shishir'] {
+    --font-display: 'AlinurShishir', 'Anek Bangla', system-ui, sans-serif;
     --font-sans: 'Anek Bangla', system-ui, -apple-system, sans-serif;
   }
 
-  html[data-bn-font='modern'] {
-    --font-display: 'Anek Bangla', system-ui, -apple-system, sans-serif;
+  html[data-bn-font='sangbadpatra'] {
+    --font-display: 'AlinurSangbadpatra2', 'Anek Bangla', system-ui, sans-serif;
     --font-sans: 'Anek Bangla', system-ui, -apple-system, sans-serif;
   }
 
-  html[data-bn-font='rounded'] {
-    --font-display: 'Baloo Da 2', 'Anek Bangla', system-ui, sans-serif;
-    --font-sans: 'Baloo Da 2', 'Anek Bangla', system-ui, sans-serif;
+  html[data-bn-font='mayaboti'] {
+    --font-display: 'AlinurMayaboti', 'Anek Bangla', system-ui, sans-serif;
+    --font-sans: 'Anek Bangla', system-ui, -apple-system, sans-serif;
+  }
+
+  html[data-bn-font='tatsama'] {
+    --font-display: 'AlinurTatsama', 'Anek Bangla', Georgia, serif;
+    --font-sans: 'Anek Bangla', system-ui, -apple-system, sans-serif;
+  }
+
+  html[data-bn-font='snigdha'] {
+    --font-display: 'AlinurSnigdha', 'Anek Bangla', system-ui, sans-serif;
+    --font-sans: 'AlinurSnigdha', 'Anek Bangla', system-ui, -apple-system, sans-serif;
+  }
+
+  html[data-bn-font='sorolota'] {
+    --font-display: 'SabbirSorolota', 'Anek Bangla', system-ui, sans-serif;
+    --font-sans: 'SabbirSorolota', 'Anek Bangla', system-ui, -apple-system, sans-serif;
+  }
+
+  html[data-bn-font='kuyasha'] {
+    --font-display: 'AlinurKuyasha', 'Anek Bangla', system-ui, sans-serif;
+    --font-sans: 'Anek Bangla', system-ui, -apple-system, sans-serif;
+  }
+
+  html[data-bn-font='showpnopuri'] {
+    --font-display: 'AlinurShowpnopuri', 'Anek Bangla', system-ui, sans-serif;
+    --font-sans: 'Anek Bangla', system-ui, -apple-system, sans-serif;
+  }
+
+  html[data-bn-font='ekushey'] {
+    --font-display: 'MehdiEkushey', 'Anek Bangla', system-ui, sans-serif;
+    --font-sans: 'Anek Bangla', system-ui, -apple-system, sans-serif;
+  }
+
+  html[data-bn-font='purnopran'] {
+    --font-display: 'PurnoPran', 'Anek Bangla', system-ui, sans-serif;
+    --font-sans: 'Anek Bangla', system-ui, -apple-system, sans-serif;
+  }
+
+  html[data-bn-font='sirajee'] {
+    --font-display: 'SirajeeSanjar', 'Anek Bangla', Georgia, serif;
+    --font-sans: 'Anek Bangla', system-ui, -apple-system, sans-serif;
+  }
+
+  html[data-bn-font='nolua'] {
+    --font-display: 'ShobujNolua', 'Anek Bangla', system-ui, sans-serif;
+    --font-sans: 'Anek Bangla', system-ui, -apple-system, sans-serif;
+  }
+
+  /* High-contrast Smart TV / Keyboard D-pad focus indicator */
+  :is(button, a, input, select, textarea, [tabindex]):focus-visible {
+    outline: 2.5px solid var(--mj-secondary);
+    outline-offset: 2px;
+    box-shadow: 0 0 0 5px color-mix(in srgb, var(--mj-secondary) 22%, transparent);
+  }
+
+  /* Automatic fluid typography for Full HD (1080p) & 4K TV viewports */
+  @media (min-width: 1680px) and (min-height: 900px) {
+    html {
+      font-size: 17px;
+    }
+  }
+
+  @media (min-width: 2200px) and (min-height: 1100px) {
+    html {
+      font-size: 19px;
+    }
+  }
+
+  /* Manual TV / Couch mode: larger legible UI, stronger D-pad ring, lighter GPU load */
+  html[data-tv-mode='on'] {
+    font-size: clamp(17.5px, 1.05vw, 21px);
+  }
+
+  html[data-tv-mode='on'] :is(button, a, input, select, textarea, [tabindex]):focus-visible {
+    outline: 3.5px solid var(--mj-accent);
+    outline-offset: 3px;
+    box-shadow: 0 0 0 8px color-mix(in srgb, var(--mj-accent) 26%, transparent);
+  }
+
+  html[data-tv-mode='on'] .mj-raindrop,
+  html[data-tv-mode='on'] .mj-mote {
+    opacity: 0.25 !important;
+  }
+
+  html[data-tv-mode='on'] .mj-card-lively:focus-within {
+    transform: translateY(-3px) scale(1.015);
+    border-color: var(--mj-accent);
   }
 
   body {
@@ -108,12 +280,8 @@
 
 .mj-font-display {
   font-family: var(--font-display);
-  letter-spacing: 0.005em;
-}
-
-html[data-bn-font='literary'] .mj-font-display,
-html:not([data-bn-font]) .mj-font-display {
   font-weight: 400;
+  letter-spacing: 0.005em;
 }
 
 /* ============================================================
@@ -701,6 +869,36 @@ button:hover .mj-theme-icon {
   animation: mjTextShimmer 7s linear infinite;
 }
 
+.mj-wordmark-shimmer {
+  background-image: linear-gradient(
+    102deg,
+    var(--mj-text) 0%,
+    var(--mj-primary) 26%,
+    var(--mj-secondary) 52%,
+    var(--mj-accent) 76%,
+    var(--mj-text) 100%
+  );
+  background-size: 240% auto;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: mjTextShimmer 8.5s ease-in-out infinite;
+}
+
+.mj-art-wordmark-shimmer {
+  background-image: linear-gradient(
+    108deg,
+    var(--mj-text) 0%,
+    var(--mj-text) 18%,
+    var(--mj-primary) 42%,
+    var(--mj-secondary) 64%,
+    var(--mj-accent) 82%,
+    var(--mj-text) 100%
+  );
+  background-size: 240% auto;
+  animation: mjTextShimmer 9s ease-in-out infinite;
+}
+
 .mj-word-rise {
   display: inline-block;
   animation: mjWordRise 460ms cubic-bezier(0.16, 1, 0.3, 1) both;
@@ -860,9 +1058,32 @@ button:hover .mj-theme-icon {
   }
 }
 
+@media (min-width: 1680px) {
+  .mj-mosaic-grid {
+    column-count: 5;
+    column-gap: 1.25rem;
+  }
+}
+
 .mj-mosaic-item {
   break-inside: avoid;
   margin-bottom: 1rem;
+  content-visibility: auto;
+  contain-intrinsic-size: 0 220px;
+}
+
+.mj-tv-overscan {
+  padding-inline: clamp(1rem, 2.5vw, 3rem);
+}
+
+@media (max-height: 760px) and (min-width: 1024px) {
+  .mj-tv-short-compact {
+    padding-top: 0.75rem;
+    padding-bottom: 0.75rem;
+  }
+  .mj-tv-keypad-compact button {
+    height: 2.55rem;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -894,6 +1115,8 @@ button:hover .mj-theme-icon {
   .mj-constellation-orbit,
   .mj-node-halo,
   .mj-text-shimmer,
+  .mj-wordmark-shimmer,
+  .mj-art-wordmark-shimmer,
   .mj-word-rise,
   .mj-cursor-blink,
   .mj-char-wave,
@@ -914,10 +1137,16 @@ button:hover .mj-theme-icon {
     animation: none !important;
   }
 
-  .mj-text-shimmer {
+  .mj-text-shimmer,
+  .mj-wordmark-shimmer {
     background-image: none !important;
     color: var(--mj-text) !important;
     -webkit-text-fill-color: var(--mj-text) !important;
+  }
+
+  .mj-art-wordmark-shimmer {
+    background-image: none !important;
+    background-color: var(--mj-text) !important;
   }
 
   .mj-card-lively:hover,

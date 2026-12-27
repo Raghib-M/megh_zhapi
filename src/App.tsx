@@ -1,7 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  BarChart3,
   Clock,
   CloudRain,
+  Database,
   Folder as FolderIcon,
   FolderOpen,
   HardDrive,
@@ -25,6 +27,12 @@ import {
 import { AuthProvider, useAuth } from './hooks/useAuth';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { MeghjhanpiLogo } from './components/MeghjhanpiLogo';
+import {
+  MeghjhanpiWordmark,
+  readStoredWordmarkStyle,
+  WORDMARK_STYLE_OPTIONS,
+  type WordmarkStyle,
+} from './components/MeghjhanpiWordmark';
 import { MonsoonSkyAmbient } from './components/MonsoonSkyAmbient';
 import { AnimatedText } from './components/AnimatedText';
 import { LoginScreen } from './components/LoginScreen';
@@ -44,6 +52,7 @@ import { ConstellationMapPage } from './pages/ConstellationMapPage';
 import { TrashPage } from './pages/TrashPage';
 import { ActivityPage } from './pages/ActivityPage';
 import { StorageAnalyticsPage } from './pages/StorageAnalyticsPage';
+import { StorageHubPage } from './pages/StorageHubPage';
 import { DevicesPage } from './pages/DevicesPage';
 import { SettingsPage } from './pages/SettingsPage';
 import {
@@ -98,23 +107,46 @@ import {
 } from './utils/fileHelpers';
 import { formatBytesBn, formatPercentBn } from './utils/formatBn';
 
-const NAV_ITEMS: Array<{ id: NavSection; label: string; icon: React.FC<{ className?: string }> }> = [
-  { id: 'dashboard', label: 'আমার আকাশ', icon: Home },
-  { id: 'files', label: 'আমার ঝাঁপি', icon: FolderOpen },
-  { id: 'folders', label: 'খোপ', icon: FolderIcon },
-  { id: 'recent', label: 'সাম্প্রতিক', icon: Clock },
-  { id: 'favourites', label: 'প্রিয়', icon: Star },
-  { id: 'notes', label: 'দ্রুত নোট', icon: StickyNote },
-  { id: 'map', label: 'ফাইলের মানচিত্র', icon: Network },
-  { id: 'activity', label: 'কাজের ইতিহাস', icon: Clock },
-  { id: 'trash', label: 'ফেলে রাখা', icon: Trash2 },
+const NAV_GROUPS: Array<{
+  title: string;
+  items: Array<{ id: NavSection; label: string; icon: React.FC<{ className?: string }> }>;
+}> = [
+  {
+    title: 'মূল ভল্ট',
+    items: [
+      { id: 'dashboard', label: 'আমার আকাশ', icon: Home },
+      { id: 'files', label: 'আমার ঝাঁপি', icon: FolderOpen },
+      { id: 'folders', label: 'খোপ', icon: FolderIcon },
+      { id: 'recent', label: 'সাম্প্রতিক', icon: Clock },
+      { id: 'favourites', label: 'প্রিয়', icon: Star },
+    ],
+  },
+  {
+    title: 'সৃষ্টি ও বিশ্লেষণ',
+    items: [
+      { id: 'notes', label: 'দ্রুত নোট', icon: StickyNote },
+      { id: 'map', label: 'ফাইলের মানচিত্র', icon: Network },
+      { id: 'storage', label: 'জায়গার বিশ্লেষণ', icon: BarChart3 },
+    ],
+  },
+  {
+    title: 'স্টোরেজ ও পুল',
+    items: [{ id: 'storage-pools', label: 'স্টোরেজ পুল', icon: Database }],
+  },
+  {
+    title: 'ব্যবস্থাপনা',
+    items: [
+      { id: 'activity', label: 'কাজের ইতিহাস', icon: Clock },
+      { id: 'trash', label: 'ফেলে রাখা', icon: Trash2 },
+    ],
+  },
 ];
 
 const MOBILE_TABS: Array<{ id: NavSection; label: string; icon: React.FC<{ className?: string }> }> = [
   { id: 'dashboard', label: 'আকাশ', icon: Home },
   { id: 'files', label: 'ঝাঁপি', icon: FolderOpen },
-  { id: 'notes', label: 'নোট', icon: StickyNote },
-  { id: 'favourites', label: 'প্রিয়', icon: Star },
+  { id: 'storage', label: 'বিশ্লেষণ', icon: BarChart3 },
+  { id: 'storage-pools', label: 'পুল', icon: Database },
   { id: 'settings', label: 'সেটিংস', icon: Settings },
 ];
 
@@ -128,7 +160,8 @@ const PAGE_TITLES: Record<NavSection, string> = {
   map: 'ফাইলের মানচিত্র',
   activity: 'কাজের ইতিহাস',
   trash: 'ফেলে রাখা',
-  storage: 'জায়গার হিসাব',
+  storage: 'জায়গার বিশ্লেষণ',
+  'storage-pools': 'স্টোরেজ পুল',
   devices: 'আমার ডিভাইস',
   settings: 'সেটিংস',
 };
@@ -176,11 +209,33 @@ const MeghjhanpiWorkspace: React.FC = () => {
   const [bnFont, setBnFont] = useState<BnFontStyle>(() => {
     try {
       const saved = localStorage.getItem('meghjhanpi_bn_font');
-      return saved === 'modern' || saved === 'rounded' ? saved : 'literary';
+      const allowed: BnFontStyle[] = [
+        'shishir',
+        'kuyasha',
+        'showpnopuri',
+        'mayaboti',
+        'sangbadpatra',
+        'ekushey',
+        'purnopran',
+        'tatsama',
+        'sirajee',
+        'nolua',
+        'snigdha',
+        'sorolota',
+      ];
+      return saved && allowed.includes(saved as BnFontStyle) ? (saved as BnFontStyle) : 'shishir';
     } catch {
-      return 'literary';
+      return 'shishir';
     }
   });
+  const [tvMode, setTvMode] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('meghjhanpi_tv_mode') === 'on';
+    } catch {
+      return false;
+    }
+  });
+  const [wordmarkStyle, setWordmarkStyle] = useState<WordmarkStyle>(() => readStoredWordmarkStyle());
   const [section, setSection] = useState<NavSection>('dashboard');
   const [currentFolderId, setCurrentFolderId] = useState('');
   const [initialCategory, setInitialCategory] = useState<FileCategory | 'all'>('all');
@@ -278,6 +333,23 @@ const MeghjhanpiWorkspace: React.FC = () => {
       // ignore storage errors
     }
   }, [bnFont]);
+
+  useEffect(() => {
+    document.documentElement.setAttribute('data-tv-mode', tvMode ? 'on' : 'off');
+    try {
+      localStorage.setItem('meghjhanpi_tv_mode', tvMode ? 'on' : 'off');
+    } catch {
+      // ignore storage errors
+    }
+  }, [tvMode]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('meghjhanpi_wordmark_style', wordmarkStyle);
+    } catch {
+      // ignore storage errors
+    }
+  }, [wordmarkStyle]);
 
   const toggleAmbient = useCallback(() => {
     setAmbientEnabled((prev) => {
@@ -705,6 +777,7 @@ const MeghjhanpiWorkspace: React.FC = () => {
       <>
         <LoginScreen
           theme={theme}
+          wordmarkStyle={wordmarkStyle}
           ambientEnabled={ambientEnabled}
           onToggleAmbient={toggleAmbient}
           onToggleTheme={() => void toggleTheme()}
@@ -747,13 +820,13 @@ const MeghjhanpiWorkspace: React.FC = () => {
         />
       )}
 
-      {/* Fixed Sidebar (~240px on desktop) */}
+      {/* Fixed Sidebar (~240px on desktop, wider on TV) */}
       <aside
-        className={`fixed md:sticky top-0 left-0 z-40 h-screen w-[240px] shrink-0 flex flex-col border-r border-[var(--mj-border)] bg-[var(--mj-sidebar)] transition-transform duration-200 ${
+        className={`fixed md:sticky top-0 left-0 z-40 h-screen w-[248px] min-[1600px]:w-[276px] shrink-0 flex flex-col border-r border-[var(--mj-border)] bg-[var(--mj-sidebar)] transition-transform duration-200 ${
           mobileMenuOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'
         }`}
       >
-        <div className="h-[68px] px-5 flex items-center justify-between border-b border-[var(--mj-border)]/70 shrink-0">
+        <div className="h-[78px] px-5 flex items-center justify-between border-b border-[var(--mj-border)]/70 shrink-0">
           <button
             type="button"
             onClick={() => handleNavigate('dashboard')}
@@ -761,10 +834,8 @@ const MeghjhanpiWorkspace: React.FC = () => {
           >
             <MeghjhanpiLogo size={34} animated={ambientEnabled} />
             <div className="min-w-0">
-              <div className="mj-font-display text-lg leading-tight tracking-tight">
-                <AnimatedText mode="shimmer" text="মেঘঝাঁপি" />
-              </div>
-              <div className="text-[11px] text-[var(--mj-text-muted)] truncate">
+              <MeghjhanpiWordmark variant={wordmarkStyle} size="sm" animated={ambientEnabled} />
+              <div className="text-[10px] text-[var(--mj-text-muted)] truncate pl-0.5 mt-1">
                 সুরক্ষিত ব্যক্তিগত ভল্ট
               </div>
             </div>
@@ -779,38 +850,45 @@ const MeghjhanpiWorkspace: React.FC = () => {
           </button>
         </div>
 
-        <nav aria-label="মূল নেভিগেশন" className="flex-1 overflow-y-auto px-3 py-4 space-y-1">
-          {NAV_ITEMS.map((item) => {
-            const Icon = item.icon;
-            const active = section === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => handleNavigate(item.id)}
-                className={`mj-nav-item w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-sm cursor-pointer whitespace-nowrap ${
-                  active
-                    ? 'bg-[var(--mj-surface)] text-[var(--mj-primary)] font-medium border border-[var(--mj-border)] shadow-xs'
-                    : 'text-[var(--mj-text-muted)] hover:text-[var(--mj-text)] hover:bg-[var(--mj-surface)]/55 border border-transparent'
-                }`}
-              >
-                <span className="flex items-center gap-2.5">
-                  <Icon className="w-4 h-4 shrink-0" />
-                  <span>{item.label}</span>
-                </span>
-                {item.id === 'trash' && trashedCount > 0 && (
-                  <span className="text-[11px] tabular-nums text-[var(--mj-text-muted)]">
-                    {trashedCount}
-                  </span>
-                )}
-                {item.id === 'notes' && notes.length > 0 && (
-                  <span className="text-[11px] tabular-nums text-[var(--mj-text-muted)]">
-                    {notes.length}
-                  </span>
-                )}
-              </button>
-            );
-          })}
+        <nav aria-label="মূল নেভিগেশন" className="flex-1 overflow-y-auto px-3 py-3 space-y-4">
+          {NAV_GROUPS.map((group) => (
+            <div key={group.title} className="space-y-1">
+              <div className="px-3 pb-0.5 text-[10px] font-semibold tracking-wide text-[var(--mj-text-muted)]/75">
+                {group.title}
+              </div>
+              {group.items.map((item) => {
+                const Icon = item.icon;
+                const active = section === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => handleNavigate(item.id)}
+                    className={`mj-nav-item w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-sm cursor-pointer whitespace-nowrap ${
+                      active
+                        ? 'bg-[var(--mj-surface)] text-[var(--mj-primary)] font-medium border border-[var(--mj-border)] shadow-xs'
+                        : 'text-[var(--mj-text-muted)] hover:text-[var(--mj-text)] hover:bg-[var(--mj-surface)]/55 border border-transparent'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <Icon className="w-4 h-4 shrink-0" />
+                      <span>{item.label}</span>
+                    </span>
+                    {item.id === 'trash' && trashedCount > 0 && (
+                      <span className="text-[11px] tabular-nums text-[var(--mj-text-muted)]">
+                        {trashedCount}
+                      </span>
+                    )}
+                    {item.id === 'notes' && notes.length > 0 && (
+                      <span className="text-[11px] tabular-nums text-[var(--mj-text-muted)]">
+                        {notes.length}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          ))}
         </nav>
 
         <div className="p-3.5 border-t border-[var(--mj-border)]/70 space-y-2.5 shrink-0">
@@ -958,7 +1036,7 @@ const MeghjhanpiWorkspace: React.FC = () => {
           </div>
         </header>
 
-        <main className="flex-1 w-full max-w-[1380px] mx-auto px-4 md:px-7 py-6 pb-28 md:pb-12">
+        <main className="flex-1 w-full max-w-[1680px] 2xl:max-w-[1880px] mx-auto px-4 md:px-7 min-[1600px]:px-10 py-6 min-[1600px]:py-8 pb-28 md:pb-12">
           {dataLoading && files.length === 0 && folders.length === 0 ? (
             <div className="space-y-4">
               <div className="h-8 w-52 rounded-lg bg-[var(--mj-surface)] animate-pulse" />
@@ -1166,9 +1244,40 @@ const MeghjhanpiWorkspace: React.FC = () => {
               {section === 'storage' && (
                 <StorageAnalyticsPage
                   files={files}
+                  folders={folders}
+                  notes={notes}
+                  activities={activities}
                   stats={stats}
                   onPreviewFile={(file) => setPreviewState({ file, list: files.filter((f) => !f.trashed) })}
                   onOpenCategory={(cat) => handleNavigate('files', '', cat)}
+                  onNavigate={handleNavigate}
+                  onTrashFile={async (file) => {
+                    try {
+                      await updateVaultFile(session.token, file.id, { trashed: true });
+                      await refreshVault(session.token);
+                      pushToast(`"${file.name}" ফেলে রাখা হয়েছে।`, 'info');
+                    } catch (err) {
+                      handleApiError(err, 'ফাইল ফেলে রাখা যায়নি।');
+                    }
+                  }}
+                  onTrashFolder={async (folder) => {
+                    try {
+                      await updateVaultFolder(session.token, folder.id, { trashed: true });
+                      await refreshVault(session.token);
+                      pushToast(`"${folder.name}" ফেলে রাখা হয়েছে।`, 'info');
+                    } catch (err) {
+                      handleApiError(err, 'খোপ ফেলে রাখা যায়নি।');
+                    }
+                  }}
+                />
+              )}
+
+              {section === 'storage-pools' && (
+                <StorageHubPage
+                  token={session.token}
+                  stats={stats}
+                  onNotify={pushToast}
+                  onError={handleApiError}
                 />
               )}
 
@@ -1205,16 +1314,40 @@ const MeghjhanpiWorkspace: React.FC = () => {
                   stats={stats}
                   storageBackend={storageBackend}
                   bnFont={bnFont}
+                  wordmarkStyle={wordmarkStyle}
+                  onChangeWordmarkStyle={(style) => {
+                    setWordmarkStyle(style);
+                    const found = WORDMARK_STYLE_OPTIONS.find((o) => o.id === style);
+                    pushToast(`"${found?.label || style}" লোগো টাইপোগ্রাফি চালু হয়েছে।`, 'success');
+                  }}
                   onChangeBnFont={(font) => {
                     setBnFont(font);
-                    pushToast(
-                      font === 'literary'
-                        ? 'সাহিত্যিক (Tiro Bangla) ফন্ট চালু হয়েছে।'
-                        : font === 'modern'
-                        ? 'আধুনিক (Anek Bangla) ফন্ট চালু হয়েছে।'
-                        : 'কোমল (Baloo Da 2) ফন্ট চালু হয়েছে।',
-                      'success'
-                    );
+                    const labels: Record<BnFontStyle, string> = {
+                      shishir: 'আলিনুর শিশির',
+                      kuyasha: 'আলিনুর কুয়াশা',
+                      showpnopuri: 'আলিনুর স্বপ্নপুরী',
+                      mayaboti: 'আলিনুর মায়াবতী',
+                      sangbadpatra: 'আলিনুর সংবাদপত্র ২',
+                      ekushey: 'মেহেদী একুশে',
+                      purnopran: 'পূর্ণ প্রাণ',
+                      tatsama: 'আলিনুর তৎসম',
+                      sirajee: 'সিরাজী সানজার',
+                      nolua: 'সবুজ নলুয়া',
+                      snigdha: 'আলিনুর স্নিগ্ধা',
+                      sorolota: 'সাব্বির সরলতা',
+                    };
+                    pushToast(`${labels[font]} (লিপিঘর) ফন্ট চালু হয়েছে।`, 'success');
+                  }}
+                  tvMode={tvMode}
+                  onToggleTvMode={() => {
+                    setTvMode((prev) => {
+                      const next = !prev;
+                      pushToast(
+                        next ? 'টিভি মোড চালু হয়েছে — বড় লেখা ও স্পষ্ট রিমোট ফোকাস।' : 'টিভি মোড বন্ধ করা হয়েছে।',
+                        'info'
+                      );
+                      return next;
+                    });
                   }}
                   ambientEnabled={ambientEnabled}
                   onToggleAmbient={toggleAmbient}

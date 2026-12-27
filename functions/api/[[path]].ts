@@ -20,6 +20,8 @@ import {
   ALLOWED_FOLDER_COLORS,
   ALLOWED_FOLDER_ICONS,
   ALLOWED_NOTE_COLORS,
+  ALLOWED_POOL_PROVIDERS,
+  ALLOWED_ROUTING_RULES,
   appendActivityToDb,
   B2_DB_KEY,
   B2_FILES_PREFIX,
@@ -27,6 +29,7 @@ import {
   computeSha256Hex,
   DEFAULT_QUOTA_BYTES,
   deriveSigningSecretHex,
+  detectConfiguredEnvPools,
   generateId,
   getExt,
   hashPinWeb,
@@ -36,6 +39,7 @@ import {
   PIN_LOCK_DURATION_MS,
   randomHex,
   safeFileName,
+  sanitizeExternalUrl,
   sanitizeId,
   SESSION_TTL_MS,
   signTokenWeb,
@@ -46,6 +50,7 @@ import {
   type StoredFileItem,
   type StoredFolder,
   type StoredQuickNote,
+  type StoredStoragePool,
   type TokenPayload,
   type VaultDb,
 } from '../../shared/vaultCore';
@@ -723,6 +728,151 @@ export async function onRequest(context: PagesContext): Promise<Response> {
       dev.lastSeenAt = new Date().toISOString();
       await saveVaultDb(b2, db);
       return jsonResponse({ ok: true });
+    }
+
+    // ============================================================
+    // Multi-Storage Pools (no private secrets accepted or returned)
+    // ============================================================
+    const MAX_POOL_QUOTA = 100 * 1024 * 1024 * 1024 * 1024;
+    const MIN_POOL_QUOTA = 1024 * 1024;
+    const cleanPrefix = (raw: unknown): string | undefined => {
+      if (typeof raw !== 'string') return undefined;
+      const cleaned = raw.trim().toUpperCase().replace(/[^A-Z0-9_]/g, '').slice(0, 24);
+      return cleaned || undefined;
+    };
+    const clampQuota = (raw: unknown, fallback: number): number => {
+      const n = Number(raw);
+      if (!Number.isFinite(n)) return fallback;
+      return Math.max(MIN_POOL_QUOTA, Math.min(MAX_POOL_QUOTA, Math.round(n)));
+    };
+
+    if (method === 'GET' && apiPath === '/storage-pools') {
+      return jsonResponse({
+        pools: Array.isArray(db.storagePools) ? db.storagePools : [],
+        envPools: detectConfiguredEnvPools(env as Record<string, string | undefined>),
+        primaryPool: {
+          provider: 'backblaze_b2',
+          configured: true,
+          backend: 'b2',
+          bucketName: b2.bucket,
+          quotaBytes,
+        },
+      });
+    }
+
+    if (method === 'POST' && apiPath === '/storage-pools') {
+      const body = (await readJsonBody<Record<string, unknown>>(request)) || {};
+      const name = typeof body.name === 'string' ? body.name.trim().slice(0, 100) : '';
+      if (!name) return jsonResponse({ error: 'স্টোরেজ পুলের একটি নাম দিন।' }, 400);
+      const provider =
+        typeof body.provider === 'string' &&
+        (ALLOWED_POOL_PROVIDERS as readonly string[]).includes(body.provider)
+          ? (body.provider as StoredStoragePool['provider'])
+          : null;
+      if (!provider) return jsonResponse({ error: 'সঠিক স্টোরেজ প্রোভাইডার নির্বাচন করুন।' }, 400);
+      const routingRule =
+        typeof body.routingRule === 'string' &&
+        (ALLOWED_ROUTING_RULES as readonly string[]).includes(body.routingRule)
+          ? (body.routingRule as StoredStoragePool['routingRule'])
+          : 'backup';
+      const rawUrl = typeof body.externalUrl === 'string' ? body.externalUrl.trim() : '';
+      const externalUrl = rawUrl ? sanitizeExternalUrl(rawUrl) : undefined;
+      if (rawUrl && !externalUrl) {
+        return jsonResponse({ error: 'শুধুমাত্র নিরাপদ http:// বা https:// লিংক দেওয়া যাবে।' }, 400);
+      }
+      if (!Array.isArray(db.storagePools)) db.storagePools = [];
+      if (db.storagePools.length >= 30) {
+        return jsonResponse({ error: 'সর্বোচ্চ ৩০টি স্টোরেজ পুল সংরক্ষণ করা যাবে।' }, 400);
+      }
+      const now = new Date().toISOString();
+      const pool: StoredStoragePool = {
+        id: generateId('pool'),
+        ownerId: 'owner',
+        name,
+        provider,
+        quotaBytes: clampQuota(body.quotaBytes, quotaBytes),
+        envPrefix: cleanPrefix(body.envPrefix),
+        bucketName: typeof body.bucketName === 'string' ? body.bucketName.trim().slice(0, 100) || undefined : undefined,
+        endpointHost: typeof body.endpointHost === 'string' ? body.endpointHost.trim().slice(0, 180) || undefined : undefined,
+        externalUrl,
+        routingRule,
+        notes: typeof body.notes === 'string' ? body.notes.trim().slice(0, 400) || undefined : undefined,
+        enabled: body.enabled !== false,
+        createdAt: now,
+        updatedAt: now,
+      };
+      db.storagePools.unshift(pool);
+      appendActivityToDb(db, {
+        action: 'storage_pool_create',
+        targetName: pool.name,
+        targetId: pool.id,
+        targetType: 'security',
+      });
+      await saveVaultDb(b2, db);
+      return jsonResponse({ pool }, 201);
+    }
+
+    const poolMatch = apiPath.match(/^\/storage-pools\/([^/]+)$/);
+    if (poolMatch) {
+      const id = sanitizeId(decodeURIComponent(poolMatch[1]));
+      if (!Array.isArray(db.storagePools)) db.storagePools = [];
+      if (method === 'PATCH') {
+        const pool = id ? db.storagePools.find((p) => p.id === id) : undefined;
+        if (!pool) return jsonResponse({ error: 'স্টোরেজ পুলটি পাওয়া যায়নি।' }, 404);
+        const patch = (await readJsonBody<Record<string, unknown>>(request)) || {};
+        if (typeof patch.name === 'string') {
+          const cleanName = patch.name.trim().slice(0, 100);
+          if (cleanName) pool.name = cleanName;
+        }
+        if (
+          typeof patch.provider === 'string' &&
+          (ALLOWED_POOL_PROVIDERS as readonly string[]).includes(patch.provider)
+        ) {
+          pool.provider = patch.provider as StoredStoragePool['provider'];
+        }
+        if (
+          typeof patch.routingRule === 'string' &&
+          (ALLOWED_ROUTING_RULES as readonly string[]).includes(patch.routingRule)
+        ) {
+          pool.routingRule = patch.routingRule as StoredStoragePool['routingRule'];
+        }
+        if (patch.quotaBytes !== undefined) pool.quotaBytes = clampQuota(patch.quotaBytes, pool.quotaBytes);
+        if (patch.envPrefix !== undefined) pool.envPrefix = cleanPrefix(patch.envPrefix);
+        if (typeof patch.bucketName === 'string') {
+          pool.bucketName = patch.bucketName.trim().slice(0, 100) || undefined;
+        }
+        if (typeof patch.endpointHost === 'string') {
+          pool.endpointHost = patch.endpointHost.trim().slice(0, 180) || undefined;
+        }
+        if (patch.externalUrl !== undefined) {
+          const rawUrl = typeof patch.externalUrl === 'string' ? patch.externalUrl.trim() : '';
+          if (rawUrl) {
+            const safe = sanitizeExternalUrl(rawUrl);
+            if (!safe) return jsonResponse({ error: 'শুধুমাত্র নিরাপদ http:// বা https:// লিংক দেওয়া যাবে।' }, 400);
+            pool.externalUrl = safe;
+          } else {
+            pool.externalUrl = undefined;
+          }
+        }
+        if (typeof patch.notes === 'string') pool.notes = patch.notes.trim().slice(0, 400) || undefined;
+        if (typeof patch.enabled === 'boolean') pool.enabled = patch.enabled;
+        pool.updatedAt = new Date().toISOString();
+        await saveVaultDb(b2, db);
+        return jsonResponse({ pool });
+      }
+      if (method === 'DELETE') {
+        const idx = id ? db.storagePools.findIndex((p) => p.id === id) : -1;
+        if (idx === -1) return jsonResponse({ error: 'স্টোরেজ পুলটি পাওয়া যায়নি।' }, 404);
+        const [removed] = db.storagePools.splice(idx, 1);
+        appendActivityToDb(db, {
+          action: 'storage_pool_delete',
+          targetName: removed.name,
+          targetId: removed.id,
+          targetType: 'security',
+        });
+        await saveVaultDb(b2, db);
+        return jsonResponse({ ok: true });
+      }
     }
 
     // Optional AI metadata search (REST fetch so zero Node SDK needed on Edge)
