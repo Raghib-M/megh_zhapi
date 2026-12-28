@@ -30,7 +30,7 @@ export const STORAGE_PROVIDERS: ProviderMeta[] = [
     freeQuotaGb: 10,
     cardFree: true,
     s3Compatible: true,
-    color: '#91A8FF',
+    color: '#7FA5F8',
     envPrefixHint: 'B2_POOL_2',
     description: 'কোনো ডুয়াল-কারেন্সি কার্ড লাগে না। আলাদা ইমেইলে একাধিক অ্যাকাউন্ট খুলে প্রতিটিতে ১০ জিবি ফ্রি যোগ করুন।',
     setupSteps: [
@@ -46,7 +46,7 @@ export const STORAGE_PROVIDERS: ProviderMeta[] = [
     freeQuotaGb: 15,
     cardFree: true,
     s3Compatible: false,
-    color: '#62D6C5',
+    color: '#4FD1B8',
     description: 'প্রতিটি গুগল অ্যাকাউন্টে ১৫ জিবি ফ্রি। বড় ভিডিও, ব্যাকআপ ও শেয়ারড ফোল্ডার লিংক এখানে সাজিয়ে রাখুন।',
     setupSteps: [
       'Google Drive-এ আলাদা ফোল্ডার (যেমন: Meghjhanpi-Backup) তৈরি করুন।',
@@ -61,7 +61,7 @@ export const STORAGE_PROVIDERS: ProviderMeta[] = [
     freeQuotaGb: 20,
     cardFree: true,
     s3Compatible: false,
-    color: '#F07676',
+    color: '#E58A9E',
     description: 'কার্ড ছাড়াই ২০ জিবি ফ্রি এনক্রিপ্টেড ক্লাউড স্টোরেজ — ব্যক্তিগত ছবি ও ডকুমেন্ট ব্যাকআপের জন্য দারুণ।',
     setupSteps: [
       'mega.nz-এ ফ্রি অ্যাকাউন্ট খুলে একটি ডেডিকেটেড ফোল্ডার তৈরি করুন।',
@@ -75,7 +75,7 @@ export const STORAGE_PROVIDERS: ProviderMeta[] = [
     freeQuotaGb: 10,
     cardFree: false,
     s3Compatible: true,
-    color: '#EBC77C',
+    color: '#E6C17A',
     envPrefixHint: 'R2',
     description: 'মাসে ১০ জিবি ফ্রি ও শূন্য ডাউনলোড খরচ (Zero Egress), তবে অ্যাক্টিভেট করতে ডুয়াল-কারেন্সি কার্ড লাগে।',
     setupSteps: [
@@ -249,11 +249,11 @@ export interface SizeBucket {
 export function computeSizeBuckets(files: FileItem[]): SizeBucket[] {
   const active = files.filter((f) => !f.trashed);
   const buckets: SizeBucket[] = [
-    { label: '< ১০০ KB', count: 0, bytes: 0, color: '#62D6C5' },
-    { label: '১০০ KB–১ MB', count: 0, bytes: 0, color: '#91A8FF' },
-    { label: '১–১০ MB', count: 0, bytes: 0, color: '#EBC77C' },
-    { label: '১০–৫০ MB', count: 0, bytes: 0, color: '#F59E0B' },
-    { label: '৫০ MB+', count: 0, bytes: 0, color: '#F07676' },
+    { label: '< ১০০ KB', count: 0, bytes: 0, color: '#4FD1B8' },
+    { label: '১০০ KB–১ MB', count: 0, bytes: 0, color: '#7FA5F8' },
+    { label: '১–১০ MB', count: 0, bytes: 0, color: '#E6C17A' },
+    { label: '১০–৫০ MB', count: 0, bytes: 0, color: '#B998F7' },
+    { label: '৫০ MB+', count: 0, bytes: 0, color: '#E58A9E' },
   ];
   for (const f of active) {
     if (f.size < 100 * 1024) {

@@ -93,37 +93,37 @@
     --font-sans: 'Anek Bangla', system-ui, -apple-system, sans-serif;
     --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
 
-    /* কাগজবেলা — Light Theme */
-    --mj-bg: #F5F6F2;
-    --mj-sidebar: #ECEEE8;
-    --mj-surface: #FFFFFF;
-    --mj-elevated: #F8F9F6;
-    --mj-border: #DCE0D8;
-    --mj-text: #202A39;
+    /* কাগজবেলা — Warm Archival Silk Light Theme */
+    --mj-bg: #F6F5F0;
+    --mj-sidebar: #EFECE5;
+    --mj-surface: #FDFCF9;
+    --mj-elevated: #F1EFE8;
+    --mj-border: #DFDCD3;
+    --mj-text: #1B2432;
     --mj-text-muted: #5A677B;
-    --mj-primary: #4F68CE;
-    --mj-primary-hover: #4058B8;
+    --mj-primary: #3451B2;
+    --mj-primary-hover: #2A4396;
     --mj-primary-fg: #FFFFFF;
-    --mj-secondary: #1E9E8E;
-    --mj-accent: #C7922E;
-    --mj-danger: #C94444;
+    --mj-secondary: #158473;
+    --mj-accent: #A9771E;
+    --mj-danger: #B44864;
   }
 
   .dark {
-    /* মেঘরাত — Dark Theme (MONSOON DIGITAL) */
-    --mj-bg: #0C1220;
-    --mj-sidebar: #101827;
-    --mj-surface: #172337;
-    --mj-elevated: #1D2C43;
-    --mj-border: #293851;
-    --mj-text: #EEF2FA;
-    --mj-text-muted: #94A4BE;
-    --mj-primary: #91A8FF;
-    --mj-primary-hover: #A6B8FF;
-    --mj-primary-fg: #0C1220;
-    --mj-secondary: #62D6C5;
-    --mj-accent: #EBC77C;
-    --mj-danger: #F07676;
+    /* মেঘরাত — Deep Obsidian Monsoon Dark Theme */
+    --mj-bg: #080C14;
+    --mj-sidebar: #0B101B;
+    --mj-surface: #0F1624;
+    --mj-elevated: #151F33;
+    --mj-border: #1E2B42;
+    --mj-text: #EFF3FA;
+    --mj-text-muted: #8C99B2;
+    --mj-primary: #7FA5F8;
+    --mj-primary-hover: #96B6FA;
+    --mj-primary-fg: #080C14;
+    --mj-secondary: #4FD1B8;
+    --mj-accent: #E6C17A;
+    --mj-danger: #E58A9E;
   }
 
   html {
@@ -264,10 +264,10 @@
   }
 }
 
-/* Tactile subtle monsoon grid surface */
+/* Subtle tactile archival dot grid */
 .mj-canvas-texture {
-  background-image: radial-gradient(color-mix(in srgb, var(--mj-border) 48%, transparent) 1px, transparent 1px);
-  background-size: 28px 28px;
+  background-image: radial-gradient(color-mix(in srgb, var(--mj-border) 34%, transparent) 1px, transparent 1px);
+  background-size: 32px 32px;
 }
 
 .tabular-nums {
@@ -887,16 +887,104 @@ button:hover .mj-theme-icon {
 
 .mj-art-wordmark-shimmer {
   background-image: linear-gradient(
-    108deg,
+    112deg,
     var(--mj-text) 0%,
-    var(--mj-text) 18%,
+    var(--mj-text) 20%,
     var(--mj-primary) 42%,
-    var(--mj-secondary) 64%,
-    var(--mj-accent) 82%,
+    var(--mj-secondary) 60%,
+    var(--mj-accent) 78%,
+    var(--mj-danger) 90%,
     var(--mj-text) 100%
   );
-  background-size: 240% auto;
-  animation: mjTextShimmer 9s ease-in-out infinite;
+  background-size: 260% auto;
+  animation: mjTextShimmer 10s ease-in-out infinite;
+}
+
+@keyframes mjOrbitCCW {
+  from { transform: rotate(360deg); }
+  to { transform: rotate(0deg); }
+}
+
+@keyframes mjAuraPulse {
+  0%, 100% {
+    transform: scale(0.96);
+    opacity: 0.68;
+  }
+  50% {
+    transform: scale(1.06);
+    opacity: 1;
+  }
+}
+
+.mj-orbit-cw {
+  animation: mjOrbitSlow 88s linear infinite;
+}
+
+.mj-orbit-ccw {
+  animation: mjOrbitCCW 54s linear infinite;
+}
+
+.mj-aura-breathe {
+  animation: mjAuraPulse 6.5s ease-in-out infinite;
+}
+
+.mj-soft-glow-hover {
+  transition: transform 240ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 220ms ease,
+    background-color 220ms ease,
+    box-shadow 260ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.mj-soft-glow-hover:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 10px 30px -16px color-mix(in srgb, var(--mj-secondary) 45%, transparent);
+}
+
+/* Tactile cursor spotlight glow on featured minimalist hero panels */
+.mj-spotlight {
+  position: relative;
+}
+
+.mj-spotlight::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: radial-gradient(
+    460px circle at var(--mx, 78%) var(--my, 35%),
+    color-mix(in srgb, var(--mj-secondary) 11%, transparent),
+    transparent 62%
+  );
+  opacity: 0;
+  transition: opacity 380ms ease;
+  pointer-events: none;
+}
+
+.mj-spotlight:hover::before {
+  opacity: 1;
+}
+
+/* Subtle seasonal sky accent tints (user-selectable in বর্ষা স্টুডিও) */
+html[data-sky-season='autumn'].dark {
+  --mj-secondary: #76B9E8;
+  --mj-accent: #C7D7FF;
+}
+html[data-sky-season='amber'].dark {
+  --mj-secondary: #E6C17A;
+  --mj-primary: #93B0F5;
+}
+html[data-sky-season='dawn'].dark {
+  --mj-secondary: #E58A9E;
+  --mj-accent: #E6C17A;
+}
+html[data-sky-season='autumn']:not(.dark) {
+  --mj-secondary: #226B9E;
+}
+html[data-sky-season='amber']:not(.dark) {
+  --mj-secondary: #9C6F19;
+}
+html[data-sky-season='dawn']:not(.dark) {
+  --mj-secondary: #A6415E;
 }
 
 .mj-word-rise {
@@ -1133,7 +1221,10 @@ button:hover .mj-theme-icon {
   .mj-logo-alive .mj-logo-clasp,
   .mj-logo-alive .mj-logo-drop-1,
   .mj-logo-alive .mj-logo-drop-2,
-  .mj-logo-alive .mj-logo-drop-3 {
+  .mj-logo-alive .mj-logo-drop-3,
+  .mj-orbit-cw,
+  .mj-orbit-ccw,
+  .mj-aura-breathe {
     animation: none !important;
   }
 
@@ -1151,7 +1242,8 @@ button:hover .mj-theme-icon {
 
   .mj-card-lively:hover,
   .mj-btn-sheen:hover,
-  .mj-nav-item:hover {
+  .mj-nav-item:hover,
+  .mj-soft-glow-hover:hover {
     transform: none !important;
   }
 }

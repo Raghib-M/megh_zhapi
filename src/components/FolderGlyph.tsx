@@ -15,22 +15,22 @@ import type { FolderColor, FolderIconName } from '../types/cloud';
 
 export const FOLDER_COLOR_CLASSES: Record<FolderColor, { bg: string; fg: string; ring: string; hex: string }> = {
   indigo: {
-    bg: 'bg-[#637DE5]/14 dark:bg-[#91A8FF]/14',
-    fg: 'text-[#4F68CE] dark:text-[#91A8FF]',
-    ring: 'border-[#637DE5]/25 dark:border-[#91A8FF]/25',
-    hex: '#91A8FF',
+    bg: 'bg-[#3451B2]/12 dark:bg-[#7FA5F8]/14',
+    fg: 'text-[#3451B2] dark:text-[#7FA5F8]',
+    ring: 'border-[#3451B2]/25 dark:border-[#7FA5F8]/25',
+    hex: '#7FA5F8',
   },
   teal: {
-    bg: 'bg-[#1E9E8E]/14 dark:bg-[#62D6C5]/14',
-    fg: 'text-[#187F72] dark:text-[#62D6C5]',
-    ring: 'border-[#1E9E8E]/25 dark:border-[#62D6C5]/25',
-    hex: '#62D6C5',
+    bg: 'bg-[#158473]/12 dark:bg-[#4FD1B8]/14',
+    fg: 'text-[#158473] dark:text-[#4FD1B8]',
+    ring: 'border-[#158473]/25 dark:border-[#4FD1B8]/25',
+    hex: '#4FD1B8',
   },
   amber: {
-    bg: 'bg-[#C7922E]/15 dark:bg-[#EBC77C]/15',
-    fg: 'text-[#9A6E1C] dark:text-[#EBC77C]',
-    ring: 'border-[#C7922E]/25 dark:border-[#EBC77C]/25',
-    hex: '#EBC77C',
+    bg: 'bg-[#A9771E]/14 dark:bg-[#E6C17A]/15',
+    fg: 'text-[#A9771E] dark:text-[#E6C17A]',
+    ring: 'border-[#A9771E]/25 dark:border-[#E6C17A]/25',
+    hex: '#E6C17A',
   },
   rose: {
     bg: 'bg-rose-500/12 dark:bg-rose-400/14',

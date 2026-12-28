@@ -48,6 +48,10 @@ import { AnimatedCounter } from '../components/AnimatedCounter';
 import { AnimatedText } from '../components/AnimatedText';
 import { CloudTopologyMap } from '../components/CloudTopologyMap';
 
+const CloudTopology3D = React.lazy(() =>
+  import('../components/three/CloudTopology3D').then((m) => ({ default: m.CloudTopology3D }))
+);
+
 interface StorageHubPageProps {
   token: string;
   stats: StorageStats;
@@ -146,12 +150,12 @@ export const StorageHubPage: React.FC<StorageHubPageProps> = ({
   const comboTotalGb = useMemo(() => computeFreeComboGb(combo), [combo]);
   const comboSegments = useMemo(
     () => [
-      { label: 'Backblaze B2', gb: combo.b2Accounts * 10, color: '#91A8FF' },
-      { label: 'Google Drive', gb: combo.googleDriveAccounts * 15, color: '#62D6C5' },
-      { label: 'MEGA', gb: combo.megaAccounts * 20, color: '#F07676' },
-      { label: 'Cloudflare R2', gb: combo.r2Accounts * 10, color: '#EBC77C' },
-      { label: 'Proton Drive', gb: combo.protonAccounts * 5, color: '#A78BFA' },
-      { label: 'MediaFire', gb: combo.mediafireAccounts * 10, color: '#38BDF8' },
+      { label: 'Backblaze B2', gb: combo.b2Accounts * 10, color: '#7FA5F8' },
+      { label: 'Google Drive', gb: combo.googleDriveAccounts * 15, color: '#4FD1B8' },
+      { label: 'MEGA', gb: combo.megaAccounts * 20, color: '#E58A9E' },
+      { label: 'Cloudflare R2', gb: combo.r2Accounts * 10, color: '#E6C17A' },
+      { label: 'Proton Drive', gb: combo.protonAccounts * 5, color: '#B998F7' },
+      { label: 'MediaFire', gb: combo.mediafireAccounts * 10, color: '#8C99B2' },
     ].filter((s) => s.gb > 0),
     [combo]
   );
@@ -382,24 +386,46 @@ export const StorageHubPage: React.FC<StorageHubPageProps> = ({
         </div>
       </section>
 
-      {/* Interactive Multi-Cloud Topology Map */}
-      <CloudTopologyMap
-        primaryQuotaBytes={primaryPool?.quotaBytes || stats.quotaBytes}
-        primaryUsedBytes={stats.usedBytes}
-        primaryBackend={primaryPool?.backend || 'local'}
-        primaryBucketName={primaryPool?.bucketName}
-        pools={pools}
-        envPools={envPools}
-        onSelectPool={(pool) => openEditModal(pool)}
-        onSelectEnvSlot={(ep) =>
-          setSnippetPool({
-            prefix: ep.prefix,
-            provider: ep.provider,
-            name: `${getProviderMeta(ep.provider).shortLabel} (${ep.prefix})`,
-          })
+      {/* Interactive 3D Multi-Cloud Topology Map */}
+      <React.Suspense
+        fallback={
+          <CloudTopologyMap
+            primaryQuotaBytes={primaryPool?.quotaBytes || stats.quotaBytes}
+            primaryUsedBytes={stats.usedBytes}
+            primaryBackend={primaryPool?.backend || 'local'}
+            primaryBucketName={primaryPool?.bucketName}
+            pools={pools}
+            envPools={envPools}
+            onSelectPool={(pool) => openEditModal(pool)}
+            onSelectEnvSlot={(ep) =>
+              setSnippetPool({
+                prefix: ep.prefix,
+                provider: ep.provider,
+                name: `${getProviderMeta(ep.provider).shortLabel} (${ep.prefix})`,
+              })
+            }
+            onAddPool={() => openAddModal('backblaze_b2')}
+          />
         }
-        onAddPool={() => openAddModal('backblaze_b2')}
-      />
+      >
+        <CloudTopology3D
+          primaryQuotaBytes={primaryPool?.quotaBytes || stats.quotaBytes}
+          primaryUsedBytes={stats.usedBytes}
+          primaryBackend={primaryPool?.backend || 'local'}
+          primaryBucketName={primaryPool?.bucketName}
+          pools={pools}
+          envPools={envPools}
+          onSelectPool={(pool) => openEditModal(pool)}
+          onSelectEnvSlot={(ep) =>
+            setSnippetPool({
+              prefix: ep.prefix,
+              provider: ep.provider,
+              name: `${getProviderMeta(ep.provider).shortLabel} (${ep.prefix})`,
+            })
+          }
+          onAddPool={() => openAddModal('backblaze_b2')}
+        />
+      </React.Suspense>
 
       {/* Primary Pool Live Card + Server Env Discovery */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
@@ -708,12 +734,12 @@ export const StorageHubPage: React.FC<StorageHubPageProps> = ({
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
           {[
-            { key: 'b2Accounts' as const, label: 'Backblaze B2 (১০ জিবি/টি)', note: 'কার্ড লাগে না', max: 6, unit: 10, color: '#91A8FF' },
-            { key: 'googleDriveAccounts' as const, label: 'Google Drive (১৫ জিবি/টি)', note: 'কার্ড লাগে না', max: 5, unit: 15, color: '#62D6C5' },
-            { key: 'megaAccounts' as const, label: 'MEGA (২০ জিবি/টি)', note: 'কার্ড লাগে না', max: 4, unit: 20, color: '#F07676' },
-            { key: 'protonAccounts' as const, label: 'Proton Drive (৫ জিবি/টি)', note: 'কার্ড লাগে না', max: 4, unit: 5, color: '#A78BFA' },
-            { key: 'mediafireAccounts' as const, label: 'MediaFire (১০ জিবি/টি)', note: 'কার্ড লাগে না', max: 4, unit: 10, color: '#38BDF8' },
-            { key: 'r2Accounts' as const, label: 'Cloudflare R2 (১০ জিবি/টি)', note: 'কার্ড প্রয়োজন', max: 3, unit: 10, color: '#EBC77C' },
+            { key: 'b2Accounts' as const, label: 'Backblaze B2 (১০ জিবি/টি)', note: 'কার্ড লাগে না', max: 6, unit: 10, color: '#7FA5F8' },
+            { key: 'googleDriveAccounts' as const, label: 'Google Drive (১৫ জিবি/টি)', note: 'কার্ড লাগে না', max: 5, unit: 15, color: '#4FD1B8' },
+            { key: 'megaAccounts' as const, label: 'MEGA (২০ জিবি/টি)', note: 'কার্ড লাগে না', max: 4, unit: 20, color: '#E58A9E' },
+            { key: 'protonAccounts' as const, label: 'Proton Drive (৫ জিবি/টি)', note: 'কার্ড লাগে না', max: 4, unit: 5, color: '#B998F7' },
+            { key: 'mediafireAccounts' as const, label: 'MediaFire (১০ জিবি/টি)', note: 'কার্ড লাগে না', max: 4, unit: 10, color: '#8C99B2' },
+            { key: 'r2Accounts' as const, label: 'Cloudflare R2 (১০ জিবি/টি)', note: 'কার্ড প্রয়োজন', max: 3, unit: 10, color: '#E6C17A' },
           ].map((item) => {
             const count = combo[item.key];
             return (

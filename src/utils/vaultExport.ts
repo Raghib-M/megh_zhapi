@@ -60,12 +60,12 @@ const BN_CAT_LABELS: Record<FileCategory, string> = {
 };
 
 const CAT_COLORS: Record<FileCategory, string> = {
-  image: '#62D6C5',
-  video: '#91A8FF',
-  document: '#EBC77C',
-  audio: '#C084FC',
-  archive: '#F59E0B',
-  other: '#94A4BE',
+  image: '#4FD1B8',
+  video: '#7FA5F8',
+  document: '#E6C17A',
+  audio: '#B998F7',
+  archive: '#E58A9E',
+  other: '#8C99B2',
 };
 
 const CATEGORIES: FileCategory[] = ['image', 'video', 'document', 'audio', 'archive', 'other'];

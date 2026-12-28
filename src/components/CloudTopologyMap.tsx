@@ -56,7 +56,7 @@ export const CloudTopologyMap: React.FC<CloudTopologyMapProps> = ({
             ? primaryBucketName
             : `ব্যবহৃত ${formatBytesBn(primaryUsedBytes)}`,
         quotaBytes: primaryQuotaBytes,
-        color: '#91A8FF',
+        color: '#7FA5F8',
         status: 'live',
       },
     ];
@@ -86,7 +86,7 @@ export const CloudTopologyMap: React.FC<CloudTopologyMapProps> = ({
           label: ep.prefix,
           subtitle: ep.configured ? ep.bucketName || 'সার্ভার সংযুক্ত' : 'সংযোগ বাকি',
           quotaBytes: 10 * 1024 * 1024 * 1024,
-          color: ep.configured ? '#62D6C5' : meta.color,
+          color: ep.configured ? '#4FD1B8' : meta.color,
           status: ep.configured ? 'ready' : 'slot',
           envSlot: ep,
         });
@@ -145,9 +145,9 @@ export const CloudTopologyMap: React.FC<CloudTopologyMapProps> = ({
         >
           <defs>
             <radialGradient id="mjCoreGlow" cx="50%" cy="50%" r="50%">
-              <stop offset="0%" stopColor="#91A8FF" stopOpacity="0.34" />
-              <stop offset="60%" stopColor="#62D6C5" stopOpacity="0.1" />
-              <stop offset="100%" stopColor="#91A8FF" stopOpacity="0" />
+              <stop offset="0%" stopColor="#7FA5F8" stopOpacity="0.34" />
+              <stop offset="60%" stopColor="#4FD1B8" stopOpacity="0.1" />
+              <stop offset="100%" stopColor="#7FA5F8" stopOpacity="0" />
             </radialGradient>
           </defs>
 
@@ -201,8 +201,8 @@ export const CloudTopologyMap: React.FC<CloudTopologyMapProps> = ({
             className="cursor-pointer"
             onClick={() => onAddPool?.()}
           >
-            <circle r="52" fill="var(--mj-elevated)" stroke="#91A8FF" strokeWidth="2.5" />
-            <circle r="59" fill="none" stroke="#62D6C5" strokeWidth="1.2" opacity="0.45" className="mj-node-halo" />
+            <circle r="52" fill="var(--mj-elevated)" stroke="#7FA5F8" strokeWidth="2.5" />
+            <circle r="59" fill="none" stroke="#4FD1B8" strokeWidth="1.2" opacity="0.45" className="mj-node-halo" />
             <text y="-6" textAnchor="middle" fill="var(--mj-text)" fontSize="14" fontWeight="700">
               মেঘঝাঁপি
             </text>
@@ -219,9 +219,9 @@ export const CloudTopologyMap: React.FC<CloudTopologyMapProps> = ({
             const isDashed = n.status === 'slot' || n.status === 'disabled';
             const statusDotColor =
               n.status === 'live' || n.status === 'ready'
-                ? '#62D6C5'
+                ? '#4FD1B8'
                 : n.status === 'planned'
-                  ? '#EBC77C'
+                  ? '#E6C17A'
                   : 'var(--mj-text-muted)';
 
             return (
@@ -267,11 +267,11 @@ export const CloudTopologyMap: React.FC<CloudTopologyMapProps> = ({
       <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--mj-text-muted)]">
         <div className="flex flex-wrap items-center gap-4">
           <span className="inline-flex items-center gap-1.5">
-            <span className="w-2 h-2 rounded-full bg-[#62D6C5]" />
+            <span className="w-2 h-2 rounded-full bg-[#4FD1B8]" />
             <span>সরাসরি সক্রিয়</span>
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span className="w-2 h-2 rounded-full bg-[#EBC77C]" />
+            <span className="w-2 h-2 rounded-full bg-[#E6C17A]" />
             <span>লিংক / পরিকল্পিত</span>
           </span>
           <span className="inline-flex items-center gap-1.5">

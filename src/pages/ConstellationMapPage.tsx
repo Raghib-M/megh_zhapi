@@ -5,6 +5,10 @@ import { CATEGORY_ACCENTS, FileTypeIcon } from '../components/FileTypeIcon';
 import { FOLDER_COLOR_CLASSES, FolderGlyph } from '../components/FolderGlyph';
 import { CATEGORY_LABELS_BN, formatBytesBn, formatNumberBn } from '../utils/formatBn';
 
+const FileGalaxy3D = React.lazy(() =>
+  import('../components/three/FileGalaxy3D').then((m) => ({ default: m.FileGalaxy3D }))
+);
+
 interface ConstellationMapPageProps {
   files: FileItem[];
   folders: Folder[];
@@ -38,6 +42,7 @@ export const ConstellationMapPage: React.FC<ConstellationMapPageProps> = ({
   const [hovered, setHovered] = useState<MapNode | null>(null);
   const [mapFilter, setMapFilter] = useState<'all' | 'folders' | 'starred'>('all');
   const [nodeQuery, setNodeQuery] = useState('');
+  const [viewMode, setViewMode] = useState<'3d' | '2d'>('3d');
   const dragRef = useRef<{ startX: number; startY: number; origX: number; origY: number } | null>(null);
 
   const activeFolders = useMemo(() => {
@@ -54,7 +59,7 @@ export const ConstellationMapPage: React.FC<ConstellationMapPageProps> = ({
 
   const { nodes, edges } = useMemo(() => {
     const builtNodes: MapNode[] = [
-      { id: 'root', label: 'আমার ঝাঁপি', type: 'root', x: 500, y: 310, r: 30, color: '#91A8FF' },
+      { id: 'root', label: 'আমার ঝাঁপি', type: 'root', x: 500, y: 310, r: 30, color: '#7FA5F8' },
     ];
     const builtEdges: Array<{ from: MapNode; to: MapNode }> = [];
     const nodeMap = new Map<string, MapNode>([['root', builtNodes[0]]]);
@@ -72,7 +77,7 @@ export const ConstellationMapPage: React.FC<ConstellationMapPageProps> = ({
         x,
         y,
         r: 22,
-        color: FOLDER_COLOR_CLASSES[folder.color]?.hex || '#62D6C5',
+        color: FOLDER_COLOR_CLASSES[folder.color]?.hex || '#4FD1B8',
         parentId: folder.parentId || 'root',
         rawFolder: folder,
       };
@@ -144,39 +149,92 @@ export const ConstellationMapPage: React.FC<ConstellationMapPageProps> = ({
             আপনার খোপ ও ফাইলগুলোর পারস্পরিক সম্পর্ক নক্ষত্রপুঞ্জের মতো দেখুন।
           </p>
         </div>
-        <div className="hidden md:flex items-center gap-1.5">
-          <button
-            type="button"
-            aria-label="ছোট করুন"
-            onClick={() => setScale((s) => Math.max(0.55, Number((s - 0.15).toFixed(2))))}
-            className="p-2 rounded-lg border border-[var(--mj-border)] bg-[var(--mj-surface)] hover:bg-[var(--mj-elevated)] cursor-pointer"
-          >
-            <ZoomOut className="w-4 h-4" />
-          </button>
-          <button
-            type="button"
-            aria-label="মানচিত্র রিসেট করুন"
-            onClick={() => {
-              setScale(1);
-              setPan({ x: 0, y: 0 });
-            }}
-            className="p-2 rounded-lg border border-[var(--mj-border)] bg-[var(--mj-surface)] hover:bg-[var(--mj-elevated)] cursor-pointer"
-          >
-            <Maximize2 className="w-4 h-4" />
-          </button>
-          <button
-            type="button"
-            aria-label="বড় করুন"
-            onClick={() => setScale((s) => Math.min(2.2, Number((s + 0.15).toFixed(2))))}
-            className="p-2 rounded-lg border border-[var(--mj-border)] bg-[var(--mj-surface)] hover:bg-[var(--mj-elevated)] cursor-pointer"
-          >
-            <ZoomIn className="w-4 h-4" />
-          </button>
+        <div className="hidden md:flex items-center gap-2">
+          <div className="inline-flex rounded-lg border border-[var(--mj-border)] bg-[var(--mj-surface)] p-0.5 text-xs">
+            <button
+              type="button"
+              onClick={() => setViewMode('3d')}
+              className={`px-2.5 py-1 rounded-md transition cursor-pointer whitespace-nowrap ${
+                viewMode === '3d'
+                  ? 'bg-[var(--mj-primary)] text-[var(--mj-primary-fg)] font-semibold'
+                  : 'text-[var(--mj-text-muted)] hover:text-[var(--mj-text)]'
+              }`}
+            >
+              ৩ডি গ্যালাক্সি
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('2d')}
+              className={`px-2.5 py-1 rounded-md transition cursor-pointer whitespace-nowrap ${
+                viewMode === '2d'
+                  ? 'bg-[var(--mj-primary)] text-[var(--mj-primary-fg)] font-semibold'
+                  : 'text-[var(--mj-text-muted)] hover:text-[var(--mj-text)]'
+              }`}
+            >
+              ২ডি মানচিত্র
+            </button>
+          </div>
+          {viewMode === '2d' && (
+            <>
+              <button
+                type="button"
+                aria-label="ছোট করুন"
+                onClick={() => setScale((s) => Math.max(0.55, Number((s - 0.15).toFixed(2))))}
+                className="p-2 rounded-lg border border-[var(--mj-border)] bg-[var(--mj-surface)] hover:bg-[var(--mj-elevated)] cursor-pointer"
+              >
+                <ZoomOut className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                aria-label="মানচিত্র রিসেট করুন"
+                onClick={() => {
+                  setScale(1);
+                  setPan({ x: 0, y: 0 });
+                }}
+                className="p-2 rounded-lg border border-[var(--mj-border)] bg-[var(--mj-surface)] hover:bg-[var(--mj-elevated)] cursor-pointer"
+              >
+                <Maximize2 className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                aria-label="বড় করুন"
+                onClick={() => setScale((s) => Math.min(2.2, Number((s + 0.15).toFixed(2))))}
+                className="p-2 rounded-lg border border-[var(--mj-border)] bg-[var(--mj-surface)] hover:bg-[var(--mj-elevated)] cursor-pointer"
+              >
+                <ZoomIn className="w-4 h-4" />
+              </button>
+            </>
+          )}
         </div>
       </div>
 
-      {/* Filter & search bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      {/* Desktop 3D Orbital File Galaxy */}
+      {viewMode === '3d' && (
+        <div className="hidden md:block">
+          <React.Suspense
+            fallback={
+              <div className="h-[560px] lg:h-[640px] rounded-3xl border border-[var(--mj-border)] bg-[var(--mj-surface)]/70 animate-pulse flex items-center justify-center text-sm text-[var(--mj-text-muted)]">
+                ৩ডি নক্ষত্রপুঞ্জ তৈরি হচ্ছে…
+              </div>
+            }
+          >
+            <FileGalaxy3D
+              files={files}
+              folders={folders}
+              filter={mapFilter}
+              onFilterChange={setMapFilter}
+              searchQuery={nodeQuery}
+              onSearchChange={setNodeQuery}
+              onOpenFolder={onOpenFolder}
+              onPreviewFile={onPreviewFile}
+              onFallbackRequested={() => setViewMode('2d')}
+            />
+          </React.Suspense>
+        </div>
+      )}
+
+      {/* Filter & search bar (shown for 2D map & mobile list) */}
+      <div className={`flex flex-wrap items-center justify-between gap-3 ${viewMode === '3d' ? 'md:hidden' : ''}`}>
         <div className="flex items-center gap-1.5 flex-wrap">
           {([
             { id: 'all', label: 'সবকিছু' },
@@ -211,8 +269,8 @@ export const ConstellationMapPage: React.FC<ConstellationMapPageProps> = ({
         </div>
       </div>
 
-      {/* Desktop interactive constellation canvas */}
-      <div className="hidden md:block relative rounded-xl border border-[var(--mj-border)] bg-[var(--mj-surface)]/95 overflow-hidden h-[540px] mj-canvas-texture">
+      {/* Desktop interactive 2D constellation fallback canvas */}
+      <div className={`${viewMode === '2d' ? 'hidden md:block' : 'hidden'} relative rounded-xl border border-[var(--mj-border)] bg-[var(--mj-surface)]/95 overflow-hidden h-[540px] mj-canvas-texture`}>
         <svg
           viewBox="0 0 1000 620"
           className="w-full h-full cursor-grab active:cursor-grabbing select-none"

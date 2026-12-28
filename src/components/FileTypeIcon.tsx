@@ -12,34 +12,34 @@ import type { FileCategory } from '../types/cloud';
 
 export const CATEGORY_ACCENTS: Record<FileCategory, { color: string; bg: string; hex: string }> = {
   image: {
-    color: 'text-[#187F72] dark:text-[#62D6C5]',
-    bg: 'bg-[#1E9E8E]/12 dark:bg-[#62D6C5]/12',
-    hex: '#62D6C5',
+    color: 'text-[#158473] dark:text-[#4FD1B8]',
+    bg: 'bg-[#158473]/12 dark:bg-[#4FD1B8]/12',
+    hex: '#4FD1B8',
   },
   video: {
-    color: 'text-[#4F68CE] dark:text-[#91A8FF]',
-    bg: 'bg-[#637DE5]/12 dark:bg-[#91A8FF]/12',
-    hex: '#91A8FF',
+    color: 'text-[#3451B2] dark:text-[#7FA5F8]',
+    bg: 'bg-[#3451B2]/12 dark:bg-[#7FA5F8]/12',
+    hex: '#7FA5F8',
   },
   document: {
-    color: 'text-[#9A6E1C] dark:text-[#EBC77C]',
-    bg: 'bg-[#C7922E]/12 dark:bg-[#EBC77C]/12',
-    hex: '#EBC77C',
+    color: 'text-[#A9771E] dark:text-[#E6C17A]',
+    bg: 'bg-[#A9771E]/12 dark:bg-[#E6C17A]/12',
+    hex: '#E6C17A',
   },
   audio: {
-    color: 'text-violet-700 dark:text-violet-300',
-    bg: 'bg-violet-500/12 dark:bg-violet-400/12',
-    hex: '#A78BFA',
+    color: 'text-[#6D48B8] dark:text-[#B998F7]',
+    bg: 'bg-[#6D48B8]/12 dark:bg-[#B998F7]/12',
+    hex: '#B998F7',
   },
   archive: {
-    color: 'text-rose-700 dark:text-rose-300',
-    bg: 'bg-rose-500/12 dark:bg-rose-400/12',
-    hex: '#FB7185',
+    color: 'text-[#B44864] dark:text-[#E58A9E]',
+    bg: 'bg-[#B44864]/12 dark:bg-[#E58A9E]/12',
+    hex: '#E58A9E',
   },
   other: {
-    color: 'text-slate-600 dark:text-slate-300',
-    bg: 'bg-slate-500/12 dark:bg-slate-400/12',
-    hex: '#94A3B8',
+    color: 'text-[#5A677B] dark:text-[#8C99B2]',
+    bg: 'bg-[#5A677B]/12 dark:bg-[#8C99B2]/12',
+    hex: '#8C99B2',
   },
 };
 

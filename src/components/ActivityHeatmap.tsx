@@ -12,10 +12,10 @@ interface ActivityHeatmapProps {
 
 const LEVEL_CLASSES: Record<0 | 1 | 2 | 3 | 4, string> = {
   0: 'bg-[var(--mj-bg)] border-[var(--mj-border)]/50',
-  1: 'bg-[#62D6C5]/25 border-[#62D6C5]/35',
-  2: 'bg-[#62D6C5]/50 border-[#62D6C5]/60',
-  3: 'bg-[#91A8FF]/75 border-[#91A8FF]/85',
-  4: 'bg-[#EBC77C] border-[#EBC77C]',
+  1: 'bg-[#4FD1B8]/25 border-[#4FD1B8]/35',
+  2: 'bg-[#4FD1B8]/50 border-[#4FD1B8]/60',
+  3: 'bg-[#7FA5F8]/75 border-[#7FA5F8]/85',
+  4: 'bg-[#E6C17A] border-[#E6C17A]',
 };
 
 export const ActivityHeatmap: React.FC<ActivityHeatmapProps> = ({

@@ -167,7 +167,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   storageBackend = 'local',
   bnFont = 'shishir',
   onChangeBnFont,
-  wordmarkStyle = 'cloud',
+  wordmarkStyle = 'symbol-cloud',
   onChangeWordmarkStyle,
   tvMode = false,
   onToggleTvMode,
@@ -392,13 +392,13 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
             <div className="flex items-center justify-between gap-2 flex-wrap">
               <div className="flex items-center gap-2 text-xs font-semibold text-[var(--mj-text)]">
                 <Type className="w-4 h-4 text-[var(--mj-accent)]" />
-                <span>মেঘঝাঁপি ক্যালিগ্রাফি লোগো</span>
+                <span>মেঘঝাঁপি প্রতীকী ও ক্যালিগ্রাফি লোগো</span>
               </div>
               <span className="text-[11px] text-[var(--mj-text-muted)]">
-                ৩টি হাতে-আঁকা বাংলা শৈলী
+                ৩টি সিম্বল ফন্ট ও ৬টি ক্যালিগ্রাফি শৈলী
               </span>
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
               {WORDMARK_STYLE_OPTIONS.map((opt) => {
                 const active = wordmarkStyle === opt.id;
                 return (
@@ -412,8 +412,14 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                         : 'border-[var(--mj-border)] hover:bg-[var(--mj-elevated)]'
                     }`}
                   >
-                    <div className="flex justify-center py-2">
-                      <MeghjhanpiWordmark variant={opt.id} size="md" animated={active} />
+                    <div className="h-20 flex items-center justify-center px-2">
+                      <MeghjhanpiWordmark
+                        variant={opt.id}
+                        size="md"
+                        animated={active}
+                        align="center"
+                        className="max-w-full max-h-16"
+                      />
                     </div>
                     <div className="space-y-0.5">
                       <div className="text-xs font-semibold text-[var(--mj-text)] flex items-center justify-between gap-2">

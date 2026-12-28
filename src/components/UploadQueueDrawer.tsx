@@ -1,5 +1,6 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
+  Activity,
   AlertCircle,
   CheckCircle2,
   ChevronDown,
@@ -11,6 +12,7 @@ import {
 } from 'lucide-react';
 import type { UploadTask } from '../types/cloud';
 import { formatBytesBn, formatNumberBn } from '../utils/formatBn';
+import { computeBandwidthSnapshot, formatSpeedBn } from '../utils/spatialHelpers';
 
 interface UploadQueueDrawerProps {
   tasks: UploadTask[];
@@ -31,16 +33,52 @@ export const UploadQueueDrawer: React.FC<UploadQueueDrawerProps> = ({
   onClearFinished,
   onClose,
 }) => {
-  if (tasks.length === 0) return null;
+  const prevSampleRef = useRef<{ bytes: number; ts: number } | null>(null);
+  const [speedHistory, setSpeedHistory] = useState<number[]>([]);
+  const [liveSpeed, setLiveSpeed] = useState(0);
+  const [liveEta, setLiveEta] = useState<number | null>(null);
 
   const activeCount = tasks.filter((t) => t.status === 'uploading' || t.status === 'queued').length;
   const doneCount = tasks.filter((t) => t.status === 'completed').length;
   const errorCount = tasks.filter((t) => t.status === 'error').length;
 
+  useEffect(() => {
+    if (activeCount === 0) {
+      prevSampleRef.current = null;
+      setLiveSpeed(0);
+      setLiveEta(null);
+      return;
+    }
+    const now = Date.now();
+    const snap = computeBandwidthSnapshot(tasks, prevSampleRef.current, now);
+    if (snap.bytesPerSec > 0) {
+      setLiveSpeed(snap.bytesPerSec);
+      setLiveEta(snap.etaSeconds);
+      setSpeedHistory((prev) => [...prev.slice(-15), snap.bytesPerSec]);
+    }
+    if (!prevSampleRef.current || now - prevSampleRef.current.ts >= 250) {
+      prevSampleRef.current = { bytes: snap.bytesTransferred, ts: now };
+    }
+  }, [tasks, activeCount]);
+
+  if (tasks.length === 0) return null;
+
+  const maxSpeed = Math.max(1, ...speedHistory);
+  const sparkPoints =
+    speedHistory.length > 1
+      ? speedHistory
+          .map((val, idx) => {
+            const x = (idx / Math.max(1, speedHistory.length - 1)) * 100;
+            const y = 26 - (val / maxSpeed) * 22;
+            return `${x.toFixed(1)},${y.toFixed(1)}`;
+          })
+          .join(' ')
+      : '';
+
   return (
     <aside
       aria-label="আপলোডের তালিকা"
-      className="fixed bottom-20 md:bottom-5 right-4 md:right-6 z-40 w-[calc(100vw-2rem)] max-w-sm rounded-xl border border-[var(--mj-border)] bg-[var(--mj-surface)]/96 backdrop-blur-md shadow-2xl overflow-hidden mj-slide-up"
+      className="fixed bottom-20 md:bottom-5 right-4 md:right-6 z-40 w-[calc(100vw-2rem)] max-w-sm rounded-2xl border border-[var(--mj-border)] bg-[var(--mj-surface)] shadow-2xl overflow-hidden mj-slide-up"
     >
       {/* Header */}
       <div className="flex items-center justify-between gap-2 px-4 py-3 border-b border-[var(--mj-border)] bg-[var(--mj-elevated)]">
@@ -91,6 +129,47 @@ export const UploadQueueDrawer: React.FC<UploadQueueDrawerProps> = ({
           )}
         </div>
       </div>
+
+      {/* Real-time bandwidth & velocity visualizer (only shown when uploading) */}
+      {!minimized && activeCount > 0 && (
+        <div className="px-4 py-2.5 border-b border-[var(--mj-border)]/70 bg-[var(--mj-bg)]/55 flex items-center justify-between gap-3">
+          <div className="space-y-0.5 text-xs tabular-nums min-w-0">
+            <div className="inline-flex items-center gap-1.5 font-medium text-[var(--mj-secondary)]">
+              <Activity className="w-3.5 h-3.5 shrink-0" />
+              <span>{formatSpeedBn(liveSpeed)}</span>
+            </div>
+            <div className="text-[10px] text-[var(--mj-text-muted)]">
+              {liveEta !== null ? `আনুমানিক বাকি ${formatNumberBn(liveEta)} সেকেন্ড` : 'গতি পরিমাপ হচ্ছে…'}
+            </div>
+          </div>
+          <svg
+            viewBox="0 0 100 30"
+            className="w-28 h-8 shrink-0 overflow-visible"
+            aria-hidden="true"
+          >
+            {sparkPoints ? (
+              <polyline
+                fill="none"
+                stroke="var(--mj-secondary)"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                points={sparkPoints}
+              />
+            ) : (
+              <line
+                x1="0"
+                y1="24"
+                x2="100"
+                y2="24"
+                stroke="var(--mj-border)"
+                strokeWidth="1.5"
+                strokeDasharray="3 3"
+              />
+            )}
+          </svg>
+        </div>
+      )}
 
       {/* Queue list */}
       {!minimized && (
@@ -147,7 +226,7 @@ export const UploadQueueDrawer: React.FC<UploadQueueDrawerProps> = ({
               {(task.status === 'uploading' || task.status === 'queued') && (
                 <div className="h-1.5 w-full rounded-full bg-[var(--mj-bg)] overflow-hidden">
                   <div
-                    className="h-full rounded-full bg-[var(--mj-primary)] mj-progress-shimmer transition-all duration-150"
+                    className="h-full rounded-full bg-gradient-to-r from-[var(--mj-primary)] to-[var(--mj-secondary)] mj-progress-shimmer transition-all duration-150"
                     style={{ width: `${Math.max(4, task.progress)}%` }}
                   />
                 </div>

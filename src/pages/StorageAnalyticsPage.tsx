@@ -6,8 +6,8 @@ import {
   BarChart,
   CartesianGrid,
   Cell,
-  Pie,
-  PieChart,
+  ComposedChart,
+  Line,
   PolarAngleAxis,
   PolarGrid,
   Radar,
@@ -26,19 +26,27 @@ import {
   FileJson,
   FileSpreadsheet,
   FolderOpen,
-  HardDrive,
   ShieldCheck,
   Sparkles,
   Tag,
   Trash2,
 } from 'lucide-react';
-import type { ActivityLog, FileCategory, FileItem, Folder, NavSection, QuickNote, StorageStats } from '../types/cloud';
+import type {
+  ActivityLog,
+  FileCategory,
+  FileItem,
+  Folder,
+  NavSection,
+  QuickNote,
+  StorageStats,
+} from '../types/cloud';
 import { CATEGORY_ACCENTS, FileTypeIcon } from '../components/FileTypeIcon';
 import { FolderGlyph } from '../components/FolderGlyph';
 import { AnimatedCounter } from '../components/AnimatedCounter';
 import { AnimatedText } from '../components/AnimatedText';
 import { StorageTreemap } from '../components/StorageTreemap';
 import { ActivityHeatmap } from '../components/ActivityHeatmap';
+import { VaultAuraVisualizer } from '../components/VaultAuraVisualizer';
 import {
   CATEGORY_LABELS_BN,
   formatBytesBn,
@@ -61,6 +69,7 @@ import {
   buildJsonBackupPayload,
   triggerBrowserDownload,
 } from '../utils/vaultExport';
+import { computeStorageForecast } from '../utils/spatialHelpers';
 
 interface StorageAnalyticsPageProps {
   files: FileItem[];
@@ -77,13 +86,14 @@ interface StorageAnalyticsPageProps {
 
 const CATEGORIES: FileCategory[] = ['image', 'video', 'document', 'audio', 'archive', 'other'];
 
+type StudioTab = 'overview' | 'deep' | 'audit';
 type AuditTab = 'largest' | 'untagged' | 'duplicates' | 'empty_folders';
 
 function getHealthColor(score: number): string {
-  if (score >= 85) return '#62D6C5';
-  if (score >= 65) return '#91A8FF';
-  if (score >= 45) return '#EBC77C';
-  return '#F07676';
+  if (score >= 85) return '#4FD1B8';
+  if (score >= 65) return '#7FA5F8';
+  if (score >= 45) return '#E6C17A';
+  return '#E58A9E';
 }
 
 export const StorageAnalyticsPage: React.FC<StorageAnalyticsPageProps> = ({
@@ -98,74 +108,98 @@ export const StorageAnalyticsPage: React.FC<StorageAnalyticsPageProps> = ({
   onTrashFile,
   onTrashFolder,
 }) => {
+  const [studioTab, setStudioTab] = useState<StudioTab>('overview');
   const [auditTab, setAuditTab] = useState<AuditTab>('largest');
-  const [timelineMetric, setTimelineMetric] = useState<'count' | 'kb'>('count');
-  const [hoveredCat, setHoveredCat] = useState<FileCategory | null>(null);
+  const [timelineRange, setTimelineRange] = useState<14 | 30>(14);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [demoMode, setDemoMode] = useState(false);
+  const [exportNotice, setExportNotice] = useState<string | null>(null);
 
-  const realActiveCount = useMemo(() => files.filter((f) => !f.trashed).length, [files]);
-  const demoBundle = useMemo(() => buildDemoPreviewData(), []);
-
-  const viewFiles = demoMode ? demoBundle.files : files;
-  const viewFolders = demoMode ? demoBundle.folders : folders;
-  const viewActivities = demoMode ? demoBundle.activities : activities;
-  const viewStats = demoMode ? demoBundle.stats : stats;
-
-  const activeFiles = useMemo(() => viewFiles.filter((f) => !f.trashed), [viewFiles]);
-
-  const categoryData = useMemo(
-    () =>
-      CATEGORIES.map((cat) => ({
-        key: cat,
-        name: CATEGORY_LABELS_BN[cat],
-        bytes: viewStats.byCategory[cat].bytes,
-        mb: Number((viewStats.byCategory[cat].bytes / (1024 * 1024)).toFixed(2)),
-        count: viewStats.byCategory[cat].count,
-        color: CATEGORY_ACCENTS[cat].hex,
-      })),
-    [viewStats]
+  const demoData = useMemo(
+    () => (demoMode ? buildDemoPreviewData() : null),
+    [demoMode]
   );
 
-  const pieData = useMemo(() => categoryData.filter((d) => d.bytes > 0), [categoryData]);
-  const radarData = useMemo(() => buildCategoryRadarData(viewStats), [viewStats]);
-  const sizeBuckets = useMemo(() => computeSizeBuckets(viewFiles), [viewFiles]);
-  const timelineData = useMemo(() => computeUploadTimeline(viewFiles, 14), [viewFiles]);
-  const extensionStats = useMemo(() => computeExtensionBreakdown(viewFiles, 6), [viewFiles]);
+  const viewFiles = demoData ? demoData.files : files;
+  const viewFolders = demoData ? demoData.folders : folders;
+  const viewActivities = demoData ? demoData.activities : activities;
+  const viewStats = demoData ? demoData.stats : stats;
+
+  const activeFiles = useMemo(() => viewFiles.filter((f) => !f.trashed), [viewFiles]);
+  const largestFiles = useMemo(
+    () => [...activeFiles].sort((a, b) => b.size - a.size).slice(0, 8),
+    [activeFiles]
+  );
+  const untaggedFiles = useMemo(
+    () =>
+      activeFiles
+        .filter((f) => !f.tags || f.tags.length === 0)
+        .sort((a, b) => b.size - a.size)
+        .slice(0, 12),
+    [activeFiles]
+  );
   const duplicateGroups = useMemo(() => findDuplicateGroups(viewFiles), [viewFiles]);
   const emptyFolders = useMemo(() => findEmptyFolders(viewFolders, viewFiles), [viewFolders, viewFiles]);
+  const sizeBuckets = useMemo(() => computeSizeBuckets(viewFiles), [viewFiles]);
+  const timelineData = useMemo(
+    () => computeUploadTimeline(viewFiles, timelineRange),
+    [viewFiles, timelineRange]
+  );
+  const extensions = useMemo(() => computeExtensionBreakdown(viewFiles, 7), [viewFiles]);
   const health = useMemo(
     () => computeVaultHealthScore(viewFiles, viewFolders, viewStats),
     [viewFiles, viewFolders, viewStats]
   );
+  const radarData = useMemo(() => buildCategoryRadarData(viewStats), [viewStats]);
+  const forecast = useMemo(
+    () => computeStorageForecast(viewFiles, viewStats.usedBytes, viewStats.quotaBytes),
+    [viewFiles, viewStats.usedBytes, viewStats.quotaBytes]
+  );
 
-  const largestFiles = useMemo(() => [...activeFiles].sort((a, b) => b.size - a.size).slice(0, 8), [activeFiles]);
-  const untaggedFiles = useMemo(() => activeFiles.filter((f) => f.tags.length === 0).slice(0, 8), [activeFiles]);
-  const totalDupWasted = useMemo(() => duplicateGroups.reduce((s, g) => s + g.wastedBytes, 0), [duplicateGroups]);
-  const maxExtBytes = useMemo(() => Math.max(1, ...extensionStats.map((e) => e.bytes)), [extensionStats]);
+  const auraSegments = useMemo(
+    () =>
+      CATEGORIES.map((category) => ({
+        category,
+        label: CATEGORY_LABELS_BN[category],
+        bytes: viewStats.byCategory[category]?.bytes || 0,
+        count: viewStats.byCategory[category]?.count || 0,
+        color: CATEGORY_ACCENTS[category].hex,
+      })),
+    [viewStats.byCategory]
+  );
 
-  const gaugeRadius = 46;
-  const gaugeCircumference = 2 * Math.PI * gaugeRadius;
-  const gaugeDashOffset = gaugeCircumference * (1 - health.score / 100);
   const healthColor = getHealthColor(health.score);
 
   const handleExportJson = () => {
-    const payload = buildJsonBackupPayload({ files, folders, notes, stats });
+    const payload = buildJsonBackupPayload({
+      files,
+      folders,
+      notes,
+      stats,
+    });
     const stamp = new Date().toISOString().slice(0, 10);
     triggerBrowserDownload(
-      `meghjhanpi-backup-${stamp}.json`,
       JSON.stringify(payload, null, 2),
+      `meghjhanpi-backup-${stamp}.json`,
       'application/json;charset=utf-8'
     );
+    setExportNotice(`JSON ব্যাকআপ (${formatNumberBn(files.length)} টি আসল ফাইল) ডাউনলোড হয়েছে।`);
+    window.setTimeout(() => setExportNotice(null), 4500);
   };
 
   const handleExportCsv = () => {
     const csv = buildCsvInventory(files, folders);
     const stamp = new Date().toISOString().slice(0, 10);
-    triggerBrowserDownload(`meghjhanpi-files-${stamp}.csv`, csv, 'text/csv;charset=utf-8');
+    triggerBrowserDownload(
+      csv,
+      `meghjhanpi-files-${stamp}.csv`,
+      'text/csv;charset=utf-8'
+    );
+    setExportNotice(`CSV তালিকা (${formatNumberBn(files.length)} টি আসল ফাইল) ডাউনলোড হয়েছে।`);
+    window.setTimeout(() => setExportNotice(null), 4500);
   };
 
-  const handleTrashFileClick = async (file: FileItem) => {
+  const handleTrashFileAction = async (file: FileItem) => {
     if (!onTrashFile || demoMode) return;
     setBusyId(file.id);
     try {
@@ -175,7 +209,7 @@ export const StorageAnalyticsPage: React.FC<StorageAnalyticsPageProps> = ({
     }
   };
 
-  const handleTrashFolderClick = async (folder: Folder) => {
+  const handleTrashFolderAction = async (folder: Folder) => {
     if (!onTrashFolder || demoMode) return;
     setBusyId(folder.id);
     try {
@@ -185,703 +219,730 @@ export const StorageAnalyticsPage: React.FC<StorageAnalyticsPageProps> = ({
     }
   };
 
+  const maxExtBytes = Math.max(1, extensions[0]?.bytes || 1);
+
   return (
-    <div className="space-y-6 mj-page-enter">
+    <div className="space-y-8">
+      {/* Header row with calm segmented tab control */}
       <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
-        <div>
+        <div className="space-y-1">
           <h1 className="mj-font-display text-2xl sm:text-3xl leading-tight">
-            <AnimatedText mode="ink" text="জায়গার বিশ্লেষণ ও ভল্ট স্টুডিও" staggerMs={50} />
+            <AnimatedText mode="shimmer" text="ভল্ট বিশ্লেষণ স্টুডিও" />
           </h1>
-          <p className="text-sm text-[var(--mj-text-muted)] mt-0.5">
-            ট্রি-ম্যাপ, ৯১ দিনের সক্রিয়তা হিটম্যাপ, রেডার চার্ট, ডুপ্লিকেট অডিট ও নিরাপদ ব্যাকআপ এক্সপোর্ট।
+          <p className="text-xs sm:text-sm text-[var(--mj-text-muted)]">
+            {demoMode
+              ? 'ডেমো প্রিভিউ চালু — আসল ভল্টের তথ্য অপরিবর্তিত আছে'
+              : `${formatNumberBn(activeFiles.length)} টি ফাইল · ${formatBytesBn(viewStats.usedBytes)} ব্যবহৃত · ${formatBytesBn(viewStats.availableBytes)} ফাঁকা`}
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2.5">
+          {/* 3-Tab Studio Switcher */}
+          <div
+            role="tablist"
+            aria-label="বিশ্লেষণ বিভাগ"
+            className="inline-flex rounded-xl border border-[var(--mj-border)]/80 bg-[var(--mj-surface)]/80 p-1 text-xs"
+          >
+            {(
+              [
+                { id: 'overview', label: 'দৃশ্যমানতা' },
+                { id: 'deep', label: 'গভীর বিশ্লেষণ' },
+                { id: 'audit', label: 'অডিট ও ব্যাকআপ' },
+              ] as const
+            ).map((tab) => {
+              const active = studioTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  role="tab"
+                  type="button"
+                  aria-selected={active}
+                  onClick={() => setStudioTab(tab.id)}
+                  className={`px-3.5 py-1.5 rounded-lg transition cursor-pointer whitespace-nowrap ${
+                    active
+                      ? 'bg-[var(--mj-primary)] text-[var(--mj-primary-fg)] font-semibold'
+                      : 'text-[var(--mj-text-muted)] hover:text-[var(--mj-text)]'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
+          </div>
+
           <button
             type="button"
             onClick={() => setDemoMode((v) => !v)}
-            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
+            className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs transition cursor-pointer whitespace-nowrap ${
               demoMode
-                ? 'border-[var(--mj-accent)] bg-[var(--mj-accent)]/15 text-[var(--mj-accent)]'
-                : 'border-[var(--mj-border)] bg-[var(--mj-surface)] text-[var(--mj-text)] hover:border-[var(--mj-accent)]/60'
+                ? 'border-[var(--mj-accent)]/60 bg-[var(--mj-accent)]/14 text-[var(--mj-accent)] font-medium'
+                : 'border-[var(--mj-border)]/80 bg-[var(--mj-surface)]/70 text-[var(--mj-text-muted)] hover:text-[var(--mj-text)]'
             }`}
           >
             <Eye className="w-3.5 h-3.5 shrink-0" />
-            <span>{demoMode ? 'ডেমো বন্ধ করুন' : 'নমুনা প্রিভিউ'}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={handleExportJson}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-[var(--mj-border)] bg-[var(--mj-surface)] text-xs font-medium hover:border-[var(--mj-primary)]/60 transition cursor-pointer whitespace-nowrap"
-          >
-            <FileJson className="w-3.5 h-3.5 text-[var(--mj-primary)] shrink-0" />
-            <span>JSON ব্যাকআপ</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={handleExportCsv}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-[var(--mj-border)] bg-[var(--mj-surface)] text-xs font-medium hover:border-[var(--mj-secondary)]/60 transition cursor-pointer whitespace-nowrap"
-          >
-            <FileSpreadsheet className="w-3.5 h-3.5 text-[var(--mj-secondary)] shrink-0" />
-            <span>CSV তালিকা</span>
+            <span>{demoMode ? 'আসল ডেটায় ফিরুন' : 'নমুনা প্রিভিউ'}</span>
           </button>
 
           {onNavigate && (
             <button
               type="button"
               onClick={() => onNavigate('storage-pools')}
-              className="mj-btn-sheen inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[var(--mj-primary)] text-[var(--mj-primary-fg)] text-xs font-semibold cursor-pointer whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[var(--mj-border)]/80 bg-[var(--mj-surface)]/70 text-xs text-[var(--mj-text-muted)] hover:text-[var(--mj-secondary)] hover:border-[var(--mj-secondary)]/45 transition cursor-pointer whitespace-nowrap"
             >
               <Database className="w-3.5 h-3.5 shrink-0" />
-              <span>স্টোরেজ পুল</span>
-              <ArrowRight className="w-3.5 h-3.5 shrink-0" />
+              <span className="hidden sm:inline">স্টোরেজ পুল</span>
             </button>
           )}
         </div>
       </div>
 
+      {/* Explicit Demo Notice */}
       {demoMode && (
-        <div className="rounded-xl border border-[var(--mj-accent)]/45 bg-[var(--mj-accent)]/12 px-4 py-3 flex items-center justify-between gap-3 flex-wrap text-xs">
-          <div className="flex items-center gap-2 text-[var(--mj-text)]">
-            <Sparkles className="w-4 h-4 text-[var(--mj-accent)] shrink-0" />
-            <span>
-              <strong className="font-semibold text-[var(--mj-accent)]">ডেমো প্রিভিউ — আসল ফাইল নয়।</strong>{' '}
-              সব চার্ট, ট্রি-ম্যাপ ও হিটম্যাপ নমুনা ডেটা দিয়ে দেখানো হচ্ছে। JSON/CSV ব্যাকআপ সবসময় আপনার আসল ভল্ট থেকেই ডাউনলোড হবে।
-            </span>
-          </div>
-          <button
-            type="button"
-            onClick={() => setDemoMode(false)}
-            className="text-[var(--mj-accent)] font-semibold hover:underline cursor-pointer shrink-0"
-          >
-            আসল ভল্টে ফিরুন
-          </button>
-        </div>
-      )}
-
-      {!demoMode && realActiveCount === 0 && (
-        <div className="rounded-xl border border-dashed border-[var(--mj-primary)]/45 bg-[var(--mj-primary)]/8 px-4 py-3 flex items-center justify-between gap-3 flex-wrap text-xs">
-          <span className="text-[var(--mj-text)]">
-            আপনার ভল্ট এখন খালি থাকায় চার্টগুলোতে শূন্য দেখাচ্ছে। সব ভিজ্যুয়ালাইজেশন এক ক্লিকে পরখ করে দেখুন!
+        <div
+          role="status"
+          className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-2xl border border-[var(--mj-accent)]/40 bg-[var(--mj-accent)]/8 px-4 py-3 text-xs"
+        >
+          <span className="inline-flex items-center gap-2 text-[var(--mj-accent)] font-medium">
+            <Sparkles className="w-3.5 h-3.5 shrink-0" />
+            <span>ডেমো প্রিভিউ — আসল ফাইল নয়। সব চার্ট ও হিটম্যাপ নমুনা হিসেবে দেখাচ্ছে।</span>
           </span>
           <button
             type="button"
-            onClick={() => setDemoMode(true)}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--mj-primary)] text-[var(--mj-primary-fg)] font-semibold cursor-pointer whitespace-nowrap"
+            onClick={() => setDemoMode(false)}
+            className="text-left sm:text-right text-[var(--mj-text)] underline hover:text-[var(--mj-accent)] cursor-pointer shrink-0"
           >
-            <Eye className="w-3.5 h-3.5" />
-            <span>নমুনা প্রিভিউ চালু করুন</span>
+            বন্ধ করুন
           </button>
         </div>
       )}
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        <section className="lg:col-span-5 rounded-2xl border border-[var(--mj-border)] bg-[var(--mj-surface)]/95 p-5 sm:p-6 flex flex-col sm:flex-row items-center gap-5">
-          <div className="relative w-28 h-28 shrink-0">
-            <svg viewBox="0 0 112 112" className="w-full h-full -rotate-90" aria-hidden="true">
-              <circle cx="56" cy="56" r={gaugeRadius} fill="none" stroke="var(--mj-bg)" strokeWidth="10" />
-              <circle
-                cx="56"
-                cy="56"
-                r={gaugeRadius}
-                fill="none"
-                stroke={healthColor}
-                strokeWidth="10"
-                strokeLinecap="round"
-                strokeDasharray={gaugeCircumference}
-                strokeDashoffset={gaugeDashOffset}
-                className="transition-all duration-700 ease-out"
-              />
-            </svg>
-            <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
-              <span className="text-2xl font-bold tabular-nums leading-none" style={{ color: healthColor }}>
-                {formatNumberBn(health.score)}
-              </span>
-              <span className="text-[10px] text-[var(--mj-text-muted)] mt-1">১০০-এর মধ্যে</span>
-            </div>
-          </div>
+      {exportNotice && (
+        <div className="rounded-xl border border-[var(--mj-secondary)]/45 bg-[var(--mj-secondary)]/10 px-4 py-2.5 text-xs text-[var(--mj-secondary)]">
+          {exportNotice}
+        </div>
+      )}
 
-          <div className="flex-1 min-w-0 space-y-2.5 text-center sm:text-left">
-            <div className="flex items-center justify-center sm:justify-start gap-2">
-              <ShieldCheck className="w-4 h-4 shrink-0" style={{ color: healthColor }} />
-              <h2 className="mj-font-display text-lg leading-tight">
-                ভল্ট স্বাস্থ্য: <span style={{ color: healthColor }}>{health.gradeBn}</span>
-              </h2>
-            </div>
-            <p className="text-xs text-[var(--mj-text-muted)] leading-relaxed">{health.tips[0]}</p>
-            <div className="flex items-center justify-center sm:justify-start gap-3 text-[11px] text-[var(--mj-text-muted)] tabular-nums pt-0.5">
-              <span>খোপে: {formatPercentBn(health.folderedRatio * 100)}</span>
-              <span aria-hidden="true">·</span>
-              <span>ট্যাগযুক্ত: {formatPercentBn(health.taggedRatio * 100)}</span>
-              <span aria-hidden="true">·</span>
-              <span>ডুপ্লিকেট: {formatNumberBn(health.duplicateCount)}</span>
-            </div>
-          </div>
-        </section>
+      {/* TAB 1: দৃশ্যমানতা (Aura Spotlight + Treemap + Upload Stream) */}
+      {studioTab === 'overview' && (
+        <div className="space-y-8 mj-page-enter">
+          <section className="rounded-3xl border border-[var(--mj-border)]/75 bg-[var(--mj-surface)]/80 p-6 sm:p-8 lg:p-10">
+            <VaultAuraVisualizer
+              segments={auraSegments}
+              usedBytes={viewStats.usedBytes}
+              quotaBytes={viewStats.quotaBytes}
+              healthScore={health.score}
+              fileCount={activeFiles.length}
+              mode="studio"
+              onSelectCategory={demoMode ? undefined : onOpenCategory}
+            />
+          </section>
 
-        <section className="lg:col-span-7 rounded-2xl border border-[var(--mj-border)] bg-[var(--mj-surface)]/95 p-5 sm:p-6 flex flex-col justify-between gap-4">
-          <div className="flex items-start justify-between gap-3 flex-wrap">
-            <div>
-              <h2 className="text-sm font-semibold flex items-center gap-2">
-                <HardDrive className="w-4 h-4 text-[var(--mj-primary)]" />
-                <span>আনুপাতিক জায়গার মানচিত্র</span>
-              </h2>
-              <p className="text-xs text-[var(--mj-text-muted)] mt-0.5 tabular-nums">
-                {formatBytesBn(viewStats.usedBytes)} ব্যবহৃত · {formatBytesBn(viewStats.availableBytes)} খালি ({formatBytesBn(viewStats.quotaBytes)} মোট)
-              </p>
-            </div>
-            <span className="text-lg font-semibold tabular-nums text-[var(--mj-primary)]">
-              {formatPercentBn(viewStats.usagePercent)}
-            </span>
-          </div>
-
-          <div className="h-5 w-full rounded-xl bg-[var(--mj-bg)] p-0.5 flex gap-1 overflow-hidden border border-[var(--mj-border)]/60">
-            {viewStats.usedBytes > 0 ? (
-              categoryData
-                .filter((d) => d.bytes > 0)
-                .map((d) => {
-                  const pct = Math.max(3, (d.bytes / viewStats.usedBytes) * 100);
-                  const dimmed = hoveredCat !== null && hoveredCat !== d.key;
-                  return (
-                    <button
-                      key={d.key}
-                      type="button"
-                      onMouseEnter={() => setHoveredCat(d.key)}
-                      onMouseLeave={() => setHoveredCat(null)}
-                      onClick={() => !demoMode && onOpenCategory?.(d.key)}
-                      style={{
-                        width: `${pct}%`,
-                        backgroundColor: d.color,
-                        opacity: dimmed ? 0.3 : 1,
-                      }}
-                      title={`${d.name}: ${formatBytesBn(d.bytes)} (${formatNumberBn(d.count)} টি)`}
-                      className="h-full rounded-md transition-all duration-300 cursor-pointer"
-                    />
-                  );
-                })
-            ) : (
-              <div className="w-full h-full flex items-center justify-center text-[10px] text-[var(--mj-text-muted)]">
-                এখনও কোনো ফাইল সংরক্ষিত নেই
+          <div className="grid grid-cols-2 lg:grid-cols-4 border-y border-[var(--mj-border)]/65 divide-y lg:divide-y-0 lg:divide-x divide-[var(--mj-border)]/55">
+            <div className="py-5 px-4 sm:px-6 space-y-1">
+              <div className="text-xs text-[var(--mj-text-muted)]">মোট ব্যবহৃত</div>
+              <div className="text-2xl font-semibold tabular-nums">
+                {formatBytesBn(viewStats.usedBytes)}
               </div>
-            )}
-          </div>
-
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-4 gap-y-2 text-xs">
-            {categoryData.map((d) => (
-              <button
-                key={d.key}
-                type="button"
-                onMouseEnter={() => setHoveredCat(d.key)}
-                onMouseLeave={() => setHoveredCat(null)}
-                onClick={() => !demoMode && onOpenCategory?.(d.key)}
-                className={`flex items-center justify-between gap-2 px-2 py-1 -mx-2 rounded-md transition cursor-pointer ${
-                  hoveredCat === d.key ? 'bg-[var(--mj-elevated)]' : 'hover:bg-[var(--mj-elevated)]/60'
-                }`}
-              >
-                <span className="flex items-center gap-1.5 truncate">
-                  <span className="w-2.5 h-2.5 rounded-sm shrink-0" style={{ backgroundColor: d.color }} />
-                  <span className="truncate">{d.name}</span>
-                </span>
-                <span className="text-[var(--mj-text-muted)] tabular-nums shrink-0">{formatBytesBn(d.bytes)}</span>
-              </button>
-            ))}
-          </div>
-        </section>
-      </div>
-
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-        <div className="mj-card-lively rounded-xl border border-[var(--mj-border)] bg-[var(--mj-surface)]/95 p-4 sm:p-5 space-y-1">
-          <div className="text-xs text-[var(--mj-text-muted)]">মোট সক্রিয় ফাইল</div>
-          <div className="text-2xl font-semibold tabular-nums">
-            <AnimatedCounter value={viewStats.totalFiles} format={formatNumberBn} />
-          </div>
-          <div className="text-[11px] text-[var(--mj-text-muted)] tabular-nums">
-            ফেলে রাখা: {formatNumberBn(viewStats.trashedFiles)} টি
-          </div>
-        </div>
-        <div className="mj-card-lively rounded-xl border border-[var(--mj-border)] bg-[var(--mj-surface)]/95 p-4 sm:p-5 space-y-1">
-          <div className="text-xs text-[var(--mj-text-muted)]">ব্যবহৃত জায়গা</div>
-          <div className="text-2xl font-semibold tabular-nums text-[var(--mj-primary)]">
-            <AnimatedCounter value={viewStats.usedBytes} format={formatBytesBn} />
-          </div>
-          <div className="text-[11px] text-[var(--mj-text-muted)] tabular-nums">
-            কোটার {formatPercentBn(viewStats.usagePercent)}
-          </div>
-        </div>
-        <div className="mj-card-lively rounded-xl border border-[var(--mj-border)] bg-[var(--mj-surface)]/95 p-4 sm:p-5 space-y-1">
-          <div className="text-xs text-[var(--mj-text-muted)]">খালি জায়গা</div>
-          <div className="text-2xl font-semibold tabular-nums text-[var(--mj-secondary)]">
-            <AnimatedCounter value={viewStats.availableBytes} format={formatBytesBn} />
-          </div>
-          <div className="text-[11px] text-[var(--mj-text-muted)] tabular-nums">
-            {formatNumberBn(viewStats.totalFolders)} টি খোপ
-          </div>
-        </div>
-        <div className="mj-card-lively rounded-xl border border-[var(--mj-border)] bg-[var(--mj-surface)]/95 p-4 sm:p-5 space-y-1">
-          <div className="text-xs text-[var(--mj-text-muted)]">সম্ভাব্য সাশ্রয় (ডুপ্লিকেট)</div>
-          <div className="text-2xl font-semibold tabular-nums text-[var(--mj-accent)]">
-            <AnimatedCounter value={totalDupWasted} format={formatBytesBn} />
-          </div>
-          <div className="text-[11px] text-[var(--mj-text-muted)] tabular-nums">
-            {formatNumberBn(duplicateGroups.length)} টি গ্রুপ · {formatNumberBn(emptyFolders.length)} খালি খোপ
-          </div>
-        </div>
-      </div>
-
-      <StorageTreemap
-        files={viewFiles}
-        isDemo={demoMode}
-        onSelectCategory={(cat) => {
-          if (!demoMode) onOpenCategory?.(cat);
-        }}
-        onPreviewFile={(file) => {
-          if (!demoMode) onPreviewFile(file);
-        }}
-      />
-
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        <div className="lg:col-span-7 rounded-2xl border border-[var(--mj-border)] bg-[var(--mj-surface)]/95 p-5 space-y-4">
-          <div className="flex items-center justify-between gap-3 flex-wrap">
-            <div>
-              <h2 className="text-sm font-semibold">গত ১৪ দিনের আপলোড গতিবিধি</h2>
-              <p className="text-xs text-[var(--mj-text-muted)]">প্রতিদিন কতগুলো ফাইল বা কী পরিমাণ ডেটা ভল্টে যুক্ত হয়েছে।</p>
+              <div className="text-[11px] text-[var(--mj-text-muted)] tabular-nums">
+                {formatPercentBn(viewStats.usagePercent)} পূর্ণ
+              </div>
             </div>
-            <div className="inline-flex rounded-lg border border-[var(--mj-border)] bg-[var(--mj-bg)] p-0.5 text-xs">
-              <button
-                type="button"
-                onClick={() => setTimelineMetric('count')}
-                className={`px-2.5 py-1 rounded-md cursor-pointer transition ${
-                  timelineMetric === 'count' ? 'bg-[var(--mj-elevated)] text-[var(--mj-primary)] font-medium' : 'text-[var(--mj-text-muted)]'
-                }`}
+            <div className="py-5 px-4 sm:px-6 space-y-1">
+              <div className="text-xs text-[var(--mj-text-muted)]">মোট ফাঁকা</div>
+              <div className="text-2xl font-semibold tabular-nums text-[var(--mj-secondary)]">
+                {formatBytesBn(viewStats.availableBytes)}
+              </div>
+              <div className="text-[11px] text-[var(--mj-text-muted)] tabular-nums">
+                কোটা {formatBytesBn(viewStats.quotaBytes)}
+              </div>
+            </div>
+            <div className="py-5 px-4 sm:px-6 space-y-1">
+              <div className="text-xs text-[var(--mj-text-muted)]">ভল্ট স্বাস্থ্য</div>
+              <div
+                className="text-2xl font-semibold tabular-nums"
+                style={{ color: healthColor }}
               >
-                সংখ্যা
-              </button>
-              <button
-                type="button"
-                onClick={() => setTimelineMetric('kb')}
-                className={`px-2.5 py-1 rounded-md cursor-pointer transition ${
-                  timelineMetric === 'kb' ? 'bg-[var(--mj-elevated)] text-[var(--mj-primary)] font-medium' : 'text-[var(--mj-text-muted)]'
-                }`}
-              >
-                আকার (KB)
-              </button>
+                <AnimatedCounter value={health.score} format={formatNumberBn} />
+                <span className="text-sm font-normal text-[var(--mj-text-muted)]">/১০০</span>
+              </div>
+              <div className="text-[11px] text-[var(--mj-text-muted)]">{health.gradeBn}</div>
+            </div>
+            <div className="py-5 px-4 sm:px-6 space-y-1">
+              <div className="text-xs text-[var(--mj-text-muted)]">পরিচ্ছন্নতার সুযোগ</div>
+              <div className="text-2xl font-semibold tabular-nums text-[var(--mj-accent)]">
+                <AnimatedCounter value={duplicateGroups.length + emptyFolders.length} format={formatNumberBn} />
+              </div>
+              <div className="text-[11px] text-[var(--mj-text-muted)] tabular-nums">
+                {formatNumberBn(duplicateGroups.length)} ডুপ্লিকেট · {formatNumberBn(emptyFolders.length)} খালি খোপ
+              </div>
             </div>
           </div>
 
-          <div className="h-64 w-full">
-            <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={timelineData} margin={{ top: 8, right: 10, left: -16, bottom: 0 }}>
-                <defs>
-                  <linearGradient id="mjUploadGrad" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#91A8FF" stopOpacity={0.45} />
-                    <stop offset="95%" stopColor="#91A8FF" stopOpacity={0.02} />
-                  </linearGradient>
-                </defs>
-                <CartesianGrid strokeDasharray="3 3" stroke="var(--mj-border)" opacity={0.4} vertical={false} />
-                <XAxis dataKey="label" tick={{ fill: 'var(--mj-text-muted)', fontSize: 11 }} axisLine={false} tickLine={false} interval="preserveStartEnd" />
-                <YAxis tick={{ fill: 'var(--mj-text-muted)', fontSize: 11 }} axisLine={false} tickLine={false} allowDecimals={false} />
-                <Tooltip
-                  formatter={(value) =>
-                    timelineMetric === 'count'
-                      ? [`${formatNumberBn(Number(value || 0))} টি`, 'ফাইল']
-                      : [`${formatNumberBn(Number(value || 0))} KB`, 'মোট আকার']
-                  }
-                  contentStyle={{
-                    backgroundColor: 'var(--mj-elevated)',
-                    borderColor: 'var(--mj-border)',
-                    borderRadius: '10px',
-                    color: 'var(--mj-text)',
-                    fontSize: '12px',
-                  }}
-                  itemStyle={{ color: 'var(--mj-text)' }}
-                  labelStyle={{ color: 'var(--mj-text-muted)', marginBottom: '2px' }}
-                />
-                <Area
-                  type="monotone"
-                  dataKey={timelineMetric}
-                  stroke="#91A8FF"
-                  strokeWidth={2.5}
-                  fill="url(#mjUploadGrad)"
-                  activeDot={{ r: 5, fill: '#62D6C5', stroke: 'var(--mj-bg)', strokeWidth: 2 }}
-                />
-              </AreaChart>
-            </ResponsiveContainer>
-          </div>
-        </div>
+          <section className="rounded-3xl border border-[var(--mj-border)]/70 bg-[var(--mj-surface)]/75 p-5 sm:p-6">
+            <StorageTreemap
+              files={viewFiles}
+              onSelectCategory={demoMode ? undefined : onOpenCategory}
+              onPreviewFile={demoMode ? undefined : onPreviewFile}
+              isDemo={demoMode}
+            />
+          </section>
 
-        <div className="lg:col-span-5 rounded-2xl border border-[var(--mj-border)] bg-[var(--mj-surface)]/95 p-5 space-y-4">
-          <div>
-            <h2 className="text-sm font-semibold">শ্রেণিভিত্তিক অনুপাত</h2>
-            <p className="text-xs text-[var(--mj-text-muted)]">মোট ব্যবহৃত জায়গার ভাগ।</p>
-          </div>
-          {pieData.length === 0 ? (
-            <div className="h-64 flex flex-col items-center justify-center gap-2 text-sm text-[var(--mj-text-muted)]">
-              <Sparkles className="w-6 h-6 opacity-50" />
-              <span>এখনও কোনো ফাইল সংরক্ষিত নেই।</span>
+          <section className="rounded-3xl border border-[var(--mj-border)]/70 bg-[var(--mj-surface)]/75 p-5 sm:p-6 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-semibold">আপলোডের প্রবাহ</h2>
+                <p className="text-xs text-[var(--mj-text-muted)] mt-0.5">
+                  গত {formatNumberBn(timelineRange)} দিনে দৈনিক আপলোড ছন্দ
+                </p>
+              </div>
+              <div className="inline-flex rounded-lg border border-[var(--mj-border)]/80 bg-[var(--mj-bg)]/70 p-0.5 text-xs">
+                {([14, 30] as const).map((days) => (
+                  <button
+                    key={days}
+                    type="button"
+                    onClick={() => setTimelineRange(days)}
+                    className={`px-2.5 py-1 rounded-md transition cursor-pointer whitespace-nowrap ${
+                      timelineRange === days
+                        ? 'bg-[var(--mj-elevated)] text-[var(--mj-text)] font-medium'
+                        : 'text-[var(--mj-text-muted)] hover:text-[var(--mj-text)]'
+                    }`}
+                  >
+                    {formatNumberBn(days)} দিন
+                  </button>
+                ))}
+              </div>
             </div>
-          ) : (
-            <div className="relative h-64 w-full">
+
+            <div className="h-[240px] w-full">
               <ResponsiveContainer width="100%" height="100%">
-                <PieChart>
-                  <Pie data={pieData} dataKey="bytes" nameKey="name" innerRadius={62} outerRadius={94} paddingAngle={2.5} cornerRadius={5}>
-                    {pieData.map((entry) => (
-                      <Cell key={entry.key} fill={entry.color} stroke="none" />
-                    ))}
-                  </Pie>
+                <AreaChart data={timelineData} margin={{ top: 10, right: 8, left: -18, bottom: 0 }}>
+                  <defs>
+                    <linearGradient id="mjStudioStream" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stopColor="#4FD1B8" stopOpacity="0.45" />
+                      <stop offset="100%" stopColor="#4FD1B8" stopOpacity="0.02" />
+                    </linearGradient>
+                  </defs>
+                  <CartesianGrid strokeDasharray="3 3" stroke="var(--mj-border)" opacity={0.35} />
+                  <XAxis
+                    dataKey="label"
+                    tick={{ fill: 'var(--mj-text-muted)', fontSize: 11 }}
+                    axisLine={false}
+                    tickLine={false}
+                    interval="preserveStartEnd"
+                  />
+                  <YAxis
+                    allowDecimals={false}
+                    tick={{ fill: 'var(--mj-text-muted)', fontSize: 11 }}
+                    axisLine={false}
+                    tickLine={false}
+                  />
                   <Tooltip
-                    formatter={(value) => [formatBytesBn(Number(value || 0)), 'আকার']}
+                    cursor={{ stroke: '#4FD1B8', strokeWidth: 1, strokeDasharray: '4 4' }}
                     contentStyle={{
                       backgroundColor: 'var(--mj-elevated)',
-                      borderColor: 'var(--mj-border)',
+                      border: '1px solid var(--mj-border)',
                       borderRadius: '10px',
-                      color: 'var(--mj-text)',
                       fontSize: '12px',
+                      color: 'var(--mj-text)',
                     }}
                     itemStyle={{ color: 'var(--mj-text)' }}
                     labelStyle={{ color: 'var(--mj-text-muted)', marginBottom: '2px' }}
+                    formatter={(val) => [`${formatNumberBn(Number(val) || 0)} টি আপলোড`, 'পরিমাণ']}
                   />
-                </PieChart>
+                  <Area
+                    type="monotone"
+                    dataKey="count"
+                    stroke="#4FD1B8"
+                    strokeWidth={2.2}
+                    fill="url(#mjStudioStream)"
+                    activeDot={{ r: 5, fill: '#4FD1B8', stroke: 'var(--mj-bg)', strokeWidth: 2 }}
+                  />
+                </AreaChart>
               </ResponsiveContainer>
-              <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center">
-                <span className="text-lg font-semibold tabular-nums leading-tight">{formatBytesBn(viewStats.usedBytes)}</span>
-                <span className="text-[11px] text-[var(--mj-text-muted)] tabular-nums">{formatNumberBn(viewStats.totalFiles)} টি ফাইল</span>
+            </div>
+          </section>
+        </div>
+      )}
+
+      {/* TAB 2: গভীর বিশ্লেষণ (Radar + Size Buckets + 91-day Heatmap + Extensions) */}
+      {studioTab === 'deep' && (
+        <div className="space-y-8 mj-page-enter">
+          <div className="grid grid-cols-1 xl:grid-cols-12 gap-6">
+            <section className="xl:col-span-6 rounded-3xl border border-[var(--mj-border)]/70 bg-[var(--mj-surface)]/75 p-5 sm:p-6 space-y-4">
+              <div>
+                <h2 className="text-sm font-semibold">ক্যাটাগরি ভারসাম্য রাডার</h2>
+                <p className="text-xs text-[var(--mj-text-muted)] mt-0.5">
+                  কোন ধরনের ফাইলে ভল্ট সবচেয়ে বেশি সমৃদ্ধ
+                </p>
+              </div>
+              <div className="h-[270px] w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <RadarChart data={radarData} cx="50%" cy="50%" outerRadius="72%">
+                    <PolarGrid stroke="var(--mj-border)" opacity={0.55} />
+                    <PolarAngleAxis
+                      dataKey="label"
+                      tick={{ fill: 'var(--mj-text-muted)', fontSize: 11.5 }}
+                    />
+                    <Radar
+                      name="আকারের অনুপাত"
+                      dataKey="sizeScore"
+                      stroke="#7FA5F8"
+                      strokeWidth={2}
+                      fill="#7FA5F8"
+                      fillOpacity={0.28}
+                    />
+                    <Radar
+                      name="ফাইলের সংখ্যা"
+                      dataKey="countScore"
+                      stroke="#4FD1B8"
+                      strokeWidth={1.8}
+                      fill="#4FD1B8"
+                      fillOpacity={0.18}
+                    />
+                    <Tooltip
+                      contentStyle={{
+                        backgroundColor: 'var(--mj-elevated)',
+                        border: '1px solid var(--mj-border)',
+                        borderRadius: '10px',
+                        fontSize: '12px',
+                        color: 'var(--mj-text)',
+                      }}
+                      itemStyle={{ color: 'var(--mj-text)' }}
+                      labelStyle={{ color: 'var(--mj-text-muted)', marginBottom: '2px' }}
+                      formatter={(val, name) => [`${formatNumberBn(Number(val) || 0)}/১০০`, String(name)]}
+                    />
+                  </RadarChart>
+                </ResponsiveContainer>
+              </div>
+            </section>
+
+            <section className="xl:col-span-6 rounded-3xl border border-[var(--mj-border)]/70 bg-[var(--mj-surface)]/75 p-5 sm:p-6 space-y-4">
+              <div>
+                <h2 className="text-sm font-semibold">ফাইল সাইজ বিভাজন</h2>
+                <p className="text-xs text-[var(--mj-text-muted)] mt-0.5">
+                  ছোট, মাঝারি ও বড় ফাইলের ঘনত্ব
+                </p>
+              </div>
+              <div className="h-[270px] w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={sizeBuckets} margin={{ top: 10, right: 8, left: -18, bottom: 0 }}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="var(--mj-border)" opacity={0.35} />
+                    <XAxis
+                      dataKey="label"
+                      tick={{ fill: 'var(--mj-text-muted)', fontSize: 11 }}
+                      axisLine={false}
+                      tickLine={false}
+                    />
+                    <YAxis
+                      allowDecimals={false}
+                      tick={{ fill: 'var(--mj-text-muted)', fontSize: 11 }}
+                      axisLine={false}
+                      tickLine={false}
+                    />
+                    <Tooltip
+                      cursor={{ fill: 'rgba(127, 165, 248, 0.08)' }}
+                      contentStyle={{
+                        backgroundColor: 'var(--mj-elevated)',
+                        border: '1px solid var(--mj-border)',
+                        borderRadius: '10px',
+                        fontSize: '12px',
+                        color: 'var(--mj-text)',
+                      }}
+                      itemStyle={{ color: 'var(--mj-text)' }}
+                      labelStyle={{ color: 'var(--mj-text-muted)', marginBottom: '2px' }}
+                      formatter={(val) => [`${formatNumberBn(Number(val) || 0)} টি ফাইল`, 'সংখ্যা']}
+                    />
+                    <Bar dataKey="count" radius={[8, 8, 2, 2]} maxBarSize={44}>
+                      {sizeBuckets.map((entry) => (
+                        <Cell key={entry.label} fill={entry.color} />
+                      ))}
+                    </Bar>
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            </section>
+          </div>
+
+          <section className="rounded-3xl border border-[var(--mj-border)]/70 bg-[var(--mj-surface)]/75 p-5 sm:p-6 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-baseline justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-semibold">স্টোরেজ বৃদ্ধির প্রবণতা ও পূর্বাভাস</h2>
+                <p className="text-xs text-[var(--mj-text-muted)] mt-0.5">
+                  গত ৪ সপ্তাহের প্রকৃত আপলোড গতির ভিত্তিতে আগামী ৩ সপ্তাহের সম্ভাব্য ব্যবহার (MB)
+                </p>
+              </div>
+              <div className="text-xs tabular-nums text-[var(--mj-text-muted)]">
+                গড় গতি{' '}
+                <strong className="text-[var(--mj-secondary)] font-medium">
+                  {formatNumberBn(forecast.weeklyAvgMb)} MB/সপ্তাহ
+                </strong>
+                {forecast.daysToFull !== null && (
+                  <>
+                    <span className="mx-1.5" aria-hidden="true">·</span>
+                    <span>আনুমানিক {formatNumberBn(forecast.daysToFull)} দিনে পূর্ণ</span>
+                  </>
+                )}
               </div>
             </div>
-          )}
-        </div>
-      </div>
-
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        <div className="lg:col-span-6 rounded-2xl border border-[var(--mj-border)] bg-[var(--mj-surface)]/95 p-5 space-y-3">
-          <div className="flex items-start justify-between gap-2">
-            <div>
-              <h2 className="text-sm font-semibold">ভল্ট ভারসাম্য রেডার (৬-অক্ষ)</h2>
-              <p className="text-xs text-[var(--mj-text-muted)]">ফাইলের সংখ্যা বনাম দখলকৃত জায়গার তুলনামূলক চিত্র।</p>
+            <div className="h-[220px] w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <ComposedChart data={forecast.points} margin={{ top: 10, right: 12, left: -12, bottom: 0 }}>
+                  <defs>
+                    <linearGradient id="mjForecastFill" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stopColor="#7FA5F8" stopOpacity="0.34" />
+                      <stop offset="100%" stopColor="#7FA5F8" stopOpacity="0.02" />
+                    </linearGradient>
+                  </defs>
+                  <CartesianGrid strokeDasharray="3 3" stroke="var(--mj-border)" opacity={0.35} />
+                  <XAxis
+                    dataKey="label"
+                    tick={{ fill: 'var(--mj-text-muted)', fontSize: 11 }}
+                    axisLine={false}
+                    tickLine={false}
+                  />
+                  <YAxis
+                    tick={{ fill: 'var(--mj-text-muted)', fontSize: 11 }}
+                    axisLine={false}
+                    tickLine={false}
+                  />
+                  <Tooltip
+                    contentStyle={{
+                      backgroundColor: 'var(--mj-elevated)',
+                      border: '1px solid var(--mj-border)',
+                      borderRadius: '10px',
+                      fontSize: '12px',
+                      color: 'var(--mj-text)',
+                    }}
+                    itemStyle={{ color: 'var(--mj-text)' }}
+                    labelStyle={{ color: 'var(--mj-text-muted)', marginBottom: '2px' }}
+                    formatter={(val, name) => [
+                      `${formatNumberBn(Number(val) || 0)} MB`,
+                      name === 'actualMb' ? 'প্রকৃত ব্যবহার' : 'সম্ভাব্য পূর্বাভাস',
+                    ]}
+                  />
+                  <Area
+                    type="monotone"
+                    dataKey="actualMb"
+                    stroke="#7FA5F8"
+                    strokeWidth={2.2}
+                    fill="url(#mjForecastFill)"
+                    connectNulls={false}
+                  />
+                  <Line
+                    type="monotone"
+                    dataKey="projectedMb"
+                    stroke="#4FD1B8"
+                    strokeWidth={2}
+                    strokeDasharray="5 5"
+                    dot={{ r: 3.5, fill: '#4FD1B8' }}
+                  />
+                </ComposedChart>
+              </ResponsiveContainer>
             </div>
-            <div className="flex items-center gap-3 text-[11px] shrink-0">
-              <span className="inline-flex items-center gap-1">
-                <span className="w-2 h-2 rounded-full bg-[#91A8FF]" /> আকার
+          </section>
+
+          <section className="rounded-3xl border border-[var(--mj-border)]/70 bg-[var(--mj-surface)]/75 p-5 sm:p-6">
+            <ActivityHeatmap files={viewFiles} activities={viewActivities} days={91} />
+          </section>
+
+          <section className="rounded-3xl border border-[var(--mj-border)]/70 bg-[var(--mj-surface)]/75 p-5 sm:p-6 space-y-4">
+            <div className="flex items-baseline justify-between">
+              <h2 className="text-sm font-semibold">শীর্ষ ফাইল এক্সটেনশন</h2>
+              <span className="text-xs text-[var(--mj-text-muted)] tabular-nums">
+                মোট {formatNumberBn(extensions.length)} টি ধরন
               </span>
-              <span className="inline-flex items-center gap-1">
-                <span className="w-2 h-2 rounded-full bg-[#62D6C5]" /> সংখ্যা
-              </span>
             </div>
-          </div>
 
-          <div className="h-64 w-full">
-            <ResponsiveContainer width="100%" height="100%">
-              <RadarChart data={radarData} cx="50%" cy="50%" outerRadius="72%">
-                <PolarGrid stroke="var(--mj-border)" opacity={0.65} />
-                <PolarAngleAxis dataKey="label" tick={{ fill: 'var(--mj-text-muted)', fontSize: 11.5 }} />
-                <Tooltip
-                  formatter={(value, name) => [
-                    `${formatNumberBn(Number(value || 0))}%`,
-                    name === 'sizeScore' ? 'আকারের সূচক' : 'সংখ্যার সূচক',
-                  ]}
-                  contentStyle={{
-                    backgroundColor: 'var(--mj-elevated)',
-                    borderColor: 'var(--mj-border)',
-                    borderRadius: '10px',
-                    color: 'var(--mj-text)',
-                    fontSize: '12px',
-                  }}
-                  itemStyle={{ color: 'var(--mj-text)' }}
-                  labelStyle={{ color: 'var(--mj-text-muted)', marginBottom: '2px' }}
-                />
-                <Radar name="sizeScore" dataKey="sizeScore" stroke="#91A8FF" strokeWidth={2} fill="#91A8FF" fillOpacity={0.28} />
-                <Radar name="countScore" dataKey="countScore" stroke="#62D6C5" strokeWidth={2} fill="#62D6C5" fillOpacity={0.22} />
-              </RadarChart>
-            </ResponsiveContainer>
-          </div>
-        </div>
-
-        <div className="lg:col-span-6 rounded-2xl border border-[var(--mj-border)] bg-[var(--mj-surface)]/95 p-5 space-y-4">
-          <div>
-            <h2 className="text-sm font-semibold">ফাইলের আকার অনুযায়ী বণ্টন</h2>
-            <p className="text-xs text-[var(--mj-text-muted)]">ছোট বনাম বড় ফাইলের সংখ্যা তুলনা।</p>
-          </div>
-          <div className="h-64 w-full">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={sizeBuckets} margin={{ top: 8, right: 8, left: -18, bottom: 0 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke="var(--mj-border)" opacity={0.35} vertical={false} />
-                <XAxis dataKey="label" tick={{ fill: 'var(--mj-text-muted)', fontSize: 11 }} axisLine={false} tickLine={false} />
-                <YAxis tick={{ fill: 'var(--mj-text-muted)', fontSize: 11 }} axisLine={false} tickLine={false} allowDecimals={false} />
-                <Tooltip
-                  cursor={{ fill: 'rgba(145, 168, 255, 0.08)' }}
-                  formatter={(value) => [`${formatNumberBn(Number(value || 0))} টি`, 'ফাইল সংখ্যা']}
-                  contentStyle={{
-                    backgroundColor: 'var(--mj-elevated)',
-                    borderColor: 'var(--mj-border)',
-                    borderRadius: '10px',
-                    color: 'var(--mj-text)',
-                    fontSize: '12px',
-                  }}
-                  itemStyle={{ color: 'var(--mj-text)' }}
-                  labelStyle={{ color: 'var(--mj-text-muted)', marginBottom: '2px' }}
-                />
-                <Bar dataKey="count" radius={[7, 7, 0, 0]} maxBarSize={52}>
-                  {sizeBuckets.map((entry) => (
-                    <Cell key={entry.label} fill={entry.color} />
-                  ))}
-                </Bar>
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
-        </div>
-      </div>
-
-      <ActivityHeatmap files={viewFiles} activities={viewActivities} days={91} />
-
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        <div className="lg:col-span-7 rounded-2xl border border-[var(--mj-border)] bg-[var(--mj-surface)]/95 p-5 space-y-4">
-          <div>
-            <h2 className="text-sm font-semibold">শীর্ষ ফাইল ফরম্যাট</h2>
-            <p className="text-xs text-[var(--mj-text-muted)]">কোন ধরনের ফাইল সবচেয়ে বেশি জায়গা নিচ্ছে।</p>
-          </div>
-          {extensionStats.length === 0 ? (
-            <div className="h-44 flex items-center justify-center text-sm text-[var(--mj-text-muted)]">
-              ফরম্যাট বিশ্লেষণের জন্য ফাইল যোগ করুন।
-            </div>
-          ) : (
-            <div className="space-y-3.5 pt-1">
-              {extensionStats.map((ext) => {
-                const widthPct = Math.max(4, (ext.bytes / maxExtBytes) * 100);
-                const color = CATEGORY_ACCENTS[ext.category].hex;
-                return (
-                  <div key={ext.extension} className="space-y-1">
-                    <div className="flex items-center justify-between text-xs gap-2">
-                      <span className="flex items-center gap-2 font-medium">
-                        <span className="inline-block w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: color }} />
-                        <span className="font-mono">.{ext.extension.toLowerCase()}</span>
-                        <span className="text-[var(--mj-text-muted)] font-normal tabular-nums">({formatNumberBn(ext.count)} টি)</span>
-                      </span>
-                      <span className="text-[var(--mj-text-muted)] tabular-nums">{formatBytesBn(ext.bytes)}</span>
-                    </div>
-                    <div className="h-2.5 w-full rounded-full bg-[var(--mj-bg)] overflow-hidden">
-                      <div className="h-full rounded-full transition-all duration-500" style={{ width: `${widthPct}%`, backgroundColor: color }} />
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
-
-        <div className="lg:col-span-5 rounded-2xl border border-[var(--mj-border)] bg-[var(--mj-surface)]/95 p-5 flex flex-col justify-between gap-4">
-          <div className="space-y-3">
-            <div className="text-sm font-semibold text-[var(--mj-secondary)] flex items-center gap-1.5">
-              <Sparkles className="w-4 h-4" />
-              <span>স্মার্ট ব্যবস্থাপনা ও পরামর্শ</span>
-            </div>
-            <div className="space-y-2">
-              {health.tips.map((tip) => (
-                <div key={tip} className="text-xs text-[var(--mj-text-muted)] flex items-start gap-2 leading-relaxed">
-                  <span className="w-1.5 h-1.5 rounded-full bg-[var(--mj-secondary)] mt-1.5 shrink-0" />
-                  <span>{tip}</span>
-                </div>
-              ))}
-            </div>
-          </div>
-
-          <div className="pt-3 border-t border-[var(--mj-border)]/60 flex items-center justify-between gap-2">
-            <span className="text-[11px] text-[var(--mj-text-muted)]">নিরাপদ অফলাইন ব্যাকআপ</span>
-            <button
-              type="button"
-              onClick={handleExportJson}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--mj-elevated)] border border-[var(--mj-border)] text-xs font-medium hover:border-[var(--mj-primary)] transition cursor-pointer"
-            >
-              <Download className="w-3.5 h-3.5 text-[var(--mj-primary)]" />
-              <span>JSON ডাউনলোড</span>
-            </button>
-          </div>
-        </div>
-      </div>
-
-      <div className="rounded-2xl border border-[var(--mj-border)] bg-[var(--mj-surface)]/95 overflow-hidden">
-        <div className="px-5 py-3.5 border-b border-[var(--mj-border)] flex items-center justify-between gap-3 flex-wrap">
-          <h2 className="text-sm font-semibold">ভল্ট অডিট ও পরিষ্কার</h2>
-          <div className="flex flex-wrap gap-1 rounded-lg border border-[var(--mj-border)] bg-[var(--mj-bg)] p-0.5 text-xs">
-            {(
-              [
-                { id: 'largest', label: 'সবচেয়ে বড়', count: largestFiles.length },
-                { id: 'untagged', label: 'ট্যাগহীন', count: untaggedFiles.length },
-                { id: 'duplicates', label: 'ডুপ্লিকেট', count: duplicateGroups.length },
-                { id: 'empty_folders', label: 'খালি খোপ', count: emptyFolders.length },
-              ] as Array<{ id: AuditTab; label: string; count: number }>
-            ).map((tab) => (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setAuditTab(tab.id)}
-                className={`px-2.5 py-1.5 rounded-md cursor-pointer transition inline-flex items-center gap-1.5 whitespace-nowrap ${
-                  auditTab === tab.id ? 'bg-[var(--mj-elevated)] text-[var(--mj-primary)] font-medium' : 'text-[var(--mj-text-muted)] hover:text-[var(--mj-text)]'
-                }`}
-              >
-                <span>{tab.label}</span>
-                {tab.count > 0 && <span className="tabular-nums opacity-75">({formatNumberBn(tab.count)})</span>}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {auditTab === 'largest' &&
-          (largestFiles.length === 0 ? (
-            <div className="p-8 text-center text-sm text-[var(--mj-text-muted)]">কোনো ফাইল পাওয়া যায়নি।</div>
-          ) : (
-            <div className="divide-y divide-[var(--mj-border)]/70">
-              {largestFiles.map((file) => (
-                <div key={file.id} className="flex items-center justify-between gap-3 px-5 py-3 hover:bg-[var(--mj-elevated)]/60 transition">
-                  <button
-                    type="button"
-                    onClick={() => !demoMode && onPreviewFile(file)}
-                    className="flex items-center gap-3 min-w-0 flex-1 text-left cursor-pointer"
-                  >
-                    <FileTypeIcon category={file.category} extension={file.extension} size="sm" />
-                    <div className="min-w-0">
-                      <div className="text-sm font-medium truncate">{file.name}</div>
-                      <div className="text-xs text-[var(--mj-text-muted)]">
-                        {CATEGORY_LABELS_BN[file.category]} · {formatDateBn(file.createdAt)}
+            {extensions.length === 0 ? (
+              <p className="text-xs text-[var(--mj-text-muted)] py-4">কোনো ফাইল নেই।</p>
+            ) : (
+              <div className="space-y-3">
+                {extensions.map((ext) => {
+                  const pct = Math.max(4, Math.round((ext.bytes / maxExtBytes) * 100));
+                  return (
+                    <div key={ext.extension} className="space-y-1.5">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="font-mono font-semibold uppercase tracking-wide">
+                          .{ext.extension}
+                        </span>
+                        <span className="text-[var(--mj-text-muted)] tabular-nums">
+                          {formatNumberBn(ext.count)} টি · {formatBytesBn(ext.bytes)}
+                        </span>
+                      </div>
+                      <div className="h-1.5 w-full rounded-full bg-[var(--mj-bg)] overflow-hidden">
+                        <div
+                          className="h-full rounded-full bg-gradient-to-r from-[#7FA5F8] to-[#4FD1B8] transition-all duration-500"
+                          style={{ width: `${pct}%` }}
+                        />
                       </div>
                     </div>
-                  </button>
-                  <div className="flex items-center gap-2 shrink-0">
-                    <span className="text-sm font-medium tabular-nums">{formatBytesBn(file.size)}</span>
-                    {!demoMode && onTrashFile && (
-                      <button
-                        type="button"
-                        disabled={busyId === file.id}
-                        onClick={() => void handleTrashFileClick(file)}
-                        aria-label={`${file.name} ফেলে রাখুন`}
-                        className="p-2 rounded-lg text-[var(--mj-text-muted)] hover:text-[var(--mj-danger)] hover:bg-[var(--mj-danger)]/10 transition cursor-pointer disabled:opacity-50"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    )}
-                  </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        </div>
+      )}
+
+      {/* TAB 3: অডিট ও ব্যাকআপ (Backups + Health Insights + 4-tab Cleanup Console) */}
+      {studioTab === 'audit' && (
+        <div className="space-y-8 mj-page-enter">
+          {/* Clean offline backup bar */}
+          <section className="rounded-3xl border border-[var(--mj-border)]/70 bg-[var(--mj-surface)]/75 p-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div className="space-y-1">
+              <h2 className="text-sm font-semibold flex items-center gap-2">
+                <Download className="w-4 h-4 text-[var(--mj-secondary)]" />
+                <span>অফলাইন মেটাডেটা ব্যাকআপ</span>
+              </h2>
+              <p className="text-xs text-[var(--mj-text-muted)]">
+                সর্বদা আপনার আসল ভল্ট ({formatNumberBn(files.length)} টি ফাইল) থেকে নিরাপদ কপি তৈরি হয় — কোনো পাসওয়ার্ড বা কী থাকে না।
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+              <button
+                type="button"
+                onClick={handleExportJson}
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-[var(--mj-primary)]/40 bg-[var(--mj-primary)]/12 text-[var(--mj-primary)] text-xs font-medium hover:bg-[var(--mj-primary)]/20 transition cursor-pointer whitespace-nowrap"
+              >
+                <FileJson className="w-4 h-4" />
+                <span>JSON ব্যাকআপ</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleExportCsv}
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-[var(--mj-secondary)]/40 bg-[var(--mj-secondary)]/12 text-[var(--mj-secondary)] text-xs font-medium hover:bg-[var(--mj-secondary)]/20 transition cursor-pointer whitespace-nowrap"
+              >
+                <FileSpreadsheet className="w-4 h-4" />
+                <span>CSV তালিকা</span>
+              </button>
+            </div>
+          </section>
+
+          {/* Vault Health Insights */}
+          <section className="rounded-3xl border border-[var(--mj-border)]/70 bg-[var(--mj-surface)]/75 p-6 space-y-4">
+            <div className="flex items-center justify-between gap-3 flex-wrap">
+              <div className="flex items-center gap-2">
+                <ShieldCheck className="w-4 h-4" style={{ color: healthColor }} />
+                <h2 className="text-sm font-semibold">ভল্ট স্বাস্থ্য পরামর্শ</h2>
+              </div>
+              <span className="text-xs font-semibold tabular-nums" style={{ color: healthColor }}>
+                স্কোর {formatNumberBn(health.score)}/১০০ · {health.gradeBn}
+              </span>
+            </div>
+            <div className="divide-y divide-[var(--mj-border)]/45">
+              {health.tips.map((tip, idx) => (
+                <div key={idx} className="py-2.5 text-xs sm:text-sm text-[var(--mj-text-muted)] leading-relaxed">
+                  {tip}
                 </div>
               ))}
             </div>
-          ))}
+          </section>
 
-        {auditTab === 'untagged' &&
-          (untaggedFiles.length === 0 ? (
-            <div className="p-8 text-center text-sm text-[var(--mj-text-muted)] flex flex-col items-center gap-2">
-              <Tag className="w-5 h-5 text-[var(--mj-secondary)]" />
-              <span>সব ফাইলেই ট্যাগ যুক্ত আছে!</span>
+          {/* 4-Tab Cleanup Audit Console */}
+          <section className="rounded-3xl border border-[var(--mj-border)]/70 bg-[var(--mj-surface)]/75 p-5 sm:p-6 space-y-5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <h2 className="text-sm font-semibold">স্মার্ট অডিট ও পরিচ্ছন্নতা</h2>
+              <div className="grid grid-cols-2 sm:inline-flex gap-1 rounded-xl border border-[var(--mj-border)]/80 bg-[var(--mj-bg)]/65 p-1 text-xs">
+                {(
+                  [
+                    { id: 'largest', label: `বড় ফাইল (${formatNumberBn(largestFiles.length)})` },
+                    { id: 'untagged', label: `ট্যাগহীন (${formatNumberBn(untaggedFiles.length)})` },
+                    { id: 'duplicates', label: `ডুপ্লিকেট (${formatNumberBn(duplicateGroups.length)})` },
+                    { id: 'empty_folders', label: `খালি খোপ (${formatNumberBn(emptyFolders.length)})` },
+                  ] as const
+                ).map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => setAuditTab(t.id)}
+                    className={`px-3 py-1.5 rounded-lg transition cursor-pointer whitespace-nowrap ${
+                      auditTab === t.id
+                        ? 'bg-[var(--mj-elevated)] text-[var(--mj-text)] font-medium'
+                        : 'text-[var(--mj-text-muted)] hover:text-[var(--mj-text)]'
+                    }`}
+                  >
+                    {t.label}
+                  </button>
+                ))}
+              </div>
             </div>
-          ) : (
-            <div className="divide-y divide-[var(--mj-border)]/70">
-              {untaggedFiles.map((file) => (
-                <button
-                  key={file.id}
-                  type="button"
-                  onClick={() => !demoMode && onPreviewFile(file)}
-                  className="w-full flex items-center justify-between gap-3 px-5 py-3 hover:bg-[var(--mj-elevated)]/60 transition text-left cursor-pointer"
-                >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <FileTypeIcon category={file.category} extension={file.extension} size="sm" />
-                    <div className="min-w-0">
-                      <div className="text-sm font-medium truncate">{file.name}</div>
-                      <div className="text-xs text-[var(--mj-text-muted)]">{CATEGORY_LABELS_BN[file.category]} · প্রিভিউ খুলে ট্যাগ যোগ করুন</div>
-                    </div>
-                  </div>
-                  <span className="text-sm font-medium tabular-nums shrink-0">{formatBytesBn(file.size)}</span>
-                </button>
-              ))}
-            </div>
-          ))}
 
-        {auditTab === 'duplicates' &&
-          (duplicateGroups.length === 0 ? (
-            <div className="p-8 text-center text-sm text-[var(--mj-text-muted)] flex flex-col items-center gap-2">
-              <Copy className="w-5 h-5 text-[var(--mj-secondary)]" />
-              <span>কোনো ডুপ্লিকেট ফাইল পাওয়া যায়নি। দারুণ পরিষ্কার!</span>
-            </div>
-          ) : (
-            <div className="divide-y divide-[var(--mj-border)]/70">
-              {duplicateGroups.map((group) => (
-                <div key={group.key} className="p-4 sm:px-5 space-y-2.5">
-                  <div className="flex items-center justify-between gap-2 text-xs">
-                    <span className="font-semibold truncate">{group.label}</span>
-                    <span className="text-[var(--mj-accent)] tabular-nums shrink-0">
-                      {formatNumberBn(group.files.length)} টি কপি · সাশ্রয় {formatBytesBn(group.wastedBytes)}
-                    </span>
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    {group.files.map((file, idx) => (
-                      <div key={file.id} className="flex items-center justify-between gap-2 rounded-lg border border-[var(--mj-border)] bg-[var(--mj-bg)]/60 px-3 py-2 text-xs">
-                        <button
-                          type="button"
-                          onClick={() => !demoMode && onPreviewFile(file)}
-                          className="min-w-0 flex-1 text-left cursor-pointer hover:text-[var(--mj-primary)] transition"
-                        >
-                          <div className="font-medium truncate">
-                            {idx === 0 ? 'মূল: ' : 'কপি: '}
-                            {file.name}
-                          </div>
-                          <div className="text-[11px] text-[var(--mj-text-muted)] tabular-nums">
-                            {formatBytesBn(file.size)} · {formatDateBn(file.createdAt)}
-                          </div>
-                        </button>
-                        {idx > 0 && !demoMode && onTrashFile && (
+            {auditTab === 'largest' && (
+              <div className="divide-y divide-[var(--mj-border)]/45">
+                {largestFiles.length === 0 ? (
+                  <p className="text-xs text-[var(--mj-text-muted)] py-6 text-center">কোনো ফাইল নেই।</p>
+                ) : (
+                  largestFiles.map((file) => (
+                    <div
+                      key={file.id}
+                      className="flex items-center gap-3 py-3 px-2 rounded-xl hover:bg-[var(--mj-bg)]/50 transition"
+                    >
+                      <FileTypeIcon category={file.category} extension={file.extension} size="sm" />
+                      <div className="min-w-0 flex-1">
+                        <div className="text-sm font-medium truncate">{file.name}</div>
+                        <div className="text-xs text-[var(--mj-text-muted)] tabular-nums">
+                          {formatBytesBn(file.size)} · {formatDateBn(file.updatedAt)}
+                        </div>
+                      </div>
+                      {!demoMode && (
+                        <div className="flex items-center gap-1.5 shrink-0">
                           <button
                             type="button"
-                            disabled={busyId === file.id}
-                            onClick={() => void handleTrashFileClick(file)}
-                            className="p-1.5 rounded-md text-[var(--mj-danger)] hover:bg-[var(--mj-danger)]/15 transition cursor-pointer shrink-0 disabled:opacity-50"
-                            title="অতিরিক্ত কপিটি ফেলে রাখুন"
+                            onClick={() => onPreviewFile(file)}
+                            className="p-2 rounded-lg text-[var(--mj-text-muted)] hover:text-[var(--mj-primary)] hover:bg-[var(--mj-elevated)] cursor-pointer"
+                            aria-label="প্রিভিউ"
                           >
-                            <Trash2 className="w-3.5 h-3.5" />
+                            <ArrowRight className="w-4 h-4" />
                           </button>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              ))}
-            </div>
-          ))}
-
-        {auditTab === 'empty_folders' &&
-          (emptyFolders.length === 0 ? (
-            <div className="p-8 text-center text-sm text-[var(--mj-text-muted)] flex flex-col items-center gap-2">
-              <FolderOpen className="w-5 h-5 text-[var(--mj-secondary)]" />
-              <span>কোনো খালি খোপ নেই — সব খোপই ব্যবহৃত হচ্ছে।</span>
-            </div>
-          ) : (
-            <div className="divide-y divide-[var(--mj-border)]/70">
-              {emptyFolders.map((folder) => (
-                <div key={folder.id} className="flex items-center justify-between gap-3 px-5 py-3 hover:bg-[var(--mj-elevated)]/60 transition">
-                  <button
-                    type="button"
-                    onClick={() => !demoMode && onNavigate?.('files', folder.id)}
-                    className="flex items-center gap-3 min-w-0 flex-1 text-left cursor-pointer"
-                  >
-                    <FolderGlyph color={folder.color} icon={folder.icon} size="sm" />
-                    <div className="min-w-0">
-                      <div className="text-sm font-medium truncate">{folder.name}</div>
-                      <div className="text-xs text-[var(--mj-text-muted)]">তৈরি: {formatDateBn(folder.createdAt)} · খালি খোপ</div>
+                          {onTrashFile && (
+                            <button
+                              type="button"
+                              disabled={busyId === file.id}
+                              onClick={() => void handleTrashFileAction(file)}
+                              className="p-2 rounded-lg text-[var(--mj-text-muted)] hover:text-[var(--mj-danger)] hover:bg-[var(--mj-danger)]/10 cursor-pointer disabled:opacity-50"
+                              aria-label="ফেলে রাখুন"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          )}
+                        </div>
+                      )}
                     </div>
-                  </button>
-                  {!demoMode && onTrashFolder && (
-                    <button
-                      type="button"
-                      disabled={busyId === folder.id}
-                      onClick={() => void handleTrashFolderClick(folder)}
-                      aria-label={`${folder.name} ফেলে রাখুন`}
-                      className="p-2 rounded-lg text-[var(--mj-text-muted)] hover:text-[var(--mj-danger)] hover:bg-[var(--mj-danger)]/10 transition cursor-pointer disabled:opacity-50"
+                  ))
+                )}
+              </div>
+            )}
+
+            {auditTab === 'untagged' && (
+              <div className="divide-y divide-[var(--mj-border)]/45">
+                {untaggedFiles.length === 0 ? (
+                  <p className="text-xs text-[var(--mj-secondary)] py-6 text-center">
+                    সব ফাইলে ট্যাগ যোগ করা আছে!
+                  </p>
+                ) : (
+                  untaggedFiles.map((file) => (
+                    <div
+                      key={file.id}
+                      className="flex items-center gap-3 py-3 px-2 rounded-xl hover:bg-[var(--mj-bg)]/50 transition"
                     >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  )}
-                </div>
-              ))}
-            </div>
-          ))}
-      </div>
+                      <Tag className="w-4 h-4 text-[var(--mj-accent)] shrink-0" />
+                      <div className="min-w-0 flex-1">
+                        <div className="text-sm font-medium truncate">{file.name}</div>
+                        <div className="text-xs text-[var(--mj-text-muted)] tabular-nums">
+                          {CATEGORY_LABELS_BN[file.category]} · {formatBytesBn(file.size)}
+                        </div>
+                      </div>
+                      {!demoMode && (
+                        <button
+                          type="button"
+                          onClick={() => onPreviewFile(file)}
+                          className="text-xs text-[var(--mj-primary)] hover:underline cursor-pointer shrink-0"
+                        >
+                          ট্যাগ যোগ করুন
+                        </button>
+                      )}
+                    </div>
+                  ))
+                )}
+              </div>
+            )}
+
+            {auditTab === 'duplicates' && (
+              <div className="space-y-3">
+                {duplicateGroups.length === 0 ? (
+                  <p className="text-xs text-[var(--mj-secondary)] py-6 text-center">
+                    কোনো সম্ভাব্য ডুপ্লিকেট ফাইল পাওয়া যায়নি।
+                  </p>
+                ) : (
+                  duplicateGroups.map((group) => (
+                    <div
+                      key={group.key}
+                      className="rounded-2xl border border-[var(--mj-border)]/65 bg-[var(--mj-bg)]/45 p-4 space-y-2"
+                    >
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="inline-flex items-center gap-1.5 font-medium">
+                          <Copy className="w-3.5 h-3.5 text-[var(--mj-accent)]" />
+                          <span>{group.files[0]?.name}</span>
+                        </span>
+                        <span className="text-[var(--mj-accent)] tabular-nums">
+                          বাঁচতে পারে {formatBytesBn(group.wastedBytes)}
+                        </span>
+                      </div>
+                      <div className="divide-y divide-[var(--mj-border)]/40">
+                        {group.files.map((file) => (
+                          <div key={file.id} className="flex items-center justify-between py-1.5 text-xs">
+                            <span className="text-[var(--mj-text-muted)] tabular-nums truncate">
+                              {formatBytesBn(file.size)} · {formatDateBn(file.updatedAt)}
+                            </span>
+                            {!demoMode && onTrashFile && (
+                              <button
+                                type="button"
+                                disabled={busyId === file.id}
+                                onClick={() => void handleTrashFileAction(file)}
+                                className="text-[var(--mj-danger)] hover:underline cursor-pointer disabled:opacity-50"
+                              >
+                                সরান
+                              </button>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            )}
+
+            {auditTab === 'empty_folders' && (
+              <div className="divide-y divide-[var(--mj-border)]/45">
+                {emptyFolders.length === 0 ? (
+                  <p className="text-xs text-[var(--mj-secondary)] py-6 text-center">
+                    কোনো খালি খোপ নেই।
+                  </p>
+                ) : (
+                  emptyFolders.map((folder) => (
+                    <div
+                      key={folder.id}
+                      className="flex items-center gap-3 py-3 px-2 rounded-xl hover:bg-[var(--mj-bg)]/50 transition"
+                    >
+                      <FolderGlyph icon={folder.icon} color={folder.color} size="sm" />
+                      <div className="min-w-0 flex-1">
+                        <div className="text-sm font-medium truncate">{folder.name}</div>
+                        <div className="text-xs text-[var(--mj-text-muted)]">কোনো ফাইল নেই</div>
+                      </div>
+                      {!demoMode && (
+                        <div className="flex items-center gap-2 shrink-0">
+                          {onNavigate && (
+                            <button
+                              type="button"
+                              onClick={() => onNavigate('files', folder.id)}
+                              className="p-2 rounded-lg text-[var(--mj-text-muted)] hover:text-[var(--mj-primary)] cursor-pointer"
+                              aria-label="খোপ খুলুন"
+                            >
+                              <FolderOpen className="w-4 h-4" />
+                            </button>
+                          )}
+                          {onTrashFolder && (
+                            <button
+                              type="button"
+                              disabled={busyId === folder.id}
+                              onClick={() => void handleTrashFolderAction(folder)}
+                              className="p-2 rounded-lg text-[var(--mj-text-muted)] hover:text-[var(--mj-danger)] cursor-pointer disabled:opacity-50"
+                              aria-label="খোপ সরান"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  ))
+                )}
+              </div>
+            )}
+          </section>
+        </div>
+      )}
     </div>
   );
 };

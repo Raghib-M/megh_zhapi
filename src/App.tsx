@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion, MotionConfig } from 'framer-motion';
 import {
   BarChart3,
   Clock,
@@ -7,6 +8,7 @@ import {
   Folder as FolderIcon,
   FolderOpen,
   HardDrive,
+  Headphones,
   Home,
   Keyboard,
   Lock,
@@ -45,6 +47,13 @@ import { CommandPalette } from './components/CommandPalette';
 import { ToastStack } from './components/ToastStack';
 import { OfflineBanner } from './components/OfflineBanner';
 import { PWAInstallButton } from './components/PWAInstallButton';
+import { MonsoonStudioDrawer } from './components/MonsoonStudioDrawer';
+import { monsoonAudio, type MonsoonMix } from './utils/monsoonAudio';
+import {
+  pickRandomWalkFile,
+  readStoredSkySeason,
+  type SkySeason,
+} from './utils/gardenHelpers';
 import { DashboardPage } from './pages/DashboardPage';
 import { FileManagerPage } from './pages/FileManagerPage';
 import { NotesPage } from './pages/NotesPage';
@@ -175,7 +184,7 @@ function applyThemeClass(theme: ThemeMode): void {
   }
   const meta = document.querySelector('meta[name="theme-color"]');
   if (meta) {
-    meta.setAttribute('content', theme === 'dark' ? '#0C1220' : '#F5F6F2');
+    meta.setAttribute('content', theme === 'dark' ? '#080C14' : '#F6F5F0');
   }
 }
 
@@ -236,6 +245,14 @@ const MeghjhanpiWorkspace: React.FC = () => {
     }
   });
   const [wordmarkStyle, setWordmarkStyle] = useState<WordmarkStyle>(() => readStoredWordmarkStyle());
+  const [skySeason, setSkySeason] = useState<SkySeason>(() => readStoredSkySeason());
+  const [studioOpen, setStudioOpen] = useState(false);
+  const [soundPlaying, setSoundPlaying] = useState(false);
+  const [soundMix, setSoundMix] = useState<MonsoonMix>({
+    rain: 0.55,
+    wind: 0.25,
+    thunder: 0.15,
+  });
   const [section, setSection] = useState<NavSection>('dashboard');
   const [currentFolderId, setCurrentFolderId] = useState('');
   const [initialCategory, setInitialCategory] = useState<FileCategory | 'all'>('all');
@@ -350,6 +367,46 @@ const MeghjhanpiWorkspace: React.FC = () => {
       // ignore storage errors
     }
   }, [wordmarkStyle]);
+
+  useEffect(() => {
+    document.documentElement.setAttribute('data-sky-season', skySeason);
+    try {
+      localStorage.setItem('meghjhanpi_sky_season', skySeason);
+    } catch {
+      // ignore storage errors
+    }
+  }, [skySeason]);
+
+  useEffect(() => {
+    return () => {
+      monsoonAudio.stop();
+    };
+  }, []);
+
+  const handleToggleSound = useCallback(() => {
+    setSoundPlaying((prev) => {
+      if (prev) {
+        monsoonAudio.stop();
+        return false;
+      }
+      monsoonAudio.start(soundMix);
+      return true;
+    });
+  }, [soundMix]);
+
+  const handleChangeMix = useCallback((next: MonsoonMix) => {
+    setSoundMix(next);
+    monsoonAudio.setMix(next);
+  }, []);
+
+  const handleRandomWalk = useCallback(() => {
+    const pick = pickRandomWalkFile(files, previewState?.file.id);
+    if (!pick) {
+      pushToast('হঠাৎ ভ্রমণের জন্য প্রথমে অন্তত একটি ফাইল আপলোড করুন।', 'info');
+      return;
+    }
+    setPreviewState({ file: pick, list: files.filter((f) => !f.trashed) });
+  }, [files, previewState?.file.id, pushToast]);
 
   const toggleAmbient = useCallback(() => {
     setAmbientEnabled((prev) => {
@@ -820,25 +877,20 @@ const MeghjhanpiWorkspace: React.FC = () => {
         />
       )}
 
-      {/* Fixed Sidebar (~240px on desktop, wider on TV) */}
+      {/* Fixed Sidebar (~238px on desktop, wider on TV) */}
       <aside
-        className={`fixed md:sticky top-0 left-0 z-40 h-screen w-[248px] min-[1600px]:w-[276px] shrink-0 flex flex-col border-r border-[var(--mj-border)] bg-[var(--mj-sidebar)] transition-transform duration-200 ${
+        className={`fixed md:sticky top-0 left-0 z-40 h-screen w-[238px] min-[1600px]:w-[268px] shrink-0 flex flex-col border-r border-[var(--mj-border)]/75 bg-[var(--mj-sidebar)]/95 backdrop-blur-sm transition-transform duration-200 ${
           mobileMenuOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'
         }`}
       >
-        <div className="h-[78px] px-5 flex items-center justify-between border-b border-[var(--mj-border)]/70 shrink-0">
+        <div className="h-[66px] px-4 flex items-center justify-between border-b border-[var(--mj-border)]/60 shrink-0">
           <button
             type="button"
             onClick={() => handleNavigate('dashboard')}
-            className="flex items-center gap-3 text-left cursor-pointer"
+            className="flex items-center gap-2.5 text-left cursor-pointer min-w-0"
           >
-            <MeghjhanpiLogo size={34} animated={ambientEnabled} />
-            <div className="min-w-0">
-              <MeghjhanpiWordmark variant={wordmarkStyle} size="sm" animated={ambientEnabled} />
-              <div className="text-[10px] text-[var(--mj-text-muted)] truncate pl-0.5 mt-1">
-                সুরক্ষিত ব্যক্তিগত ভল্ট
-              </div>
-            </div>
+            <MeghjhanpiLogo size={30} animated={ambientEnabled} />
+            <MeghjhanpiWordmark variant={wordmarkStyle} size="sm" animated={ambientEnabled} />
           </button>
           <button
             type="button"
@@ -850,10 +902,10 @@ const MeghjhanpiWorkspace: React.FC = () => {
           </button>
         </div>
 
-        <nav aria-label="মূল নেভিগেশন" className="flex-1 overflow-y-auto px-3 py-3 space-y-4">
+        <nav aria-label="মূল নেভিগেশন" className="flex-1 overflow-y-auto px-3 py-4 space-y-5">
           {NAV_GROUPS.map((group) => (
-            <div key={group.title} className="space-y-1">
-              <div className="px-3 pb-0.5 text-[10px] font-semibold tracking-wide text-[var(--mj-text-muted)]/75">
+            <div key={group.title} className="space-y-0.5">
+              <div className="px-3 pb-1 text-[10px] font-medium tracking-wide text-[var(--mj-text-muted)]/65">
                 {group.title}
               </div>
               {group.items.map((item) => {
@@ -864,10 +916,10 @@ const MeghjhanpiWorkspace: React.FC = () => {
                     key={item.id}
                     type="button"
                     onClick={() => handleNavigate(item.id)}
-                    className={`mj-nav-item w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-sm cursor-pointer whitespace-nowrap ${
+                    className={`mj-nav-item w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-[13px] cursor-pointer whitespace-nowrap ${
                       active
-                        ? 'bg-[var(--mj-surface)] text-[var(--mj-primary)] font-medium border border-[var(--mj-border)] shadow-xs'
-                        : 'text-[var(--mj-text-muted)] hover:text-[var(--mj-text)] hover:bg-[var(--mj-surface)]/55 border border-transparent'
+                        ? 'bg-[var(--mj-primary)]/10 text-[var(--mj-primary)] font-medium border border-[var(--mj-primary)]/20'
+                        : 'text-[var(--mj-text-muted)] hover:text-[var(--mj-text)] hover:bg-[var(--mj-surface)]/50 border border-transparent'
                     }`}
                   >
                     <span className="flex items-center gap-2.5">
@@ -983,7 +1035,7 @@ const MeghjhanpiWorkspace: React.FC = () => {
 
       {/* Main content area */}
       <div className="relative z-10 flex-1 flex flex-col min-w-0">
-        <header className="sticky top-0 z-30 h-[68px] flex items-center justify-between gap-4 px-4 md:px-7 border-b border-[var(--mj-border)] bg-[var(--mj-bg)]/90 backdrop-blur-md">
+        <header className="sticky top-0 z-30 h-[66px] flex items-center justify-between gap-4 px-4 md:px-7 border-b border-[var(--mj-border)]/65 bg-[var(--mj-bg)]/82 backdrop-blur-xl">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
@@ -1023,6 +1075,20 @@ const MeghjhanpiWorkspace: React.FC = () => {
 
             <button
               type="button"
+              onClick={() => setStudioOpen(true)}
+              aria-label="বর্ষা স্টুডিও"
+              title="বর্ষা স্টুডিও — শান্ত ধ্বনি ও মনোযোগ ঘড়ি"
+              className={`p-2 rounded-lg border transition cursor-pointer ${
+                soundPlaying
+                  ? 'border-[var(--mj-secondary)]/60 bg-[var(--mj-secondary)]/12 text-[var(--mj-secondary)]'
+                  : 'border-[var(--mj-border)] bg-[var(--mj-surface)] text-[var(--mj-text-muted)] hover:text-[var(--mj-secondary)] hover:border-[var(--mj-secondary)]/50'
+              }`}
+            >
+              <Headphones className={`w-4 h-4 ${soundPlaying ? 'mj-icon-bob' : ''}`} />
+            </button>
+
+            <button
+              type="button"
               onClick={() => {
                 void lockOrLogout();
                 pushToast('ভল্ট লক করা হয়েছে।', 'info');
@@ -1049,7 +1115,14 @@ const MeghjhanpiWorkspace: React.FC = () => {
               </div>
             </div>
           ) : (
-            <div key={section} className="mj-page-enter">
+            <AnimatePresence mode="wait">
+              <motion.div
+                key={section}
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -6 }}
+                transition={{ type: 'spring', stiffness: 360, damping: 32, mass: 0.85 }}
+              >
               {section === 'dashboard' && (
                 <DashboardPage
                   files={files}
@@ -1068,6 +1141,8 @@ const MeghjhanpiWorkspace: React.FC = () => {
                   onCreateStarterFolders={handleCreateStarterFolders}
                   onNavigate={handleNavigate}
                   onPreviewFile={(file) => setPreviewState({ file, list: files.filter((f) => !f.trashed) })}
+                  onRandomWalk={handleRandomWalk}
+                  skySeason={skySeason}
                   onToggleStar={async (file) => {
                     try {
                       const updated = await updateVaultFile(session.token, file.id, { starred: !file.starred });
@@ -1363,7 +1438,8 @@ const MeghjhanpiWorkspace: React.FC = () => {
                   }}
                 />
               )}
-            </div>
+              </motion.div>
+            </AnimatePresence>
           )}
         </main>
       </div>
@@ -1483,6 +1559,19 @@ const MeghjhanpiWorkspace: React.FC = () => {
         onNewTextFile={() => setTextFileModalOpen(true)}
       />
 
+      <MonsoonStudioDrawer
+        open={studioOpen}
+        onClose={() => setStudioOpen(false)}
+        skySeason={skySeason}
+        onChangeSkySeason={setSkySeason}
+        onRandomWalk={handleRandomWalk}
+        fileCount={files.filter((f) => !f.trashed).length}
+        soundPlaying={soundPlaying}
+        onToggleSound={handleToggleSound}
+        mix={soundMix}
+        onChangeMix={handleChangeMix}
+      />
+
       <ToastStack toasts={toasts} onDismiss={(id) => setToasts((prev) => prev.filter((t) => t.id !== id))} />
       <OfflineBanner />
     </div>
@@ -1491,10 +1580,12 @@ const MeghjhanpiWorkspace: React.FC = () => {
 
 export default function App() {
   return (
-    <ErrorBoundary>
-      <AuthProvider>
-        <MeghjhanpiWorkspace />
-      </AuthProvider>
-    </ErrorBoundary>
+    <MotionConfig reducedMotion="user">
+      <ErrorBoundary>
+        <AuthProvider>
+          <MeghjhanpiWorkspace />
+        </AuthProvider>
+      </ErrorBoundary>
+    </MotionConfig>
   );
 }
