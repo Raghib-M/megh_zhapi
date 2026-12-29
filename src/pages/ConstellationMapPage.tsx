@@ -59,7 +59,7 @@ export const ConstellationMapPage: React.FC<ConstellationMapPageProps> = ({
 
   const { nodes, edges } = useMemo(() => {
     const builtNodes: MapNode[] = [
-      { id: 'root', label: 'আমার ঝাঁপি', type: 'root', x: 500, y: 310, r: 30, color: '#7FA5F8' },
+      { id: 'root', label: 'আমার ঝাঁপি', type: 'root', x: 500, y: 310, r: 30, color: '#8EA2FF' },
     ];
     const builtEdges: Array<{ from: MapNode; to: MapNode }> = [];
     const nodeMap = new Map<string, MapNode>([['root', builtNodes[0]]]);
@@ -77,7 +77,7 @@ export const ConstellationMapPage: React.FC<ConstellationMapPageProps> = ({
         x,
         y,
         r: 22,
-        color: FOLDER_COLOR_CLASSES[folder.color]?.hex || '#4FD1B8',
+        color: FOLDER_COLOR_CLASSES[folder.color]?.hex || '#7EF0D4',
         parentId: folder.parentId || 'root',
         rawFolder: folder,
       };
@@ -143,9 +143,9 @@ export const ConstellationMapPage: React.FC<ConstellationMapPageProps> = ({
   return (
     <div className="space-y-5 mj-fade-in">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-        <div>
-          <h1 className="text-xl sm:text-2xl font-semibold">ফাইলের মানচিত্র</h1>
-          <p className="text-sm text-[var(--mj-text-muted)]">
+        <div className="space-y-1">
+          <h1 className="mj-font-display text-3xl sm:text-4xl font-bold leading-tight">ফাইলের মানচিত্র</h1>
+          <p className="text-xs sm:text-sm text-[var(--mj-text-muted)]">
             আপনার খোপ ও ফাইলগুলোর পারস্পরিক সম্পর্ক নক্ষত্রপুঞ্জের মতো দেখুন।
           </p>
         </div>

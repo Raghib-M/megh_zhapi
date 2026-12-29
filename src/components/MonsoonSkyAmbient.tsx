@@ -1,5 +1,4 @@
-import React, { useMemo } from 'react';
-import { createAmbientMotes, createRainDrops } from '../utils/motionHelpers';
+import React, { useEffect, useRef, useState } from 'react';
 
 interface MonsoonSkyAmbientProps {
   enabled?: boolean;
@@ -8,11 +7,17 @@ interface MonsoonSkyAmbientProps {
   className?: string;
 }
 
+interface BurstDrop {
+  id: number;
+  x: number;
+  y: number;
+}
+
 /**
- * Pure CSS GPU-accelerated atmospheric monsoon sky:
- * - Soft drifting layered cloud silhouettes
- * - Gentle diagonal rainfall streaks
- * - Floating twilight star/firefly motes (dark) or sunlit dust motes (light)
+ * Lightweight atmospheric monsoon sky:
+ * - Soft aurora radial glows
+ * - Faint canvas rain that automatically pauses when tab is hidden or prefers-reduced-motion
+ * - Clickable drifting clouds that trigger a delicate raindrop burst
  */
 export const MonsoonSkyAmbient: React.FC<MonsoonSkyAmbientProps> = ({
   enabled = true,
@@ -20,107 +25,171 @@ export const MonsoonSkyAmbient: React.FC<MonsoonSkyAmbientProps> = ({
   showClouds = true,
   className = '',
 }) => {
-  const rainDrops = useMemo(() => createRainDrops(intensity === 'full' ? 16 : 8), [intensity]);
-  const motes = useMemo(() => createAmbientMotes(intensity === 'full' ? 10 : 6), [intensity]);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [bursts, setBursts] = useState<BurstDrop[]>([]);
+  const burstSeq = useRef(0);
+
+  const isFull = intensity === 'full';
+
+  useEffect(() => {
+    if (!enabled) return;
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const reduced =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    if (reduced) return;
+
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    let rafId = 0;
+    let width = (canvas.width = window.innerWidth);
+    let height = (canvas.height = window.innerHeight);
+
+    const dropCount = isFull ? 46 : 20;
+    const drops = Array.from({ length: dropCount }, () => ({
+      x: Math.random() * width,
+      y: Math.random() * height,
+      len: 12 + Math.random() * (isFull ? 18 : 11),
+      speed: (isFull ? 3.8 : 2.1) + Math.random() * 2.2,
+      alpha: (isFull ? 0.16 : 0.08) + Math.random() * 0.08,
+    }));
+
+    const handleResize = () => {
+      width = canvas.width = window.innerWidth;
+      height = canvas.height = window.innerHeight;
+    };
+    window.addEventListener('resize', handleResize);
+
+    const draw = () => {
+      if (document.hidden) {
+        rafId = requestAnimationFrame(draw);
+        return;
+      }
+      ctx.clearRect(0, 0, width, height);
+      const isDark = document.documentElement.classList.contains('dark');
+      ctx.strokeStyle = isDark ? 'rgba(142, 162, 255, 1)' : 'rgba(91, 116, 232, 1)';
+      ctx.lineWidth = 1;
+      ctx.lineCap = 'round';
+
+      for (let i = 0; i < drops.length; i++) {
+        const d = drops[i];
+        ctx.globalAlpha = isDark ? d.alpha : d.alpha * 0.55;
+        ctx.beginPath();
+        ctx.moveTo(d.x, d.y);
+        ctx.lineTo(d.x - d.len * 0.22, d.y + d.len);
+        ctx.stroke();
+
+        d.y += d.speed;
+        d.x -= d.speed * 0.22;
+        if (d.y > height + 20) {
+          d.y = -20 - Math.random() * 40;
+          d.x = Math.random() * (width + 120);
+        }
+      }
+      ctx.globalAlpha = 1;
+      rafId = requestAnimationFrame(draw);
+    };
+
+    rafId = requestAnimationFrame(draw);
+
+    return () => {
+      cancelAnimationFrame(rafId);
+      window.removeEventListener('resize', handleResize);
+    };
+  }, [enabled, isFull]);
 
   if (!enabled) return null;
 
-  const isFull = intensity === 'full';
+  const triggerCloudBurst = (e: React.MouseEvent<HTMLButtonElement>) => {
+    const id = ++burstSeq.current;
+    const rect = e.currentTarget.getBoundingClientRect();
+    setBursts((prev) => [...prev.slice(-4), { id, x: rect.left + rect.width / 2, y: rect.bottom - 6 }]);
+    window.setTimeout(() => {
+      setBursts((prev) => prev.filter((b) => b.id !== id));
+    }, 900);
+  };
 
   return (
     <div
       aria-hidden="true"
       className={`pointer-events-none fixed inset-0 overflow-hidden z-0 select-none ${className}`}
-      style={{ contain: 'strict', transform: 'translateZ(0)' }}
+      style={{ contain: 'strict' }}
     >
-      {/* Ambient radial atmospheric breath */}
+      {/* Very soft aurora radial wash behind canvas */}
       <div
-        className={`absolute -top-28 -right-24 w-[420px] h-[420px] rounded-full mj-sky-glow ${
-          isFull ? 'opacity-48' : 'opacity-26'
+        className={`absolute -top-36 right-[-8%] w-[520px] h-[520px] rounded-full mj-sky-glow ${
+          isFull ? 'opacity-50' : 'opacity-28'
         }`}
         style={{
           background:
-            'radial-gradient(circle, color-mix(in srgb, var(--mj-primary) 28%, transparent) 0%, transparent 70%)',
+            'radial-gradient(circle, color-mix(in srgb, var(--mj-primary) 24%, transparent) 0%, transparent 70%)',
         }}
       />
       <div
-        className={`absolute -bottom-32 -left-24 w-[380px] h-[380px] rounded-full mj-sky-glow ${
+        className={`absolute -bottom-40 left-[-6%] w-[480px] h-[480px] rounded-full mj-sky-glow ${
           isFull ? 'opacity-42' : 'opacity-22'
         }`}
         style={{
           background:
-            'radial-gradient(circle, color-mix(in srgb, var(--mj-secondary) 22%, transparent) 0%, transparent 72%)',
+            'radial-gradient(circle, color-mix(in srgb, var(--mj-secondary) 20%, transparent) 0%, transparent 72%)',
           animationDelay: '-3.5s',
         }}
       />
 
-      {/* Slowly drifting monsoon cloud silhouettes */}
+      {/* Lightweight faint canvas rainfall (pauses when tab hidden) */}
+      <canvas ref={canvasRef} className="absolute inset-0 w-full h-full" />
+
+      {/* Clickable softly drifting clouds — clicking releases a tiny rain burst */}
       {showClouds && (
-        <div className="absolute inset-x-0 top-0 h-[44vh] overflow-hidden opacity-[0.14] dark:opacity-[0.18]">
-          <svg
-            viewBox="0 0 280 96"
-            className="absolute top-[6%] left-0 w-[240px] sm:w-[320px] mj-cloud-drift-1"
-            fill="currentColor"
+        <div className="absolute inset-x-0 top-0 h-[40vh] overflow-hidden opacity-[0.14] dark:opacity-[0.16]">
+          <button
+            type="button"
+            tabIndex={-1}
+            onClick={triggerCloudBurst}
+            className="pointer-events-auto absolute top-[8%] left-0 w-[220px] sm:w-[300px] mj-cloud-drift-1 cursor-pointer bg-transparent border-0 p-0"
             style={{ color: 'var(--mj-primary)' }}
           >
-            <path d="M24 78h214c18 0 32-11 32-25 0-12-10-22-24-24-3-16-20-28-40-28-14 0-27 6-35 16-6-4-14-6-22-6-20 0-36 13-39 30-14 1-25 10-25 22 0 8 6 15 16 15z" />
-          </svg>
+            <svg viewBox="0 0 280 96" fill="currentColor" className="w-full h-auto">
+              <path d="M24 78h214c18 0 32-11 32-25 0-12-10-22-24-24-3-16-20-28-40-28-14 0-27 6-35 16-6-4-14-6-22-6-20 0-36 13-39 30-14 1-25 10-25 22 0 8 6 15 16 15z" />
+            </svg>
+          </button>
 
-          <svg
-            viewBox="0 0 240 84"
-            className="absolute top-[22%] left-0 w-[200px] sm:w-[270px] mj-cloud-drift-2"
-            fill="currentColor"
+          <button
+            type="button"
+            tabIndex={-1}
+            onClick={triggerCloudBurst}
+            className="pointer-events-auto absolute top-[24%] left-0 w-[180px] sm:w-[250px] mj-cloud-drift-2 cursor-pointer bg-transparent border-0 p-0"
             style={{ color: 'var(--mj-secondary)', opacity: 0.72 }}
           >
-            <path d="M20 70h184c16 0 28-10 28-22 0-11-9-20-21-21-4-15-19-25-37-25-13 0-24 6-31 15-5-3-12-5-19-5-17 0-31 11-34 26-12 1-22 9-22 19 0 7 5 13 12 13z" />
-          </svg>
+            <svg viewBox="0 0 240 84" fill="currentColor" className="w-full h-auto">
+              <path d="M20 70h184c16 0 28-10 28-22 0-11-9-20-21-21-4-15-19-25-37-25-13 0-24 6-31 15-5-3-12-5-19-5-17 0-31 11-34 26-12 1-22 9-22 19 0 7 5 13 12 13z" />
+            </svg>
+          </button>
         </div>
       )}
 
-      {/* Gentle diagonal monsoon rain streaks */}
-      <div className="absolute inset-0 overflow-hidden">
-        {rainDrops.map((drop) => (
-          <span
-            key={drop.id}
-            className="mj-raindrop absolute top-0 w-[1.5px] rounded-full"
-            style={
-              {
-                left: `${drop.leftPct}%`,
-                height: `${drop.heightPx}px`,
-                background:
-                  'linear-gradient(to bottom, transparent, color-mix(in srgb, var(--mj-primary) 72%, var(--mj-secondary) 28%))',
-                '--mj-rain-dur': `${drop.durationSec}s`,
-                '--mj-rain-delay': `${drop.delaySec}s`,
-                '--mj-rain-opacity': isFull ? drop.opacity : Number((drop.opacity * 0.55).toFixed(2)),
-              } as React.CSSProperties
-            }
-          />
-        ))}
-      </div>
-
-      {/* Drifting firefly / starlight / paper-dust motes */}
-      <div className="absolute inset-0 overflow-hidden">
-        {motes.map((mote) => (
-          <span
-            key={mote.id}
-            className="mj-mote absolute rounded-full"
-            style={
-              {
-                left: `${mote.leftPct}%`,
-                top: `${mote.topPct}%`,
-                width: `${mote.sizePx}px`,
-                height: `${mote.sizePx}px`,
-                backgroundColor: mote.id % 3 === 0 ? 'var(--mj-accent)' : mote.id % 2 === 0 ? 'var(--mj-secondary)' : 'var(--mj-primary)',
-                '--mj-mote-dur': `${mote.durationSec}s`,
-                '--mj-mote-delay': `${mote.delaySec}s`,
-                '--mj-mote-x': `${mote.driftX}px`,
-                '--mj-mote-y': `${mote.driftY}px`,
-                opacity: isFull ? 0.65 : 0.35,
-              } as React.CSSProperties
-            }
-          />
-        ))}
-      </div>
+      {/* Subtle raindrop bursts triggered when a cloud is clicked */}
+      {bursts.map((burst) => (
+        <div
+          key={burst.id}
+          className="fixed pointer-events-none"
+          style={{ left: burst.x, top: burst.y }}
+        >
+          {[-34, -18, -4, 12, 26, 38].map((offset, idx) => (
+            <span
+              key={idx}
+              className="absolute w-[2px] h-3 rounded-full mj-cloud-burst-drop"
+              style={{
+                left: offset,
+                backgroundColor: idx % 2 === 0 ? 'var(--mj-secondary)' : 'var(--mj-primary)',
+                animationDelay: `${idx * 35}ms`,
+              }}
+            />
+          ))}
+        </div>
+      ))}
     </div>
   );
 };

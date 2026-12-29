@@ -1,7 +1,20 @@
 import React, { useMemo, useState } from 'react';
-import { Clock, Download, Trash2 } from 'lucide-react';
+import {
+  Clock,
+  Download,
+  Edit3,
+  FolderInput,
+  FolderPlus,
+  KeyRound,
+  LogIn,
+  RotateCcw,
+  Star,
+  StickyNote,
+  Trash2,
+  Upload,
+} from 'lucide-react';
 import type { ActivityAction, ActivityLog } from '../types/cloud';
-import { ACTIVITY_LABELS_BN, formatDateTimeBn } from '../utils/formatBn';
+import { ACTIVITY_LABELS_BN, formatDateTimeBn, formatNumberBn } from '../utils/formatBn';
 
 const ACTION_FILTERS: Array<{ value: ActivityAction | 'all'; label: string }> = [
   { value: 'all', label: 'সব কাজ' },
@@ -17,6 +30,20 @@ const ACTION_FILTERS: Array<{ value: ActivityAction | 'all'; label: string }> = 
   { value: 'pin_change', label: 'পিন পরিবর্তন' },
   { value: 'login', label: 'ভল্টে প্রবেশ' },
 ];
+
+const ACTION_ICON_MAP: Partial<Record<ActivityAction, { Icon: React.FC<{ className?: string }>; tone: string }>> = {
+  upload: { Icon: Upload, tone: 'text-[var(--mj-secondary)] bg-[var(--mj-secondary)]/14' },
+  download: { Icon: Download, tone: 'text-[var(--mj-primary)] bg-[var(--mj-primary)]/14' },
+  rename: { Icon: Edit3, tone: 'text-[var(--mj-primary)] bg-[var(--mj-primary)]/12' },
+  move: { Icon: FolderInput, tone: 'text-[var(--mj-primary)] bg-[var(--mj-primary)]/12' },
+  star: { Icon: Star, tone: 'text-[var(--mj-accent)] bg-[var(--mj-accent)]/14' },
+  delete: { Icon: Trash2, tone: 'text-[var(--mj-danger)] bg-[var(--mj-danger)]/14' },
+  restore: { Icon: RotateCcw, tone: 'text-[var(--mj-secondary)] bg-[var(--mj-secondary)]/14' },
+  folder_create: { Icon: FolderPlus, tone: 'text-[var(--mj-secondary)] bg-[var(--mj-secondary)]/14' },
+  note_create: { Icon: StickyNote, tone: 'text-[var(--mj-accent)] bg-[var(--mj-accent)]/14' },
+  pin_change: { Icon: KeyRound, tone: 'text-[var(--mj-primary)] bg-[var(--mj-primary)]/14' },
+  login: { Icon: LogIn, tone: 'text-[var(--mj-secondary)] bg-[var(--mj-secondary)]/14' },
+};
 
 interface ActivityPageProps {
   activities: ActivityLog[];
@@ -75,12 +102,12 @@ export const ActivityPage: React.FC<ActivityPageProps> = ({ activities, onClearH
   };
 
   return (
-    <div className="space-y-6 mj-page-enter">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-        <div>
-          <h1 className="text-xl sm:text-2xl font-semibold">কাজের ইতিহাস</h1>
-          <p className="text-sm text-[var(--mj-text-muted)]">
-            আপনার মেঘঝাঁপিতে করা প্রতিটি কাজের সময়ভিত্তিক বিবরণ।
+    <div className="space-y-6">
+      <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4">
+        <div className="space-y-1">
+          <h1 className="mj-font-display text-3xl sm:text-4xl font-bold leading-tight">কাজের ইতিহাস</h1>
+          <p className="text-xs sm:text-sm text-[var(--mj-text-muted)] tabular-nums">
+            আপনার মেঘঝাঁপিতে করা প্রতিটি কাজের সময়ভিত্তিক ধারাবাহিকতা ({formatNumberBn(filtered.length)} টি ঘটনা)।
           </p>
         </div>
 
@@ -89,7 +116,7 @@ export const ActivityPage: React.FC<ActivityPageProps> = ({ activities, onClearH
             aria-label="কাজের ধরন ফিল্টার"
             value={filter}
             onChange={(e) => setFilter(e.target.value as ActivityAction | 'all')}
-            className="rounded-lg border border-[var(--mj-border)] bg-[var(--mj-surface)] px-3 py-2 text-xs outline-none focus:border-[var(--mj-primary)]"
+            className="min-h-[40px] rounded-full border border-[var(--mj-border)] bg-[var(--mj-surface)] px-3.5 py-2 text-xs outline-none focus:border-[var(--mj-primary)] cursor-pointer"
           >
             {ACTION_FILTERS.map((item) => (
               <option key={item.value} value={item.value}>
@@ -103,7 +130,7 @@ export const ActivityPage: React.FC<ActivityPageProps> = ({ activities, onClearH
               <button
                 type="button"
                 onClick={handleExportJson}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-[var(--mj-border)] bg-[var(--mj-surface)] text-xs hover:border-[var(--mj-primary)] cursor-pointer"
+                className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border border-[var(--mj-border)] bg-[var(--mj-surface)] text-xs hover:border-[var(--mj-primary)] cursor-pointer transition"
               >
                 <Download className="w-3.5 h-3.5" />
                 <span>JSON</span>
@@ -111,7 +138,7 @@ export const ActivityPage: React.FC<ActivityPageProps> = ({ activities, onClearH
               <button
                 type="button"
                 onClick={handleExportCsv}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-[var(--mj-border)] bg-[var(--mj-surface)] text-xs hover:border-[var(--mj-primary)] cursor-pointer"
+                className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border border-[var(--mj-border)] bg-[var(--mj-surface)] text-xs hover:border-[var(--mj-primary)] cursor-pointer transition"
               >
                 <Download className="w-3.5 h-3.5" />
                 <span>CSV</span>
@@ -123,7 +150,7 @@ export const ActivityPage: React.FC<ActivityPageProps> = ({ activities, onClearH
             <button
               type="button"
               onClick={() => setConfirmClear(true)}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-[var(--mj-danger)]/35 text-[var(--mj-danger)] text-xs hover:bg-[var(--mj-danger)]/10 cursor-pointer"
+              className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border border-[var(--mj-danger)]/35 text-[var(--mj-danger)] text-xs hover:bg-[var(--mj-danger)]/10 cursor-pointer transition"
             >
               <Trash2 className="w-3.5 h-3.5" />
               <span>মুছে ফেলুন</span>
@@ -133,45 +160,65 @@ export const ActivityPage: React.FC<ActivityPageProps> = ({ activities, onClearH
       </div>
 
       {filtered.length === 0 ? (
-        <div className="rounded-xl border border-[var(--mj-border)] bg-[var(--mj-surface)] py-16 px-6 text-center space-y-2">
-          <Clock className="w-8 h-8 mx-auto text-[var(--mj-text-muted)] opacity-60" />
-          <p className="text-sm font-medium">কোনো কাজের ইতিহাস পাওয়া যায়নি।</p>
+        <div className="rounded-[26px] border border-dashed border-[var(--mj-border)] bg-[var(--mj-surface)] py-16 px-6 text-center space-y-3">
+          <Clock className="w-9 h-9 mx-auto text-[var(--mj-text-muted)] opacity-55" />
+          <p className="mj-font-display text-lg font-bold">কোনো কাজের ইতিহাস পাওয়া যায়নি</p>
           <p className="text-xs text-[var(--mj-text-muted)]">
-            ফাইল আপলোড, নাম পরিবর্তন, নোট লেখা বা খোপ তৈরি করলে এখানে তা দেখা যাবে।
+            ফাইল আপলোড, নাম পরিবর্তন, নোট লেখা বা খোপ তৈরি করলে এখানে তা সাজানো থাকবে।
           </p>
         </div>
       ) : (
-        <div className="rounded-xl border border-[var(--mj-border)] bg-[var(--mj-surface)]/95 divide-y divide-[var(--mj-border)]/70 overflow-hidden">
-          {filtered.map((item, idx) => (
-            <div
-              key={item.id}
-              className="mj-stagger-item flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 px-5 py-3.5 hover:bg-[var(--mj-elevated)]/55 transition-colors"
-              style={{ '--mj-delay': `${Math.min(320, idx * 35)}ms` } as React.CSSProperties}
-            >
-              <div className="space-y-0.5 min-w-0">
-                <div className="text-sm font-medium truncate">{item.targetName}</div>
-                <div className="text-xs text-[var(--mj-text-muted)]">
-                  {ACTIVITY_LABELS_BN[item.action] || item.action}
-                  {item.details ? (
-                    <>
-                      <span className="mx-1.5" aria-hidden="true">·</span>
-                      {item.details}
-                    </>
-                  ) : null}
+        <div className="relative rounded-[24px] border border-[var(--mj-border)] bg-[var(--mj-surface)] p-4 sm:p-6">
+          {/* Vertical timeline rail */}
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute top-8 bottom-8 left-[35px] sm:left-[43px] w-px bg-[var(--mj-border)]"
+          />
+
+          <div className="space-y-1">
+            {filtered.map((item, idx) => {
+              const meta = ACTION_ICON_MAP[item.action] || {
+                Icon: Clock,
+                tone: 'text-[var(--mj-primary)] bg-[var(--mj-primary)]/12',
+              };
+              const Icon = meta.Icon;
+              return (
+                <div
+                  key={item.id}
+                  className="mj-stagger-item relative flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 pl-12 pr-2 py-3 rounded-2xl hover:bg-[var(--mj-elevated)]/45 transition-colors"
+                  style={{ '--mj-delay': `${Math.min(260, idx * 28)}ms` } as React.CSSProperties}
+                >
+                  <span
+                    className={`absolute left-1.5 top-3.5 w-8 h-8 rounded-full border border-[var(--mj-border)] flex items-center justify-center ${meta.tone}`}
+                  >
+                    <Icon className="w-3.5 h-3.5" />
+                  </span>
+                  <div className="space-y-0.5 min-w-0">
+                    <div className="text-sm font-semibold truncate">{item.targetName}</div>
+                    <div className="text-xs text-[var(--mj-text-muted)]">
+                      {ACTIVITY_LABELS_BN[item.action] || item.action}
+                      {item.details ? (
+                        <>
+                          <span className="mx-1.5" aria-hidden="true">·</span>
+                          {item.details}
+                        </>
+                      ) : null}
+                    </div>
+                  </div>
+                  <div className="text-[11px] text-[var(--mj-text-muted)] tabular-nums shrink-0">
+                    {formatDateTimeBn(item.createdAt)}
+                  </div>
                 </div>
-              </div>
-              <div className="text-xs text-[var(--mj-text-muted)] tabular-nums shrink-0">
-                {formatDateTimeBn(item.createdAt)}
-              </div>
-            </div>
-          ))}
+              );
+            })}
+          </div>
         </div>
       )}
 
       {confirmClear && onClearHistory && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 mj-backdrop-in">
-          <div className="mj-modal-in w-full max-w-sm rounded-xl border border-[var(--mj-border)] bg-[var(--mj-surface)] p-6 space-y-4 shadow-2xl">
-            <h2 className="text-base font-semibold">ইতিহাস মুছে ফেলবেন?</h2>
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-sm p-4 mj-backdrop-in">
+          <div className="mj-modal-in w-full max-w-sm rounded-[24px] border border-[var(--mj-border)] bg-[var(--mj-sidebar)]/96 backdrop-blur-xl p-6 space-y-4 shadow-2xl">
+            <h2 className="mj-font-display text-lg font-bold">ইতিহাস মুছে ফেলবেন?</h2>
             <p className="text-sm text-[var(--mj-text-muted)]">
               সব কাজের ইতিহাস তালিকা থেকে মুছে যাবে। আপনার ফাইল ও নোটগুলো নিরাপদ থাকবে।
             </p>
@@ -179,7 +226,7 @@ export const ActivityPage: React.FC<ActivityPageProps> = ({ activities, onClearH
               <button
                 type="button"
                 onClick={() => setConfirmClear(false)}
-                className="px-4 py-2 rounded-lg border border-[var(--mj-border)] text-sm cursor-pointer"
+                className="min-h-[40px] px-4 py-2 rounded-full border border-[var(--mj-border)] text-sm cursor-pointer"
               >
                 বাতিল
               </button>
@@ -195,7 +242,7 @@ export const ActivityPage: React.FC<ActivityPageProps> = ({ activities, onClearH
                     setClearing(false);
                   }
                 }}
-                className="px-4 py-2 rounded-lg bg-[var(--mj-danger)] text-white text-sm font-semibold cursor-pointer"
+                className="min-h-[40px] px-5 py-2 rounded-full bg-[var(--mj-danger)] text-white text-sm font-semibold cursor-pointer"
               >
                 {clearing ? 'মুছে ফেলা হচ্ছে…' : 'হ্যাঁ, মুছে ফেলুন'}
               </button>

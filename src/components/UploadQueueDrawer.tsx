@@ -78,10 +78,10 @@ export const UploadQueueDrawer: React.FC<UploadQueueDrawerProps> = ({
   return (
     <aside
       aria-label="আপলোডের তালিকা"
-      className="fixed bottom-20 md:bottom-5 right-4 md:right-6 z-40 w-[calc(100vw-2rem)] max-w-sm rounded-2xl border border-[var(--mj-border)] bg-[var(--mj-surface)] shadow-2xl overflow-hidden mj-slide-up"
+      className="fixed bottom-24 md:bottom-5 right-3 md:right-6 z-40 w-[calc(100vw-1.5rem)] max-w-sm rounded-[22px] border border-[var(--mj-border)] bg-[var(--mj-sidebar)]/92 backdrop-blur-xl shadow-[0_24px_60px_-18px_rgba(0,0,0,0.65)] overflow-hidden mj-slide-up"
     >
       {/* Header */}
-      <div className="flex items-center justify-between gap-2 px-4 py-3 border-b border-[var(--mj-border)] bg-[var(--mj-elevated)]">
+      <div className="flex items-center justify-between gap-2 px-4 py-3 border-b border-[var(--mj-border)] bg-[var(--mj-panel)]/70">
         <div className="flex items-center gap-2.5 min-w-0">
           <Upload
             className={`w-4 h-4 text-[var(--mj-primary)] shrink-0 ${

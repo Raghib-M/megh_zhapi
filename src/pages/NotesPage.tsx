@@ -113,11 +113,11 @@ export const NotesPage: React.FC<NotesPageProps> = ({
   return (
     <div className="space-y-6 mj-page-enter">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-        <div>
-          <h1 className="text-xl sm:text-2xl font-semibold">
+        <div className="space-y-1">
+          <h1 className="mj-font-display text-3xl sm:text-4xl font-bold leading-tight">
             <AnimatedText mode="shimmer" text="দ্রুত নোট" />
           </h1>
-          <p className="text-sm text-[var(--mj-text-muted)]">
+          <p className="text-xs sm:text-sm text-[var(--mj-text-muted)] tabular-nums">
             প্রয়োজনীয় তালিকা, আইডিয়া বা জরুরি তথ্য এখানে নিরাপদে টুকে রাখুন ({formatNumberBn(notes.length)} টি নোট)।
           </p>
         </div>

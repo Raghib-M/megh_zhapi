@@ -17,6 +17,17 @@ const bnDateFormat = new Intl.DateTimeFormat('bn-BD', {
   month: 'short',
   year: 'numeric',
 });
+const bnFullDateFormat = new Intl.DateTimeFormat('bn-BD', {
+  weekday: 'long',
+  day: 'numeric',
+  month: 'long',
+  year: 'numeric',
+});
+
+export function formatFullDateBn(date: Date = new Date()): string {
+  if (Number.isNaN(date.getTime())) return '';
+  return bnFullDateFormat.format(date);
+}
 
 export function formatNumberBn(value: number): string {
   return bnNumberFormat.format(Number.isFinite(value) ? value : 0);

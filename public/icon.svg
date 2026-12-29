@@ -1,30 +1,22 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
   <defs>
     <linearGradient id="mjBg" x1="0" y1="0" x2="128" y2="128" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#172337" />
-      <stop offset="100%" stop-color="#0C1220" />
+      <stop offset="0%" stop-color="#182740" />
+      <stop offset="100%" stop-color="#070B14" />
     </linearGradient>
-    <linearGradient id="mjLid" x1="28" y1="26" x2="100" y2="62" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#91A8FF" />
-      <stop offset="100%" stop-color="#62D6C5" />
-    </linearGradient>
-    <linearGradient id="mjBox" x1="28" y1="54" x2="100" y2="104" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#22324B" />
-      <stop offset="100%" stop-color="#141F31" />
+    <linearGradient id="mjCloud" x1="20" y1="24" x2="108" y2="88" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#8EA2FF" />
+      <stop offset="65%" stop-color="#7EF0D4" />
+      <stop offset="100%" stop-color="#8EA2FF" />
     </linearGradient>
   </defs>
-  <rect width="128" height="128" rx="28" fill="url(#mjBg)" />
-  <rect x="2" y="2" width="124" height="124" rx="26" stroke="#293851" stroke-width="2" />
-  <!-- Floating cloud-woven canopy lid inspired by Bengali ঝাঁপি -->
-  <path d="M24 52C24 41.5 32.5 33 43 33C46.5 33 49.8 34 52.7 35.8C56.8 27.6 65.3 22 75 22C88.3 22 99.1 32.4 99.9 45.5C103.5 47.6 106 51.5 106 56L24 56V52Z" fill="url(#mjLid)" opacity="0.95" />
-  <!-- Subtle woven ridge lines on the lid -->
-  <path d="M40 48H88" stroke="#0C1220" stroke-width="2.5" stroke-linecap="round" opacity="0.28" />
-  <path d="M52 38H84" stroke="#0C1220" stroke-width="2.5" stroke-linecap="round" opacity="0.2" />
-  <!-- Woven storage box body (ঝাঁপি) -->
-  <path d="M26 62H102L95 96C94.2 99.8 90.8 102.5 87 102.5H41C37.2 102.5 33.8 99.8 33 96L26 62Z" fill="url(#mjBox)" stroke="#91A8FF" stroke-width="2.5" stroke-linejoin="round" />
-  <!-- Geometric woven lattice pattern -->
-  <path d="M46 62L52 102M64 62V102M82 62L76 102" stroke="#62D6C5" stroke-width="2" stroke-linecap="round" opacity="0.55" />
-  <path d="M29.5 76H98.5M32 89H96" stroke="#91A8FF" stroke-width="1.8" stroke-linecap="round" opacity="0.35" />
-  <!-- Golden brass clasp accent -->
-  <rect x="57" y="57" width="14" height="9" rx="3" fill="#EBC77C" stroke="#0C1220" stroke-width="1.5" />
+  <rect width="128" height="128" rx="32" fill="url(#mjBg)" />
+  <rect x="2" y="2" width="124" height="124" rx="30" stroke="rgba(148,178,255,0.24)" stroke-width="2.5" />
+  <path d="M58 28.4C60.8 25.2 67.2 25.2 70 28.4" stroke="#F2C66D" stroke-width="3.6" stroke-linecap="round" />
+  <path d="M29 58C29 48.8 36.4 41.2 45.6 41.2C48.4 41.2 51.2 42 53.6 43.4C57.6 35.2 65.6 29.6 75 29.6C87 29.6 96.8 38.6 98 50.2C100.6 51.8 102.4 54.6 102.8 58H29Z" fill="url(#mjCloud)" fill-opacity="0.92" />
+  <path d="M32 59H96" stroke="#A8B8FF" stroke-width="4.4" stroke-linecap="round" />
+  <path d="M29 65H99L92.8 90.4C91.2 97.2 85.2 102 78.2 102H49.8C42.8 102 36.8 97.2 35.2 90.4L29 65Z" fill="#121E33" stroke="#8EA2FF" stroke-width="3.2" stroke-linejoin="round" />
+  <path d="M45 65L51.6 101.2M64 65V101.6M83 65L76.4 101.2" stroke="#7EF0D4" stroke-width="2.3" stroke-linecap="round" opacity="0.62" />
+  <path d="M32.4 77.6H95.6M35.6 89.6H92.4" stroke="#8EA2FF" stroke-width="2.2" stroke-linecap="round" opacity="0.45" />
+  <rect x="58" y="60.4" width="12" height="8.8" rx="3" fill="#F2C66D" stroke="#070B14" stroke-width="2" />
 </svg>

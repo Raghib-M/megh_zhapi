@@ -235,15 +235,15 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
 
   return (
     <div className="space-y-6 max-w-5xl 2xl:max-w-6xl mx-auto mj-page-enter">
-      <div>
-        <h1 className="text-xl sm:text-2xl font-semibold">সেটিংস</h1>
-        <p className="text-sm text-[var(--mj-text-muted)]">
+      <div className="space-y-1">
+        <h1 className="mj-font-display text-3xl sm:text-4xl font-bold leading-tight">সেটিংস</h1>
+        <p className="text-xs sm:text-sm text-[var(--mj-text-muted)]">
           প্রোফাইল, সিকিউরিটি পিন, অটো-লক, থিম ও ব্যক্তিগত ভল্টের নিয়ন্ত্রণ।
         </p>
       </div>
 
       {/* Profile */}
-      <section className="rounded-xl border border-[var(--mj-border)] bg-[var(--mj-surface)] p-5 space-y-4">
+      <section className="rounded-[24px] border border-[var(--mj-border)] bg-[var(--mj-surface)] p-5 sm:p-6 space-y-4">
         <div className="flex items-center gap-2 text-sm font-semibold">
           <User className="w-4 h-4 text-[var(--mj-primary)]" />
           <h2>মালিকের প্রোফাইল</h2>
@@ -273,7 +273,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       </section>
 
       {/* Change Security PIN */}
-      <section className="rounded-xl border border-[var(--mj-border)] bg-[var(--mj-surface)] p-5 space-y-4">
+      <section className="rounded-[24px] border border-[var(--mj-border)] bg-[var(--mj-surface)] p-5 sm:p-6 space-y-4">
         <div className="flex items-center gap-2 text-sm font-semibold">
           <KeyRound className="w-4 h-4 text-[var(--mj-primary)]" />
           <h2>সিকিউরিটি পিন পরিবর্তন</h2>
@@ -351,37 +351,72 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       </section>
 
       {/* Theme & Atmosphere */}
-      <section className="rounded-xl border border-[var(--mj-border)] bg-[var(--mj-surface)] p-5 space-y-4">
-        <h2 className="text-sm font-semibold">রঙের থিম ও পরিবেশ</h2>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+      <section className="rounded-[24px] border border-[var(--mj-border)] bg-[var(--mj-surface)] p-5 sm:p-6 space-y-4">
+        <h2 className="mj-font-display text-base font-bold">রঙের থিম ও পরিবেশ</h2>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
           <button
             type="button"
             onClick={() => void onUpdateTheme('dark')}
-            className={`flex items-center gap-3 p-4 rounded-xl border text-left transition cursor-pointer ${
+            className={`group flex flex-col gap-3 p-4 rounded-2xl border text-left transition cursor-pointer ${
               preferences.theme === 'dark'
-                ? 'border-[var(--mj-primary)] bg-[var(--mj-primary)]/10'
-                : 'border-[var(--mj-border)] hover:bg-[var(--mj-elevated)]'
+                ? 'border-[var(--mj-primary)] bg-[var(--mj-primary)]/10 ring-1 ring-[var(--mj-primary)]/30'
+                : 'border-[var(--mj-border)] hover:bg-[var(--mj-elevated)]/60'
             }`}
           >
-            <Moon className="w-5 h-5 text-[var(--mj-primary)] shrink-0" />
-            <div>
-              <div className="text-sm font-medium">মেঘরাত</div>
-              <div className="text-xs text-[var(--mj-text-muted)]">শান্ত গাঢ় নীল রাতের থিম</div>
+            {/* Mini live preview swatch for মেঘরাত */}
+            <div className="h-16 w-full rounded-xl bg-[#070B14] border border-[#8EA2FF]/22 p-2.5 flex gap-2 overflow-hidden">
+              <div className="w-8 rounded-lg bg-[#0D1524] border border-[#8EA2FF]/16 p-1 space-y-1">
+                <div className="h-1.5 w-full rounded bg-[#8EA2FF]/70" />
+                <div className="h-1 w-4/5 rounded bg-[#94A3C4]/35" />
+                <div className="h-1 w-3/5 rounded bg-[#7EF0D4]/55" />
+              </div>
+              <div className="flex-1 rounded-lg bg-[#121E33] border border-[#8EA2FF]/12 p-1.5 flex flex-col justify-between">
+                <div className="h-2 w-1/2 rounded bg-[#EEF2FF]/75" />
+                <div className="flex gap-1">
+                  <div className="h-4 flex-1 rounded bg-[#182740]" />
+                  <div className="h-4 flex-1 rounded bg-[#182740]" />
+                </div>
+              </div>
+            </div>
+            <div className="flex items-center gap-2.5">
+              <Moon className="w-4 h-4 text-[#8EA2FF] shrink-0" />
+              <div>
+                <div className="text-sm font-semibold">মেঘরাত</div>
+                <div className="text-xs text-[var(--mj-text-muted)]">গভীর কালির রাত ও বর্ষার আলো</div>
+              </div>
             </div>
           </button>
+
           <button
             type="button"
             onClick={() => void onUpdateTheme('light')}
-            className={`flex items-center gap-3 p-4 rounded-xl border text-left transition cursor-pointer ${
+            className={`group flex flex-col gap-3 p-4 rounded-2xl border text-left transition cursor-pointer ${
               preferences.theme === 'light'
-                ? 'border-[var(--mj-primary)] bg-[var(--mj-primary)]/10'
-                : 'border-[var(--mj-border)] hover:bg-[var(--mj-elevated)]'
+                ? 'border-[var(--mj-primary)] bg-[var(--mj-primary)]/10 ring-1 ring-[var(--mj-primary)]/30'
+                : 'border-[var(--mj-border)] hover:bg-[var(--mj-elevated)]/60'
             }`}
           >
-            <Sun className="w-5 h-5 text-[var(--mj-accent)] shrink-0" />
-            <div>
-              <div className="text-sm font-medium">কাগজবেলা</div>
-              <div className="text-xs text-[var(--mj-text-muted)]">হালকা কাগজের স্নিগ্ধ থিম</div>
+            {/* Mini live preview swatch for কাগজবেলা */}
+            <div className="h-16 w-full rounded-xl bg-[#F4F1E8] border border-[#1D2739]/14 p-2.5 flex gap-2 overflow-hidden">
+              <div className="w-8 rounded-lg bg-[#FFFEF9] border border-[#1D2739]/10 p-1 space-y-1">
+                <div className="h-1.5 w-full rounded bg-[#5B74E8]/80" />
+                <div className="h-1 w-4/5 rounded bg-[#1D2739]/25" />
+                <div className="h-1 w-3/5 rounded bg-[#129178]/65" />
+              </div>
+              <div className="flex-1 rounded-lg bg-[#FFFEF9] border border-[#1D2739]/10 p-1.5 flex flex-col justify-between">
+                <div className="h-2 w-1/2 rounded bg-[#1D2739]/75" />
+                <div className="flex gap-1">
+                  <div className="h-4 flex-1 rounded bg-[#EDE8DC]" />
+                  <div className="h-4 flex-1 rounded bg-[#EDE8DC]" />
+                </div>
+              </div>
+            </div>
+            <div className="flex items-center gap-2.5">
+              <Sun className="w-4 h-4 text-[#C28A20] shrink-0" />
+              <div>
+                <div className="text-sm font-semibold">কাগজবেলা</div>
+                <div className="text-xs text-[var(--mj-text-muted)]">উষ্ণ কাগজের স্নিগ্ধ দিনের থিম</div>
+              </div>
             </div>
           </button>
         </div>
@@ -524,7 +559,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       </section>
 
       {/* Auto-Lock & Privacy */}
-      <section className="rounded-xl border border-[var(--mj-border)] bg-[var(--mj-surface)] p-5 space-y-4">
+      <section className="rounded-[24px] border border-[var(--mj-border)] bg-[var(--mj-surface)] p-5 sm:p-6 space-y-4">
         <div className="flex items-center gap-2 text-sm font-semibold">
           <Shield className="w-4 h-4 text-[var(--mj-primary)]" />
           <h2>অটো-লক ও গোপনীয়তা</h2>
@@ -572,7 +607,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       </section>
 
       {/* Vault Storage Summary */}
-      <section className="rounded-xl border border-[var(--mj-border)] bg-[var(--mj-surface)] p-5 space-y-2.5">
+      <section className="rounded-[24px] border border-[var(--mj-border)] bg-[var(--mj-surface)] p-5 sm:p-6 space-y-2.5">
         <div className="flex items-center gap-2 text-sm font-semibold">
           <HardDrive className="w-4 h-4 text-[var(--mj-secondary)]" />
           <h2>স্টোরেজ সারসংক্ষেপ</h2>

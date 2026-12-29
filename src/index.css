@@ -89,41 +89,41 @@
 
 @layer base {
   :root {
-    --font-display: 'AlinurShishir', 'Anek Bangla', system-ui, sans-serif;
-    --font-sans: 'Anek Bangla', system-ui, -apple-system, sans-serif;
+    --font-display: 'Noto Serif Bengali', 'Baloo Da 2', 'AlinurShishir', Georgia, serif;
+    --font-sans: 'Hind Siliguri', 'Noto Sans Bengali', system-ui, -apple-system, sans-serif;
     --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
 
-    /* কাগজবেলা — Warm Archival Silk Light Theme */
-    --mj-bg: #F6F5F0;
-    --mj-sidebar: #EFECE5;
-    --mj-surface: #FDFCF9;
-    --mj-elevated: #F1EFE8;
-    --mj-border: #DFDCD3;
-    --mj-text: #1B2432;
-    --mj-text-muted: #5A677B;
-    --mj-primary: #3451B2;
-    --mj-primary-hover: #2A4396;
+    /* কাগজবেলা — Warm Paper Light Theme */
+    --mj-bg: #F4F1E8;
+    --mj-sidebar: #ECE8DC;
+    --mj-surface: #FFFEF9;
+    --mj-elevated: #F1EDE2;
+    --mj-border: rgba(29, 39, 57, 0.13);
+    --mj-text: #1D2739;
+    --mj-text-muted: #58657A;
+    --mj-primary: #5B74E8;
+    --mj-primary-hover: #4A62D6;
     --mj-primary-fg: #FFFFFF;
-    --mj-secondary: #158473;
-    --mj-accent: #A9771E;
-    --mj-danger: #B44864;
+    --mj-secondary: #129178;
+    --mj-accent: #C28A20;
+    --mj-danger: #C24B65;
   }
 
   .dark {
-    /* মেঘরাত — Deep Obsidian Monsoon Dark Theme */
-    --mj-bg: #080C14;
-    --mj-sidebar: #0B101B;
-    --mj-surface: #0F1624;
-    --mj-elevated: #151F33;
-    --mj-border: #1E2B42;
-    --mj-text: #EFF3FA;
-    --mj-text-muted: #8C99B2;
-    --mj-primary: #7FA5F8;
-    --mj-primary-hover: #96B6FA;
-    --mj-primary-fg: #080C14;
-    --mj-secondary: #4FD1B8;
-    --mj-accent: #E6C17A;
-    --mj-danger: #E58A9E;
+    /* মেঘরাত 2.0 — Deep Ink Monsoon Night */
+    --mj-bg: #070B14;
+    --mj-sidebar: #0D1524;
+    --mj-surface: #121E33;
+    --mj-elevated: #182740;
+    --mj-border: rgba(148, 178, 255, 0.14);
+    --mj-text: #EEF2FF;
+    --mj-text-muted: #94A3C4;
+    --mj-primary: #8EA2FF;
+    --mj-primary-hover: #A4B4FF;
+    --mj-primary-fg: #070B14;
+    --mj-secondary: #7EF0D4;
+    --mj-accent: #F2C66D;
+    --mj-danger: #F28B9C;
   }
 
   html {
@@ -135,63 +135,63 @@
   }
 
   html[data-bn-font='shishir'] {
-    --font-display: 'AlinurShishir', 'Anek Bangla', system-ui, sans-serif;
-    --font-sans: 'Anek Bangla', system-ui, -apple-system, sans-serif;
+    --font-display: 'Noto Serif Bengali', 'Baloo Da 2', 'AlinurShishir', Georgia, serif;
+    --font-sans: 'Hind Siliguri', 'Noto Sans Bengali', system-ui, -apple-system, sans-serif;
   }
 
   html[data-bn-font='sangbadpatra'] {
-    --font-display: 'AlinurSangbadpatra2', 'Anek Bangla', system-ui, sans-serif;
-    --font-sans: 'Anek Bangla', system-ui, -apple-system, sans-serif;
+    --font-display: 'AlinurSangbadpatra2', 'Hind Siliguri', system-ui, sans-serif;
+    --font-sans: 'Hind Siliguri', 'Noto Sans Bengali', system-ui, -apple-system, sans-serif;
   }
 
   html[data-bn-font='mayaboti'] {
-    --font-display: 'AlinurMayaboti', 'Anek Bangla', system-ui, sans-serif;
-    --font-sans: 'Anek Bangla', system-ui, -apple-system, sans-serif;
+    --font-display: 'AlinurMayaboti', 'Hind Siliguri', system-ui, sans-serif;
+    --font-sans: 'Hind Siliguri', 'Noto Sans Bengali', system-ui, -apple-system, sans-serif;
   }
 
   html[data-bn-font='tatsama'] {
-    --font-display: 'AlinurTatsama', 'Anek Bangla', Georgia, serif;
-    --font-sans: 'Anek Bangla', system-ui, -apple-system, sans-serif;
+    --font-display: 'AlinurTatsama', 'Noto Serif Bengali', Georgia, serif;
+    --font-sans: 'Hind Siliguri', 'Noto Sans Bengali', system-ui, -apple-system, sans-serif;
   }
 
   html[data-bn-font='snigdha'] {
-    --font-display: 'AlinurSnigdha', 'Anek Bangla', system-ui, sans-serif;
-    --font-sans: 'AlinurSnigdha', 'Anek Bangla', system-ui, -apple-system, sans-serif;
+    --font-display: 'AlinurSnigdha', 'Hind Siliguri', system-ui, sans-serif;
+    --font-sans: 'AlinurSnigdha', 'Hind Siliguri', system-ui, -apple-system, sans-serif;
   }
 
   html[data-bn-font='sorolota'] {
-    --font-display: 'SabbirSorolota', 'Anek Bangla', system-ui, sans-serif;
-    --font-sans: 'SabbirSorolota', 'Anek Bangla', system-ui, -apple-system, sans-serif;
+    --font-display: 'SabbirSorolota', 'Hind Siliguri', system-ui, sans-serif;
+    --font-sans: 'SabbirSorolota', 'Hind Siliguri', system-ui, -apple-system, sans-serif;
   }
 
   html[data-bn-font='kuyasha'] {
-    --font-display: 'AlinurKuyasha', 'Anek Bangla', system-ui, sans-serif;
-    --font-sans: 'Anek Bangla', system-ui, -apple-system, sans-serif;
+    --font-display: 'AlinurKuyasha', 'Hind Siliguri', system-ui, sans-serif;
+    --font-sans: 'Hind Siliguri', 'Noto Sans Bengali', system-ui, -apple-system, sans-serif;
   }
 
   html[data-bn-font='showpnopuri'] {
-    --font-display: 'AlinurShowpnopuri', 'Anek Bangla', system-ui, sans-serif;
-    --font-sans: 'Anek Bangla', system-ui, -apple-system, sans-serif;
+    --font-display: 'AlinurShowpnopuri', 'Hind Siliguri', system-ui, sans-serif;
+    --font-sans: 'Hind Siliguri', 'Noto Sans Bengali', system-ui, -apple-system, sans-serif;
   }
 
   html[data-bn-font='ekushey'] {
-    --font-display: 'MehdiEkushey', 'Anek Bangla', system-ui, sans-serif;
-    --font-sans: 'Anek Bangla', system-ui, -apple-system, sans-serif;
+    --font-display: 'MehdiEkushey', 'Hind Siliguri', system-ui, sans-serif;
+    --font-sans: 'Hind Siliguri', 'Noto Sans Bengali', system-ui, -apple-system, sans-serif;
   }
 
   html[data-bn-font='purnopran'] {
-    --font-display: 'PurnoPran', 'Anek Bangla', system-ui, sans-serif;
-    --font-sans: 'Anek Bangla', system-ui, -apple-system, sans-serif;
+    --font-display: 'PurnoPran', 'Hind Siliguri', system-ui, sans-serif;
+    --font-sans: 'Hind Siliguri', 'Noto Sans Bengali', system-ui, -apple-system, sans-serif;
   }
 
   html[data-bn-font='sirajee'] {
-    --font-display: 'SirajeeSanjar', 'Anek Bangla', Georgia, serif;
-    --font-sans: 'Anek Bangla', system-ui, -apple-system, sans-serif;
+    --font-display: 'SirajeeSanjar', 'Noto Serif Bengali', Georgia, serif;
+    --font-sans: 'Hind Siliguri', 'Noto Sans Bengali', system-ui, -apple-system, sans-serif;
   }
 
   html[data-bn-font='nolua'] {
-    --font-display: 'ShobujNolua', 'Anek Bangla', system-ui, sans-serif;
-    --font-sans: 'Anek Bangla', system-ui, -apple-system, sans-serif;
+    --font-display: 'ShobujNolua', 'Hind Siliguri', system-ui, sans-serif;
+    --font-sans: 'Hind Siliguri', 'Noto Sans Bengali', system-ui, -apple-system, sans-serif;
   }
 
   /* High-contrast Smart TV / Keyboard D-pad focus indicator */
@@ -1247,3 +1247,141 @@ html[data-sky-season='dawn']:not(.dark) {
     transform: none !important;
   }
 }
+
+/* ============================================================
+   মেঘরাত 2.0 — Grain, Rain Burst, Dashed Portal & Safe Insets
+   ============================================================ */
+
+.mj-grain {
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  opacity: 0.032;
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 180 180' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.88' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='1'/%3E%3C/svg%3E");
+  background-size: 160px 160px;
+}
+
+html:not(.dark) .mj-grain {
+  opacity: 0.025;
+}
+
+@keyframes mjCloudBurstDrop {
+  0% {
+    transform: translateY(0) scaleY(0.7);
+    opacity: 0.9;
+  }
+  100% {
+    transform: translateY(58px) scaleY(1.25);
+    opacity: 0;
+  }
+}
+
+.mj-cloud-burst-drop {
+  animation: mjCloudBurstDrop 720ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes mjRainDashMove {
+  to {
+    stroke-dashoffset: -36;
+  }
+}
+
+.mj-rain-dash-active {
+  stroke-dasharray: 8 8;
+  animation: mjRainDashMove 900ms linear infinite;
+}
+
+@keyframes mjLightSpillRise {
+  0% {
+    opacity: 0;
+    transform: scale(0.7) translateY(20px);
+  }
+  55% {
+    opacity: 1;
+    transform: scale(1.18) translateY(-10px);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.6) translateY(-30px);
+  }
+}
+
+.mj-unlock-light {
+  animation: mjLightSpillRise 760ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.mj-pb-safe {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+}
+
+.mj-pt-safe {
+  padding-top: max(0.5rem, env(safe-area-inset-top));
+}
+
+.mj-tilt-shine {
+  position: relative;
+  overflow: hidden;
+  transition: transform 240ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 220ms ease,
+    box-shadow 260ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.mj-tilt-shine::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(
+    115deg,
+    transparent 30%,
+    rgba(238, 242, 255, 0.09) 48%,
+    transparent 64%
+  );
+  transform: translateX(-120%);
+  transition: transform 580ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.mj-tilt-shine:hover::after {
+  transform: translateX(120%);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mj-cloud-burst-drop,
+  .mj-rain-dash-active,
+  .mj-unlock-light {
+    animation: none !important;
+  }
+  .mj-tilt-shine::after {
+    display: none;
+  }
+  .group:hover .mj-folder-flap {
+    transform: none !important;
+  }
+}
+
+.mj-folder-flap {
+  transform-origin: bottom center;
+  transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.group:hover .mj-folder-flap,
+button:hover .mj-folder-flap {
+  transform: perspective(180px) rotateX(-46deg) translateY(-1.5px);
+}
+
+@keyframes mjDashBorderPulse {
+  0%, 100% {
+    border-color: var(--mj-secondary);
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--mj-secondary) 28%, transparent);
+  }
+  50% {
+    border-color: var(--mj-primary);
+    box-shadow: 0 0 0 6px color-mix(in srgb, var(--mj-secondary) 8%, transparent);
+  }
+}
+
+.mj-rain-dash-active {
+  animation: mjDashBorderPulse 1.4s ease-in-out infinite;
+}
+

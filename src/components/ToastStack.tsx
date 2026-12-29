@@ -38,7 +38,7 @@ export const ToastStack: React.FC<{
           <div
             key={toast.id}
             role="status"
-            className={`pointer-events-auto relative overflow-hidden flex items-start gap-2.5 rounded-lg border bg-[var(--mj-surface)]/96 backdrop-blur-md px-3.5 py-2.5 shadow-xl text-sm mj-toast-slide ${toneColor}`}
+            className={`pointer-events-auto relative overflow-hidden flex items-start gap-2.5 rounded-2xl border bg-[var(--mj-sidebar)]/92 backdrop-blur-xl px-4 py-3 shadow-[0_18px_40px_-16px_rgba(0,0,0,0.6)] text-sm mj-toast-slide ${toneColor}`}
           >
             <Icon className="w-4 h-4 shrink-0 mt-0.5 mj-check-pop" />
             <span className="flex-1 text-[var(--mj-text)] leading-snug">{toast.message}</span>

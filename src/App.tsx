@@ -7,7 +7,6 @@ import {
   Database,
   Folder as FolderIcon,
   FolderOpen,
-  HardDrive,
   Headphones,
   Home,
   Keyboard,
@@ -36,7 +35,6 @@ import {
   type WordmarkStyle,
 } from './components/MeghjhanpiWordmark';
 import { MonsoonSkyAmbient } from './components/MonsoonSkyAmbient';
-import { AnimatedText } from './components/AnimatedText';
 import { LoginScreen } from './components/LoginScreen';
 import { UploadQueueDrawer } from './components/UploadQueueDrawer';
 import { FolderModal } from './components/FolderModal';
@@ -114,7 +112,8 @@ import {
   generateEntityId,
   resolveDuplicateName,
 } from './utils/fileHelpers';
-import { formatBytesBn, formatPercentBn } from './utils/formatBn';
+import { JhanpiBox3D } from './components/JhanpiBox3D';
+import { formatBytesBn, formatNumberBn, formatPercentBn } from './utils/formatBn';
 
 const NAV_GROUPS: Array<{
   title: string;
@@ -135,7 +134,7 @@ const NAV_GROUPS: Array<{
     items: [
       { id: 'notes', label: 'দ্রুত নোট', icon: StickyNote },
       { id: 'map', label: 'ফাইলের মানচিত্র', icon: Network },
-      { id: 'storage', label: 'জায়গার বিশ্লেষণ', icon: BarChart3 },
+      { id: 'storage', label: 'জায়গার হিসাব', icon: BarChart3 },
     ],
   },
   {
@@ -169,7 +168,7 @@ const PAGE_TITLES: Record<NavSection, string> = {
   map: 'ফাইলের মানচিত্র',
   activity: 'কাজের ইতিহাস',
   trash: 'ফেলে রাখা',
-  storage: 'জায়গার বিশ্লেষণ',
+  storage: 'জায়গার হিসাব',
   'storage-pools': 'স্টোরেজ পুল',
   devices: 'আমার ডিভাইস',
   settings: 'সেটিংস',
@@ -184,7 +183,7 @@ function applyThemeClass(theme: ThemeMode): void {
   }
   const meta = document.querySelector('meta[name="theme-color"]');
   if (meta) {
-    meta.setAttribute('content', theme === 'dark' ? '#080C14' : '#F6F5F0');
+    meta.setAttribute('content', theme === 'dark' ? '#070B14' : '#F4F1E8');
   }
 }
 
@@ -286,6 +285,8 @@ const MeghjhanpiWorkspace: React.FC = () => {
 
   const [previewState, setPreviewState] = useState<{ file: FileItem; list: FileItem[] } | null>(null);
   const [commandOpen, setCommandOpen] = useState(false);
+  const [globalDragOver, setGlobalDragOver] = useState(false);
+  const dragDepthRef = useRef(0);
   const [toasts, setToasts] = useState<ToastNotice[]>([]);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -851,9 +852,93 @@ const MeghjhanpiWorkspace: React.FC = () => {
   const trashedCount =
     files.filter((f) => f.trashed).length + folders.filter((f) => f.trashed).length;
 
+  const ownerName = preferences?.ownerDisplayName || session.displayName || 'মালিক';
+  const ownerInitial = ownerName.trim().charAt(0) || 'ম';
+  const ringRadius = 15;
+  const ringCircumference = 2 * Math.PI * ringRadius;
+  const ringOffset =
+    ringCircumference - (Math.min(100, Math.max(0, stats.usagePercent)) / 100) * ringCircumference;
+
+  const activeBreadcrumb =
+    section === 'files' && currentFolderId
+      ? folders.find((f) => f.id === currentFolderId)?.name || ''
+      : '';
+
+  const showRain = ambientEnabled && (section === 'dashboard' || section === 'map');
+
   return (
-    <div className="relative min-h-screen flex bg-[var(--mj-bg)] text-[var(--mj-text)]">
-      <MonsoonSkyAmbient enabled={ambientEnabled} intensity="subtle" />
+    <div
+      className="relative min-h-screen flex bg-[var(--mj-bg)] text-[var(--mj-text)] overflow-x-clip"
+      onDragEnter={(e) => {
+        if (!e.dataTransfer?.types?.includes('Files')) return;
+        e.preventDefault();
+        dragDepthRef.current += 1;
+        setGlobalDragOver(true);
+      }}
+      onDragOver={(e) => {
+        if (!e.dataTransfer?.types?.includes('Files')) return;
+        e.preventDefault();
+      }}
+      onDragLeave={(e) => {
+        if (!e.dataTransfer?.types?.includes('Files')) return;
+        dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+        if (dragDepthRef.current === 0) setGlobalDragOver(false);
+      }}
+      onDrop={(e) => {
+        dragDepthRef.current = 0;
+        if (globalDragOver) {
+          setGlobalDragOver(false);
+        }
+        if (e.target === e.currentTarget || (e.target as HTMLElement)?.closest('[data-global-drop]')) {
+          e.preventDefault();
+          if (e.dataTransfer?.files?.length) {
+            handleUploadFiles(e.dataTransfer.files);
+          }
+        }
+      }}
+    >
+      {/* Subtle grain texture & soft aurora wash */}
+      <div className="mj-grain" aria-hidden="true" />
+      <MonsoonSkyAmbient
+        enabled={showRain || ambientEnabled}
+        intensity={section === 'dashboard' ? 'subtle' : 'subtle'}
+        showClouds={showRain}
+      />
+
+      {/* Full-screen global drag-and-drop overlay */}
+      <AnimatePresence>
+        {globalDragOver && (
+          <motion.div
+            data-global-drop
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.18 }}
+            onDragOver={(e) => e.preventDefault()}
+            onDrop={(e) => {
+              e.preventDefault();
+              dragDepthRef.current = 0;
+              setGlobalDragOver(false);
+              if (e.dataTransfer?.files?.length) {
+                handleUploadFiles(e.dataTransfer.files);
+              }
+            }}
+            className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-[var(--mj-bg)]/82 backdrop-blur-lg p-6"
+          >
+            <div className="w-full max-w-md rounded-[28px] border-2 border-dashed border-[var(--mj-secondary)] bg-[var(--mj-sidebar)]/88 p-8 flex flex-col items-center text-center gap-4 shadow-2xl">
+              <JhanpiBox3D size="md" lidOpen draggable={false} lightSpill />
+              <div className="space-y-1">
+                <h2 className="mj-font-display text-2xl font-bold text-[var(--mj-text)]">
+                  ছেড়ে দিন, ঝাঁপিতে রাখছি
+                </h2>
+                <p className="text-xs text-[var(--mj-text-muted)]">
+                  ফাইলগুলো নিরাপদে আপনার বর্তমান খোপে আপলোড হবে
+                </p>
+              </div>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Hidden global file input */}
       <input
@@ -872,40 +957,40 @@ const MeghjhanpiWorkspace: React.FC = () => {
       {/* Mobile Drawer Backdrop */}
       {mobileMenuOpen && (
         <div
-          className="fixed inset-0 z-40 bg-black/55 md:hidden"
+          className="fixed inset-0 z-40 bg-black/55 backdrop-blur-[2px] md:hidden"
           onClick={() => setMobileMenuOpen(false)}
         />
       )}
 
-      {/* Fixed Sidebar (~238px on desktop, wider on TV) */}
+      {/* Desktop Detached Floating Sidebar (~248px, rounded-24px, glass blur) */}
       <aside
-        className={`fixed md:sticky top-0 left-0 z-40 h-screen w-[238px] min-[1600px]:w-[268px] shrink-0 flex flex-col border-r border-[var(--mj-border)]/75 bg-[var(--mj-sidebar)]/95 backdrop-blur-sm transition-transform duration-200 ${
+        className={`fixed md:sticky top-0 md:top-3 left-0 md:left-3 md:my-3 md:ml-3 z-40 h-screen md:h-[calc(100vh-1.5rem)] w-[256px] md:w-[248px] shrink-0 flex flex-col rounded-none md:rounded-[24px] border-r md:border border-[var(--mj-border)] bg-[var(--mj-sidebar)]/92 md:bg-[var(--mj-sidebar)]/84 backdrop-blur-xl shadow-[0_24px_60px_-28px_rgba(7,11,20,0.45)] transition-transform duration-250 ease-out ${
           mobileMenuOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'
         }`}
       >
-        <div className="h-[66px] px-4 flex items-center justify-between border-b border-[var(--mj-border)]/60 shrink-0">
+        <div className="h-[68px] px-4 flex items-center justify-between shrink-0">
           <button
             type="button"
             onClick={() => handleNavigate('dashboard')}
-            className="flex items-center gap-2.5 text-left cursor-pointer min-w-0"
+            className="group flex items-center gap-2.5 text-left cursor-pointer min-w-0"
           >
-            <MeghjhanpiLogo size={30} animated={ambientEnabled} />
+            <MeghjhanpiLogo size={32} animated={ambientEnabled} />
             <MeghjhanpiWordmark variant={wordmarkStyle} size="sm" animated={ambientEnabled} />
           </button>
           <button
             type="button"
             aria-label="মেনু বন্ধ করুন"
             onClick={() => setMobileMenuOpen(false)}
-            className="md:hidden p-1.5 rounded-md hover:bg-[var(--mj-surface)] cursor-pointer"
+            className="md:hidden min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl hover:bg-[var(--mj-elevated)] cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        <nav aria-label="মূল নেভিগেশন" className="flex-1 overflow-y-auto px-3 py-4 space-y-5">
+        <nav aria-label="মূল নেভিগেশন" className="flex-1 overflow-y-auto px-3 py-2 space-y-4">
           {NAV_GROUPS.map((group) => (
             <div key={group.title} className="space-y-0.5">
-              <div className="px-3 pb-1 text-[10px] font-medium tracking-wide text-[var(--mj-text-muted)]/65">
+              <div className="px-3 pb-1 text-[11px] font-medium text-[var(--mj-text-muted)]/70">
                 {group.title}
               </div>
               {group.items.map((item) => {
@@ -916,26 +1001,45 @@ const MeghjhanpiWorkspace: React.FC = () => {
                     key={item.id}
                     type="button"
                     onClick={() => handleNavigate(item.id)}
-                    className={`mj-nav-item w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-[13px] cursor-pointer whitespace-nowrap ${
+                    className={`relative w-full flex items-center justify-between gap-2 px-3 py-2 min-h-[38px] rounded-xl text-[13.5px] cursor-pointer whitespace-nowrap transition-colors ${
                       active
-                        ? 'bg-[var(--mj-primary)]/10 text-[var(--mj-primary)] font-medium border border-[var(--mj-primary)]/20'
-                        : 'text-[var(--mj-text-muted)] hover:text-[var(--mj-text)] hover:bg-[var(--mj-surface)]/50 border border-transparent'
+                        ? 'text-[var(--mj-text)] font-semibold'
+                        : 'text-[var(--mj-text-muted)] hover:text-[var(--mj-text)] hover:bg-[var(--mj-elevated)]/45'
                     }`}
                   >
-                    <span className="flex items-center gap-2.5">
-                      <Icon className="w-4 h-4 shrink-0" />
-                      <span>{item.label}</span>
+                    {active && (
+                      <motion.span
+                        layoutId="mj-nav-pill"
+                        transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                        className="absolute inset-0 rounded-xl bg-[var(--mj-primary)]/14 border border-[var(--mj-primary)]/28"
+                      />
+                    )}
+                    <span className="relative z-10 flex items-center gap-2.5 min-w-0">
+                      <Icon
+                        className={`w-[17px] h-[17px] shrink-0 transition-colors ${
+                          active ? 'text-[var(--mj-primary)]' : ''
+                        }`}
+                      />
+                      <span className="truncate">{item.label}</span>
                     </span>
-                    {item.id === 'trash' && trashedCount > 0 && (
-                      <span className="text-[11px] tabular-nums text-[var(--mj-text-muted)]">
-                        {trashedCount}
-                      </span>
-                    )}
-                    {item.id === 'notes' && notes.length > 0 && (
-                      <span className="text-[11px] tabular-nums text-[var(--mj-text-muted)]">
-                        {notes.length}
-                      </span>
-                    )}
+                    <span className="relative z-10 flex items-center gap-1.5 shrink-0">
+                      {item.id === 'trash' && trashedCount > 0 && (
+                        <span className="text-[11px] tabular-nums text-[var(--mj-text-muted)]">
+                          {formatNumberBn(trashedCount)}
+                        </span>
+                      )}
+                      {item.id === 'notes' && notes.length > 0 && (
+                        <span className="text-[11px] tabular-nums text-[var(--mj-text-muted)]">
+                          {formatNumberBn(notes.length)}
+                        </span>
+                      )}
+                      {active && (
+                        <span
+                          aria-hidden="true"
+                          className="w-1.5 h-1.5 rounded-full bg-[var(--mj-secondary)]"
+                        />
+                      )}
+                    </span>
                   </button>
                 );
               })}
@@ -943,63 +1047,99 @@ const MeghjhanpiWorkspace: React.FC = () => {
           ))}
         </nav>
 
-        <div className="p-3.5 border-t border-[var(--mj-border)]/70 space-y-2.5 shrink-0">
+        {/* Bottom: Circular Storage Ring + Utility row + Owner Profile */}
+        <div className="p-3 border-t border-[var(--mj-border)] space-y-2.5 shrink-0">
           <button
             type="button"
             onClick={() => handleNavigate('storage')}
-            className="w-full text-left rounded-lg border border-[var(--mj-border)] bg-[var(--mj-surface)] p-3 space-y-1.5 hover:border-[var(--mj-primary)]/50 transition cursor-pointer"
+            className="w-full flex items-center gap-3 rounded-2xl bg-[var(--mj-surface)]/80 border border-[var(--mj-border)] p-3 hover:border-[var(--mj-primary)]/45 transition cursor-pointer text-left"
           >
-            <div className="flex items-center justify-between text-xs">
-              <span className="flex items-center gap-1.5 font-medium">
-                <HardDrive className="w-3.5 h-3.5 text-[var(--mj-primary)]" />
-                <span>জায়গার হিসাব</span>
-              </span>
-              <span className="text-[var(--mj-text-muted)] tabular-nums">
-                {formatPercentBn(stats.usagePercent)}
-              </span>
-            </div>
-            <div className="h-1.5 w-full rounded-full bg-[var(--mj-bg)] overflow-hidden">
-              <div
-                className="h-full rounded-full bg-[var(--mj-primary)] transition-all"
-                style={{ width: `${Math.min(100, stats.usagePercent)}%` }}
+            <svg viewBox="0 0 38 38" className="w-9 h-9 shrink-0 -rotate-90" aria-hidden="true">
+              <circle
+                cx="19"
+                cy="19"
+                r={ringRadius}
+                fill="none"
+                stroke="var(--mj-border)"
+                strokeWidth="3.5"
               />
-            </div>
-            <div className="text-[11px] text-[var(--mj-text-muted)] tabular-nums">
-              {formatBytesBn(stats.usedBytes)} / {formatBytesBn(stats.quotaBytes)}
+              <circle
+                cx="19"
+                cy="19"
+                r={ringRadius}
+                fill="none"
+                stroke="var(--mj-secondary)"
+                strokeWidth="3.5"
+                strokeLinecap="round"
+                strokeDasharray={ringCircumference}
+                strokeDashoffset={ringOffset}
+                className="transition-all duration-500"
+              />
+            </svg>
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-medium text-[var(--mj-text)]">জায়গার হিসাব</span>
+                <span className="text-[11px] tabular-nums text-[var(--mj-secondary)]">
+                  {formatPercentBn(stats.usagePercent)}
+                </span>
+              </div>
+              <div className="text-[11px] text-[var(--mj-text-muted)] tabular-nums truncate mt-0.5">
+                {formatBytesBn(stats.usedBytes)} / {formatBytesBn(stats.quotaBytes)}
+              </div>
             </div>
           </button>
 
           <PWAInstallButton variant="sidebar" />
 
-          <div className="grid grid-cols-5 gap-1">
+          <div className="grid grid-cols-6 md:grid-cols-5 gap-1">
             <button
               type="button"
               onClick={toggleAmbient}
               title={ambientEnabled ? 'বৃষ্টি ও মেঘ চালু' : 'বৃষ্টি ও মেঘ বন্ধ'}
               aria-label="বৃষ্টি ও মেঘের অ্যানিমেশন"
-              className={`flex items-center justify-center py-2 rounded-lg transition cursor-pointer ${
+              className={`min-h-[36px] flex items-center justify-center rounded-xl transition cursor-pointer ${
                 ambientEnabled
-                  ? 'text-[var(--mj-secondary)] bg-[var(--mj-secondary)]/10'
-                  : 'text-[var(--mj-text-muted)] hover:text-[var(--mj-text)] hover:bg-[var(--mj-surface)]'
+                  ? 'text-[var(--mj-secondary)] bg-[var(--mj-secondary)]/12'
+                  : 'text-[var(--mj-text-muted)] hover:text-[var(--mj-text)] hover:bg-[var(--mj-elevated)]'
               }`}
             >
               <CloudRain className={`w-4 h-4 ${ambientEnabled ? 'mj-icon-bob' : ''}`} />
             </button>
             <button
               type="button"
+              onClick={() => {
+                setMobileMenuOpen(false);
+                setStudioOpen(true);
+              }}
+              title="বর্ষা স্টুডিও"
+              aria-label="বর্ষা স্টুডিও"
+              className={`md:hidden min-h-[36px] flex items-center justify-center rounded-xl transition cursor-pointer ${
+                soundPlaying
+                  ? 'text-[var(--mj-secondary)] bg-[var(--mj-secondary)]/12'
+                  : 'text-[var(--mj-text-muted)] hover:text-[var(--mj-text)] hover:bg-[var(--mj-elevated)]'
+              }`}
+            >
+              <Headphones className={`w-4 h-4 ${soundPlaying ? 'mj-icon-bob' : ''}`} />
+            </button>
+            <button
+              type="button"
               onClick={() => void toggleTheme()}
               title={theme === 'dark' ? 'কাগজবেলা থিম' : 'মেঘরাত থিম'}
               aria-label="থিম পরিবর্তন করুন"
-              className="flex items-center justify-center py-2 rounded-lg text-[var(--mj-text-muted)] hover:text-[var(--mj-text)] hover:bg-[var(--mj-surface)] transition cursor-pointer"
+              className="min-h-[36px] flex items-center justify-center rounded-xl text-[var(--mj-text-muted)] hover:text-[var(--mj-text)] hover:bg-[var(--mj-elevated)] transition cursor-pointer"
             >
-              {theme === 'dark' ? <Sun className="w-4 h-4 mj-theme-icon" /> : <Moon className="w-4 h-4 mj-theme-icon" />}
+              {theme === 'dark' ? (
+                <Sun className="w-4 h-4 mj-theme-icon" />
+              ) : (
+                <Moon className="w-4 h-4 mj-theme-icon" />
+              )}
             </button>
             <button
               type="button"
               onClick={() => setShortcutsOpen(true)}
               title="কিবোর্ড শর্টকাট"
               aria-label="কিবোর্ড শর্টকাট"
-              className="flex items-center justify-center py-2 rounded-lg text-[var(--mj-text-muted)] hover:text-[var(--mj-text)] hover:bg-[var(--mj-surface)] transition cursor-pointer"
+              className="min-h-[36px] flex items-center justify-center rounded-xl text-[var(--mj-text-muted)] hover:text-[var(--mj-text)] hover:bg-[var(--mj-elevated)] transition cursor-pointer"
             >
               <Keyboard className="w-4 h-4" />
             </button>
@@ -1008,10 +1148,10 @@ const MeghjhanpiWorkspace: React.FC = () => {
               onClick={() => handleNavigate('devices')}
               title="আমার ডিভাইস"
               aria-label="আমার ডিভাইস"
-              className={`flex items-center justify-center py-2 rounded-lg transition cursor-pointer ${
+              className={`min-h-[36px] flex items-center justify-center rounded-xl transition cursor-pointer ${
                 section === 'devices'
-                  ? 'bg-[var(--mj-surface)] text-[var(--mj-primary)]'
-                  : 'text-[var(--mj-text-muted)] hover:text-[var(--mj-text)] hover:bg-[var(--mj-surface)]'
+                  ? 'bg-[var(--mj-elevated)] text-[var(--mj-primary)]'
+                  : 'text-[var(--mj-text-muted)] hover:text-[var(--mj-text)] hover:bg-[var(--mj-elevated)]'
               }`}
             >
               <Smartphone className="w-4 h-4" />
@@ -1021,72 +1161,34 @@ const MeghjhanpiWorkspace: React.FC = () => {
               onClick={() => handleNavigate('settings')}
               title="সেটিংস"
               aria-label="সেটিংস"
-              className={`flex items-center justify-center py-2 rounded-lg transition cursor-pointer ${
+              className={`min-h-[36px] flex items-center justify-center rounded-xl transition cursor-pointer ${
                 section === 'settings'
-                  ? 'bg-[var(--mj-surface)] text-[var(--mj-primary)]'
-                  : 'text-[var(--mj-text-muted)] hover:text-[var(--mj-text)] hover:bg-[var(--mj-surface)]'
+                  ? 'bg-[var(--mj-elevated)] text-[var(--mj-primary)]'
+                  : 'text-[var(--mj-text-muted)] hover:text-[var(--mj-text)] hover:bg-[var(--mj-elevated)]'
               }`}
             >
               <Settings className="w-4 h-4" />
             </button>
           </div>
-        </div>
-      </aside>
 
-      {/* Main content area */}
-      <div className="relative z-10 flex-1 flex flex-col min-w-0">
-        <header className="sticky top-0 z-30 h-[66px] flex items-center justify-between gap-4 px-4 md:px-7 border-b border-[var(--mj-border)]/65 bg-[var(--mj-bg)]/82 backdrop-blur-xl">
-          <div className="flex items-center gap-3 min-w-0">
+          <div className="flex items-center justify-between gap-2 px-1.5 pt-1">
             <button
               type="button"
-              aria-label="মেনু খুলুন"
-              onClick={() => setMobileMenuOpen(true)}
-              className="md:hidden p-2 rounded-lg border border-[var(--mj-border)] bg-[var(--mj-surface)] cursor-pointer"
+              onClick={() => handleNavigate('settings')}
+              className="flex items-center gap-2.5 min-w-0 cursor-pointer text-left"
             >
-              <Menu className="w-4 h-4" />
-            </button>
-            <div className="mj-font-display text-lg sm:text-xl truncate">
-              <AnimatedText key={section} mode="ink" text={PAGE_TITLES[section]} staggerMs={45} />
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
-            <button
-              type="button"
-              onClick={() => setCommandOpen(true)}
-              aria-label="খুঁজুন"
-              className="inline-flex items-center gap-2.5 px-3 py-2 rounded-lg border border-[var(--mj-border)] bg-[var(--mj-surface)] text-xs text-[var(--mj-text-muted)] hover:border-[var(--mj-primary)]/60 hover:text-[var(--mj-text)] transition cursor-pointer whitespace-nowrap"
-            >
-              <Search className="w-4 h-4 shrink-0" />
-              <span className="hidden sm:inline">খুঁজুন…</span>
-              <span className="hidden lg:inline font-mono text-[10px] text-[var(--mj-text-muted)] opacity-75">
-                Ctrl+K
+              <span className="w-8 h-8 rounded-full bg-[var(--mj-primary)]/18 border border-[var(--mj-primary)]/35 text-[var(--mj-primary)] text-xs font-bold flex items-center justify-center shrink-0">
+                {ownerInitial}
+              </span>
+              <span className="min-w-0">
+                <span className="block text-xs font-semibold truncate text-[var(--mj-text)]">
+                  {ownerName}
+                </span>
+                <span className="block text-[10px] text-[var(--mj-text-muted)] truncate">
+                  ব্যক্তিগত ভল্ট
+                </span>
               </span>
             </button>
-
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              className="mj-btn-sheen hidden sm:inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[var(--mj-primary)] text-[var(--mj-primary-fg)] text-xs sm:text-sm font-semibold cursor-pointer whitespace-nowrap"
-            >
-              <Upload className="w-4 h-4 shrink-0" />
-              <span>ফাইল যোগ করুন</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setStudioOpen(true)}
-              aria-label="বর্ষা স্টুডিও"
-              title="বর্ষা স্টুডিও — শান্ত ধ্বনি ও মনোযোগ ঘড়ি"
-              className={`p-2 rounded-lg border transition cursor-pointer ${
-                soundPlaying
-                  ? 'border-[var(--mj-secondary)]/60 bg-[var(--mj-secondary)]/12 text-[var(--mj-secondary)]'
-                  : 'border-[var(--mj-border)] bg-[var(--mj-surface)] text-[var(--mj-text-muted)] hover:text-[var(--mj-secondary)] hover:border-[var(--mj-secondary)]/50'
-              }`}
-            >
-              <Headphones className={`w-4 h-4 ${soundPlaying ? 'mj-icon-bob' : ''}`} />
-            </button>
-
             <button
               type="button"
               onClick={() => {
@@ -1095,23 +1197,105 @@ const MeghjhanpiWorkspace: React.FC = () => {
               }}
               aria-label="ভল্ট লক করুন"
               title="ভল্ট লক করুন (L)"
-              className="p-2 rounded-lg border border-[var(--mj-border)] bg-[var(--mj-surface)] text-[var(--mj-text-muted)] hover:text-[var(--mj-danger)] hover:border-[var(--mj-danger)]/50 transition cursor-pointer"
+              className="p-2 rounded-xl text-[var(--mj-text-muted)] hover:text-[var(--mj-danger)] hover:bg-[var(--mj-danger)]/10 transition cursor-pointer shrink-0"
             >
-              <Lock className="w-4 h-4" />
+              <Lock className="w-3.5 h-3.5" />
             </button>
           </div>
-        </header>
+        </div>
+      </aside>
 
-        <main className="flex-1 w-full max-w-[1680px] 2xl:max-w-[1880px] mx-auto px-4 md:px-7 min-[1600px]:px-10 py-6 min-[1600px]:py-8 pb-28 md:pb-12">
+      {/* Main content area */}
+      <div className="relative z-10 flex-1 flex flex-col min-w-0">
+        {/* Floating pill top bar */}
+        <div className="sticky top-0 z-30 px-3 pt-3 md:px-6 md:pt-3 mj-pt-safe pointer-events-none">
+          <header className="pointer-events-auto h-[58px] rounded-[20px] md:rounded-full flex items-center justify-between gap-3 px-3 md:px-5 border border-[var(--mj-border)] bg-[var(--mj-sidebar)]/80 backdrop-blur-xl shadow-[0_14px_40px_-24px_rgba(7,11,20,0.45)]">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <button
+                type="button"
+                aria-label="মেনু খুলুন"
+                onClick={() => setMobileMenuOpen(true)}
+                className="md:hidden min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full hover:bg-[var(--mj-elevated)] cursor-pointer -ml-1"
+              >
+                <Menu className="w-5 h-5" />
+              </button>
+              <span className="md:hidden shrink-0">
+                <MeghjhanpiLogo size={28} animated={ambientEnabled} />
+              </span>
+              <div className="flex items-baseline gap-2 min-w-0">
+                <span className="mj-font-display text-base sm:text-lg font-bold truncate">
+                  {PAGE_TITLES[section]}
+                </span>
+                {activeBreadcrumb && (
+                  <span className="hidden sm:inline text-xs text-[var(--mj-text-muted)] truncate max-w-[160px]">
+                    / {activeBreadcrumb}
+                  </span>
+                )}
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setCommandOpen(true)}
+                aria-label="খুঁজুন"
+                className="min-h-[40px] min-w-[40px] sm:min-w-0 inline-flex items-center justify-center gap-2.5 px-2.5 sm:px-3.5 py-2 rounded-full border border-[var(--mj-border)] bg-[var(--mj-surface)]/75 text-xs text-[var(--mj-text-muted)] hover:border-[var(--mj-primary)]/50 hover:text-[var(--mj-text)] transition cursor-pointer whitespace-nowrap"
+              >
+                <Search className="w-4 h-4 shrink-0" />
+                <span className="hidden sm:inline">খুঁজুন…</span>
+                <span className="hidden lg:inline font-mono text-[10px] opacity-75">
+                  Ctrl+K
+                </span>
+              </button>
+
+              <motion.button
+                type="button"
+                whileHover={{ y: -1, scale: 1.02 }}
+                whileTap={{ scale: 0.97 }}
+                transition={{ type: 'spring', stiffness: 460, damping: 24 }}
+                onClick={() => fileInputRef.current?.click()}
+                className="hidden sm:inline-flex items-center gap-2 min-h-[40px] px-4 py-2 rounded-full bg-[var(--mj-primary)] text-[var(--mj-primary-fg)] text-xs sm:text-sm font-semibold cursor-pointer whitespace-nowrap hover:bg-[var(--mj-primary-hover)] transition-colors"
+              >
+                <Upload className="w-4 h-4 shrink-0" />
+                <span>ফাইল যোগ করুন</span>
+              </motion.button>
+
+              <button
+                type="button"
+                onClick={() => setStudioOpen(true)}
+                aria-label="বর্ষা স্টুডিও"
+                title="বর্ষা স্টুডিও — শান্ত ধ্বনি ও মনোযোগ ঘড়ি"
+                className={`hidden sm:flex min-h-[40px] min-w-[40px] items-center justify-center rounded-full border transition cursor-pointer ${
+                  soundPlaying
+                    ? 'border-[var(--mj-secondary)]/55 bg-[var(--mj-secondary)]/14 text-[var(--mj-secondary)]'
+                    : 'border-[var(--mj-border)] bg-[var(--mj-surface)]/65 text-[var(--mj-text-muted)] hover:text-[var(--mj-secondary)]'
+                }`}
+              >
+                <Headphones className={`w-4 h-4 ${soundPlaying ? 'mj-icon-bob' : ''}`} />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => handleNavigate('settings')}
+                aria-label="প্রোফাইল ও সেটিংস"
+                className="w-9 h-9 rounded-full bg-[var(--mj-primary)]/18 border border-[var(--mj-primary)]/35 text-[var(--mj-primary)] text-xs font-bold flex items-center justify-center cursor-pointer shrink-0 hover:bg-[var(--mj-primary)]/28 transition"
+              >
+                {ownerInitial}
+              </button>
+            </div>
+          </header>
+        </div>
+
+        <main className="flex-1 w-full max-w-[1440px] mx-auto px-4 md:px-7 py-6 pb-32 md:pb-12">
           {dataLoading && files.length === 0 && folders.length === 0 ? (
             <div className="space-y-4">
-              <div className="h-8 w-52 rounded-lg bg-[var(--mj-surface)] animate-pulse" />
-              <div className="h-40 w-full rounded-xl bg-[var(--mj-surface)] animate-pulse" />
+              <div className="h-9 w-56 rounded-xl bg-[var(--mj-surface)] animate-pulse" />
+              <div className="h-52 w-full rounded-[24px] bg-[var(--mj-surface)] animate-pulse" />
               <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-                <div className="h-24 rounded-xl bg-[var(--mj-surface)] animate-pulse" />
-                <div className="h-24 rounded-xl bg-[var(--mj-surface)] animate-pulse" />
-                <div className="h-24 rounded-xl bg-[var(--mj-surface)] animate-pulse" />
-                <div className="h-24 rounded-xl bg-[var(--mj-surface)] animate-pulse" />
+                <div className="h-24 rounded-2xl bg-[var(--mj-surface)] animate-pulse" />
+                <div className="h-24 rounded-2xl bg-[var(--mj-surface)] animate-pulse" />
+                <div className="h-24 rounded-2xl bg-[var(--mj-surface)] animate-pulse" />
+                <div className="h-24 rounded-2xl bg-[var(--mj-surface)] animate-pulse" />
               </div>
             </div>
           ) : (
@@ -1121,7 +1305,7 @@ const MeghjhanpiWorkspace: React.FC = () => {
                 initial={{ opacity: 0, y: 10 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -6 }}
-                transition={{ type: 'spring', stiffness: 360, damping: 32, mass: 0.85 }}
+                transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
               >
               {section === 'dashboard' && (
                 <DashboardPage
@@ -1444,22 +1628,12 @@ const MeghjhanpiWorkspace: React.FC = () => {
         </main>
       </div>
 
-      {/* Mobile Floating Upload Button */}
-      <button
-        type="button"
-        onClick={() => fileInputRef.current?.click()}
-        aria-label="ফাইল যোগ করুন"
-        className="mj-fab-breathe md:hidden fixed right-4 bottom-20 z-30 w-12 h-12 rounded-full bg-[var(--mj-primary)] text-[var(--mj-primary-fg)] shadow-xl flex items-center justify-center cursor-pointer transition-transform active:scale-90"
-      >
-        <Plus className="w-6 h-6" />
-      </button>
-
-      {/* Mobile Bottom Navigation */}
+      {/* Mobile Floating Bottom Dock with sliding indicator & raised center upload button */}
       <nav
         aria-label="মোবাইল নেভিগেশন"
-        className="md:hidden fixed bottom-0 left-0 right-0 z-30 h-16 border-t border-[var(--mj-border)] bg-[var(--mj-sidebar)]/95 backdrop-blur-md grid grid-cols-5"
+        className="md:hidden fixed bottom-3 inset-x-3 z-30 rounded-[24px] border border-[var(--mj-border)] bg-[var(--mj-sidebar)]/88 backdrop-blur-xl shadow-[0_18px_46px_-18px_rgba(7,11,20,0.62)] grid grid-cols-5 items-center h-[64px] px-1 mj-pb-safe"
       >
-        {MOBILE_TABS.map((tab) => {
+        {[MOBILE_TABS[0], MOBILE_TABS[1]].map((tab) => {
           const Icon = tab.icon;
           const active = section === tab.id;
           return (
@@ -1467,12 +1641,57 @@ const MeghjhanpiWorkspace: React.FC = () => {
               key={tab.id}
               type="button"
               onClick={() => handleNavigate(tab.id)}
-              className={`flex flex-col items-center justify-center gap-0.5 text-[11px] cursor-pointer ${
-                active ? 'text-[var(--mj-primary)] font-medium' : 'text-[var(--mj-text-muted)]'
+              className={`relative min-h-[48px] flex flex-col items-center justify-center gap-0.5 text-[10px] cursor-pointer transition-colors ${
+                active ? 'text-[var(--mj-primary)] font-semibold' : 'text-[var(--mj-text-muted)]'
               }`}
             >
-              <Icon className="w-4 h-4" />
-              <span>{tab.label}</span>
+              {active && (
+                <motion.span
+                  layoutId="mj-dock-pill"
+                  transition={{ type: 'spring', stiffness: 460, damping: 32 }}
+                  className="absolute inset-x-1.5 inset-y-1.5 rounded-2xl bg-[var(--mj-primary)]/14"
+                />
+              )}
+              <Icon className="relative z-10 w-[19px] h-[19px]" />
+              <span className="relative z-10">{tab.label}</span>
+            </button>
+          );
+        })}
+
+        {/* Raised center Upload action button */}
+        <div className="flex items-center justify-center">
+          <motion.button
+            type="button"
+            whileTap={{ scale: 0.9 }}
+            onClick={() => fileInputRef.current?.click()}
+            aria-label="ফাইল যোগ করুন"
+            className="-mt-7 w-14 h-14 rounded-full bg-[var(--mj-primary)] text-[var(--mj-primary-fg)] shadow-[0_12px_28px_-8px_rgba(142,162,255,0.65)] border-4 border-[var(--mj-bg)] flex items-center justify-center cursor-pointer"
+          >
+            <Plus className="w-6 h-6" />
+          </motion.button>
+        </div>
+
+        {[MOBILE_TABS[2], MOBILE_TABS[4]].map((tab) => {
+          const Icon = tab.icon;
+          const active = section === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => handleNavigate(tab.id)}
+              className={`relative min-h-[48px] flex flex-col items-center justify-center gap-0.5 text-[10px] cursor-pointer transition-colors ${
+                active ? 'text-[var(--mj-primary)] font-semibold' : 'text-[var(--mj-text-muted)]'
+              }`}
+            >
+              {active && (
+                <motion.span
+                  layoutId="mj-dock-pill"
+                  transition={{ type: 'spring', stiffness: 460, damping: 32 }}
+                  className="absolute inset-x-1.5 inset-y-1.5 rounded-2xl bg-[var(--mj-primary)]/14"
+                />
+              )}
+              <Icon className="relative z-10 w-[19px] h-[19px]" />
+              <span className="relative z-10">{tab.label}</span>
             </button>
           );
         })}

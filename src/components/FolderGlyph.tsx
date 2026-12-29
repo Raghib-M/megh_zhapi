@@ -15,45 +15,45 @@ import type { FolderColor, FolderIconName } from '../types/cloud';
 
 export const FOLDER_COLOR_CLASSES: Record<FolderColor, { bg: string; fg: string; ring: string; hex: string }> = {
   indigo: {
-    bg: 'bg-[#3451B2]/12 dark:bg-[#7FA5F8]/14',
-    fg: 'text-[#3451B2] dark:text-[#7FA5F8]',
-    ring: 'border-[#3451B2]/25 dark:border-[#7FA5F8]/25',
-    hex: '#7FA5F8',
+    bg: 'bg-[#5B74E8]/14 dark:bg-[#8EA2FF]/16',
+    fg: 'text-[#5B74E8] dark:text-[#8EA2FF]',
+    ring: 'border-[#5B74E8]/28 dark:border-[#8EA2FF]/30',
+    hex: '#8EA2FF',
   },
   teal: {
-    bg: 'bg-[#158473]/12 dark:bg-[#4FD1B8]/14',
-    fg: 'text-[#158473] dark:text-[#4FD1B8]',
-    ring: 'border-[#158473]/25 dark:border-[#4FD1B8]/25',
-    hex: '#4FD1B8',
+    bg: 'bg-[#129178]/14 dark:bg-[#7EF0D4]/16',
+    fg: 'text-[#129178] dark:text-[#7EF0D4]',
+    ring: 'border-[#129178]/28 dark:border-[#7EF0D4]/30',
+    hex: '#7EF0D4',
   },
   amber: {
-    bg: 'bg-[#A9771E]/14 dark:bg-[#E6C17A]/15',
-    fg: 'text-[#A9771E] dark:text-[#E6C17A]',
-    ring: 'border-[#A9771E]/25 dark:border-[#E6C17A]/25',
-    hex: '#E6C17A',
+    bg: 'bg-[#C28A20]/14 dark:bg-[#F2C66D]/16',
+    fg: 'text-[#C28A20] dark:text-[#F2C66D]',
+    ring: 'border-[#C28A20]/28 dark:border-[#F2C66D]/30',
+    hex: '#F2C66D',
   },
   rose: {
-    bg: 'bg-rose-500/12 dark:bg-rose-400/14',
+    bg: 'bg-rose-500/12 dark:bg-rose-400/16',
     fg: 'text-rose-600 dark:text-rose-300',
-    ring: 'border-rose-500/25 dark:border-rose-400/25',
+    ring: 'border-rose-500/25 dark:border-rose-400/28',
     hex: '#FB7185',
   },
   slate: {
-    bg: 'bg-slate-500/12 dark:bg-slate-400/14',
+    bg: 'bg-slate-500/12 dark:bg-slate-400/16',
     fg: 'text-slate-600 dark:text-slate-300',
-    ring: 'border-slate-500/25 dark:border-slate-400/25',
-    hex: '#94A3B8',
+    ring: 'border-slate-500/25 dark:border-slate-400/28',
+    hex: '#94A3C4',
   },
   emerald: {
-    bg: 'bg-emerald-500/12 dark:bg-emerald-400/14',
+    bg: 'bg-emerald-500/12 dark:bg-emerald-400/16',
     fg: 'text-emerald-700 dark:text-emerald-300',
-    ring: 'border-emerald-500/25 dark:border-emerald-400/25',
+    ring: 'border-emerald-500/25 dark:border-emerald-400/28',
     hex: '#34D399',
   },
   violet: {
-    bg: 'bg-violet-500/12 dark:bg-violet-400/14',
+    bg: 'bg-violet-500/12 dark:bg-violet-400/16',
     fg: 'text-violet-700 dark:text-violet-300',
-    ring: 'border-violet-500/25 dark:border-violet-400/25',
+    ring: 'border-violet-500/25 dark:border-violet-400/28',
     hex: '#A78BFA',
   },
 };
@@ -78,12 +78,35 @@ export const FolderGlyph: React.FC<{
 }> = ({ color, icon, size = 'md' }) => {
   const palette = FOLDER_COLOR_CLASSES[color] || FOLDER_COLOR_CLASSES.indigo;
   const Icon = ICON_MAP[icon] || FolderIcon;
-  const boxClass = size === 'sm' ? 'w-8 h-8 rounded-lg' : size === 'lg' ? 'w-12 h-12 rounded-xl' : 'w-10 h-10 rounded-lg';
+  const boxClass =
+    size === 'sm' ? 'w-8 h-8 rounded-lg' : size === 'lg' ? 'w-12 h-12 rounded-xl' : 'w-11 h-11 rounded-xl';
   const iconClass = size === 'sm' ? 'w-4 h-4' : size === 'lg' ? 'w-6 h-6' : 'w-5 h-5';
 
   return (
-    <div className={`mj-folder-tilt ${boxClass} ${palette.bg} ${palette.fg} border ${palette.ring} flex items-center justify-center shrink-0`}>
-      <Icon className={iconClass} />
+    <div className="relative shrink-0" style={{ perspective: '240px' }}>
+      {/* Hinged flap tab */}
+      <span
+        aria-hidden="true"
+        className="mj-folder-flap absolute -top-1 left-1.5 right-3 h-2 rounded-t-[4px] border-t border-x"
+        style={{
+          backgroundColor: `${palette.hex}28`,
+          borderColor: `${palette.hex}55`,
+        }}
+      />
+      {/* Woven basket box body */}
+      <div
+        className={`relative ${boxClass} ${palette.bg} ${palette.fg} border ${palette.ring} flex items-center justify-center overflow-hidden transition-transform duration-300 group-hover:translate-y-[1px]`}
+      >
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 bottom-0 h-1/2 opacity-22"
+          style={{
+            backgroundImage:
+              `repeating-linear-gradient(45deg, ${palette.hex} 0 1px, transparent 1px 6px), repeating-linear-gradient(-45deg, ${palette.hex} 0 1px, transparent 1px 6px)`,
+          }}
+        />
+        <Icon className={`relative z-10 ${iconClass}`} />
+      </div>
     </div>
   );
 };

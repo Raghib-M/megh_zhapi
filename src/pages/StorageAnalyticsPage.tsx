@@ -90,10 +90,10 @@ type StudioTab = 'overview' | 'deep' | 'audit';
 type AuditTab = 'largest' | 'untagged' | 'duplicates' | 'empty_folders';
 
 function getHealthColor(score: number): string {
-  if (score >= 85) return '#4FD1B8';
-  if (score >= 65) return '#7FA5F8';
-  if (score >= 45) return '#E6C17A';
-  return '#E58A9E';
+  if (score >= 85) return '#7EF0D4';
+  if (score >= 65) return '#8EA2FF';
+  if (score >= 45) return '#F2C66D';
+  return '#FB7185';
 }
 
 export const StorageAnalyticsPage: React.FC<StorageAnalyticsPageProps> = ({
@@ -226,8 +226,8 @@ export const StorageAnalyticsPage: React.FC<StorageAnalyticsPageProps> = ({
       {/* Header row with calm segmented tab control */}
       <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
         <div className="space-y-1">
-          <h1 className="mj-font-display text-2xl sm:text-3xl leading-tight">
-            <AnimatedText mode="shimmer" text="ভল্ট বিশ্লেষণ স্টুডিও" />
+          <h1 className="mj-font-display text-3xl sm:text-4xl font-bold leading-tight">
+            <AnimatedText mode="shimmer" text="জায়গার হিসাব" />
           </h1>
           <p className="text-xs sm:text-sm text-[var(--mj-text-muted)]">
             {demoMode
@@ -418,8 +418,8 @@ export const StorageAnalyticsPage: React.FC<StorageAnalyticsPageProps> = ({
                 <AreaChart data={timelineData} margin={{ top: 10, right: 8, left: -18, bottom: 0 }}>
                   <defs>
                     <linearGradient id="mjStudioStream" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" stopColor="#4FD1B8" stopOpacity="0.45" />
-                      <stop offset="100%" stopColor="#4FD1B8" stopOpacity="0.02" />
+                      <stop offset="0%" stopColor="#7EF0D4" stopOpacity="0.45" />
+                      <stop offset="100%" stopColor="#7EF0D4" stopOpacity="0.02" />
                     </linearGradient>
                   </defs>
                   <CartesianGrid strokeDasharray="3 3" stroke="var(--mj-border)" opacity={0.35} />
@@ -452,10 +452,10 @@ export const StorageAnalyticsPage: React.FC<StorageAnalyticsPageProps> = ({
                   <Area
                     type="monotone"
                     dataKey="count"
-                    stroke="#4FD1B8"
+                    stroke="#7EF0D4"
                     strokeWidth={2.2}
                     fill="url(#mjStudioStream)"
-                    activeDot={{ r: 5, fill: '#4FD1B8', stroke: 'var(--mj-bg)', strokeWidth: 2 }}
+                    activeDot={{ r: 5, fill: '#7EF0D4', stroke: 'var(--mj-bg)', strokeWidth: 2 }}
                   />
                 </AreaChart>
               </ResponsiveContainer>
@@ -671,7 +671,7 @@ export const StorageAnalyticsPage: React.FC<StorageAnalyticsPageProps> = ({
                       </div>
                       <div className="h-1.5 w-full rounded-full bg-[var(--mj-bg)] overflow-hidden">
                         <div
-                          className="h-full rounded-full bg-gradient-to-r from-[#7FA5F8] to-[#4FD1B8] transition-all duration-500"
+                          className="h-full rounded-full bg-gradient-to-r from-[#8EA2FF] to-[#7EF0D4] transition-all duration-500"
                           style={{ width: `${pct}%` }}
                         />
                       </div>
