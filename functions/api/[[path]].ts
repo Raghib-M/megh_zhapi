@@ -142,12 +142,15 @@ export async function onRequest(context: PagesContext): Promise<Response> {
     return jsonResponse({ ok: true, service: 'meghjhanpi', runtime: 'cloudflare-pages' });
   }
 
+  const pinLockEnabled = env.PIN_LOCK_ENABLED === 'true';
+
   if (method === 'GET' && apiPath === '/config/public') {
     const missingB2Vars = b2 ? [] : getMissingB2Vars(env);
     return jsonResponse({
       defaultQuotaBytes: quotaBytes,
       aiSearchAvailable: aiAvailable,
-      authMode: 'pin',
+      authMode: pinLockEnabled ? 'pin' : 'open',
+      pinLockEnabled,
       storageBackend: b2 ? 'b2' : 'unconfigured',
       ...(missingB2Vars.length > 0 ? { missingB2Vars } : {}),
     });
@@ -170,6 +173,62 @@ export async function onRequest(context: PagesContext): Promise<Response> {
     // ============================================================
     // Authentication Routes
     // ============================================================
+    if (method === 'POST' && apiPath === '/auth/auto-session') {
+      if (pinLockEnabled) {
+        return jsonResponse({ error: 'পিন লক চালু আছে। অনুগ্রহ করে সিকিউরিটি পিন দিয়ে প্রবেশ করুন।' }, 403);
+      }
+
+      const body = await readJsonBody<{
+        deviceLabel?: unknown;
+        deviceType?: unknown;
+        browser?: unknown;
+        os?: unknown;
+        deviceId?: unknown;
+      }>(request);
+
+      const db = await loadVaultDb(b2, quotaBytes);
+      const nowMs = Date.now();
+      const nowIso = new Date().toISOString();
+      const safeDevId =
+        typeof body?.deviceId === 'string' && sanitizeId(body.deviceId) ? body.deviceId : generateId('dev');
+      const devType: 'desktop' | 'mobile' | 'tablet' =
+        body?.deviceType === 'mobile' || body?.deviceType === 'tablet' ? body.deviceType : 'desktop';
+      const existingDev = db.devices.find((d) => d.id === safeDevId);
+      if (existingDev) {
+        existingDev.deviceLabel = String(body?.deviceLabel || existingDev.deviceLabel).slice(0, 120);
+        existingDev.browser = String(body?.browser || existingDev.browser).slice(0, 80);
+        existingDev.os = String(body?.os || existingDev.os).slice(0, 80);
+        existingDev.revoked = false;
+        existingDev.lastSeenAt = nowIso;
+      } else {
+        db.devices.unshift({
+          id: safeDevId,
+          ownerId: 'owner',
+          deviceLabel: String(body?.deviceLabel || 'ব্যক্তিগত ডিভাইস').slice(0, 120),
+          deviceType: devType,
+          browser: String(body?.browser || 'Browser').slice(0, 80),
+          os: String(body?.os || 'OS').slice(0, 80),
+          revoked: false,
+          lastSeenAt: nowIso,
+          createdAt: nowIso,
+        });
+        if (db.devices.length > 30) db.devices = db.devices.slice(0, 30);
+      }
+      await saveVaultDb(b2, db);
+
+      const expiresAt = nowMs + SESSION_TTL_MS;
+      const token = await signTokenWeb(
+        { sub: 'owner', devId: safeDevId, exp: expiresAt, nonce: randomHex(12) },
+        signingSecret
+      );
+      return jsonResponse({
+        token,
+        displayName: db.preferences.ownerDisplayName || 'মালিক',
+        deviceId: safeDevId,
+        expiresAt,
+      });
+    }
+
     if (method === 'POST' && apiPath === '/auth/pin-login') {
       const body = await readJsonBody<{
         pin?: unknown;

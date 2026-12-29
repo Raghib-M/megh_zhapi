@@ -39,6 +39,7 @@ interface SettingsPageProps {
   onUpdateDisplayName: (name: string) => Promise<void>;
   onUpdateAiConsent: (consent: boolean) => Promise<void>;
   onUpdateAutoLock: (minutes: AutoLockMinutes) => Promise<void>;
+  pinLockEnabled?: boolean;
   onChangePin: (currentPin: string, newPin: string) => Promise<void>;
   onLockVault: () => Promise<void>;
 }
@@ -178,6 +179,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   onUpdateDisplayName,
   onUpdateAiConsent,
   onUpdateAutoLock,
+  pinLockEnabled = true,
   onChangePin,
   onLockVault,
 }) => {
@@ -274,10 +276,22 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
 
       {/* Change Security PIN */}
       <section className="rounded-[24px] border border-[var(--mj-border)] bg-[var(--mj-surface)] p-5 sm:p-6 space-y-4">
-        <div className="flex items-center gap-2 text-sm font-semibold">
-          <KeyRound className="w-4 h-4 text-[var(--mj-primary)]" />
-          <h2>সিকিউরিটি পিন পরিবর্তন</h2>
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-sm font-semibold">
+            <KeyRound className="w-4 h-4 text-[var(--mj-primary)]" />
+            <h2>সিকিউরিটি পিন পরিবর্তন</h2>
+          </div>
+          {!pinLockEnabled && (
+            <span className="text-xs text-[var(--mj-accent)]">সাময়িকভাবে বন্ধ</span>
+          )}
         </div>
+        {!pinLockEnabled && (
+          <p className="text-xs text-[var(--mj-text-muted)] leading-relaxed">
+            পরীক্ষার জন্য পিন লক সাময়িকভাবে বন্ধ রাখা হয়েছে। পরে সার্ভারে{' '}
+            <code className="font-mono text-[11px] text-[var(--mj-text)]">PIN_LOCK_ENABLED=true</code>{' '}
+            দিলেই পিন পর্দা আবার চালু হবে।
+          </p>
+        )}
         <form onSubmit={(e) => void handleChangePinSubmit(e)} className="space-y-3">
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div className="space-y-1">
@@ -647,17 +661,19 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
         </div>
       </section>
 
-      {/* Lock Vault */}
-      <div className="pt-2">
-        <button
-          type="button"
-          onClick={() => void onLockVault()}
-          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg border border-[var(--mj-danger)]/40 text-[var(--mj-danger)] text-sm font-medium hover:bg-[var(--mj-danger)]/10 transition cursor-pointer"
-        >
-          <Lock className="w-4 h-4" />
-          <span>ভল্ট লক করুন</span>
-        </button>
-      </div>
+      {/* Lock Vault (shown only when PIN lock is enabled) */}
+      {pinLockEnabled && (
+        <div className="pt-2">
+          <button
+            type="button"
+            onClick={() => void onLockVault()}
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg border border-[var(--mj-danger)]/40 text-[var(--mj-danger)] text-sm font-medium hover:bg-[var(--mj-danger)]/10 transition cursor-pointer"
+          >
+            <Lock className="w-4 h-4" />
+            <span>ভল্ট লক করুন</span>
+          </button>
+        </div>
+      )}
     </div>
   );
 };

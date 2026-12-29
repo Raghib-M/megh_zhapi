@@ -205,9 +205,35 @@ export async function fetchPublicConfig(): Promise<{
   defaultQuotaBytes: number;
   aiSearchAvailable: boolean;
   authMode: string;
+  pinLockEnabled?: boolean;
   storageBackend?: 'b2' | 'local' | 'unconfigured';
 }> {
   return apiJson('/api/config/public');
+}
+
+export async function openAutoSession(): Promise<AuthSession> {
+  const meta = detectDeviceMeta();
+  const deviceId = getLocalDeviceId();
+  const data = await apiJson<{
+    token: string;
+    displayName: string;
+    deviceId: string;
+    expiresAt: number;
+  }>('/api/auth/auto-session', {
+    method: 'POST',
+    body: {
+      deviceId,
+      deviceLabel: meta.deviceLabel,
+      deviceType: meta.deviceType,
+      browser: meta.browser,
+      os: meta.os,
+    },
+  });
+  return {
+    token: data.token,
+    displayName: data.displayName,
+    expiresAt: data.expiresAt,
+  };
 }
 
 export async function pinLogin(pin: string): Promise<AuthSession> {
