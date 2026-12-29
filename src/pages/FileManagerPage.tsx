@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   Check,
@@ -12,9 +13,11 @@ import {
   FolderPlus,
   Grid,
   Home,
+  Info,
   LayoutDashboard,
   List,
   MoreVertical,
+  Play,
   RotateCcw,
   Search,
   Sparkles,
@@ -36,6 +39,7 @@ import {
   CATEGORY_LABELS_BN,
   formatBytesBn,
   formatDateBn,
+  formatDateTimeBn,
   formatNumberBn,
 } from '../utils/formatBn';
 import { getFolderBreadcrumbs, isSafeDownloadUrl } from '../utils/fileHelpers';
@@ -137,6 +141,7 @@ export const FileManagerPage: React.FC<FileManagerPageProps> = ({
 
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
   const [sheetFile, setSheetFile] = useState<FileItem | null>(null);
+  const [detailsFileId, setDetailsFileId] = useState<string | null>(null);
   const [renameTarget, setRenameTarget] = useState<FileItem | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
   const [moveTargets, setMoveTargets] = useState<string[] | null>(null);
@@ -148,6 +153,22 @@ export const FileManagerPage: React.FC<FileManagerPageProps> = ({
   const activeFiles = useMemo(() => files.filter((f) => !f.trashed), [files]);
 
   const topTags = useMemo(() => extractTopTags(activeFiles, 10), [activeFiles]);
+  const detailsFile = useMemo(
+    () => (detailsFileId ? activeFiles.find((f) => f.id === detailsFileId) || null : null),
+    [activeFiles, detailsFileId]
+  );
+
+  const getThumbSrc = (file: FileItem): string | null => {
+    if (file.thumbDataUrl) return file.thumbDataUrl;
+    if (
+      file.category === 'image' &&
+      file.extension.toLowerCase() !== 'svg' &&
+      isSafeDownloadUrl(file.downloadUrl)
+    ) {
+      return file.downloadUrl || null;
+    }
+    return null;
+  };
 
   const breadcrumbs = useMemo(
     () => (mode === 'files' && currentFolderId ? getFolderBreadcrumbs(currentFolderId, activeFolders) : []),
@@ -312,7 +333,7 @@ export const FileManagerPage: React.FC<FileManagerPageProps> = ({
   const renderContextMenu = (file: FileItem) => (
     <div
       onClick={(e) => e.stopPropagation()}
-      className="mj-menu-pop absolute right-0 bottom-10 z-30 w-48 rounded-2xl border border-[var(--mj-border)] bg-[var(--mj-sidebar)]/96 backdrop-blur-xl shadow-[0_24px_56px_-16px_rgba(0,0,0,0.6)] p-1.5 text-xs space-y-0.5"
+      className="mj-menu-pop absolute right-0 bottom-10 z-30 w-48 rounded-[18px] border border-[var(--mj-border)] bg-[var(--mj-sidebar)]/96 backdrop-blur-xl shadow-[0_24px_56px_-16px_rgba(0,0,0,0.6)] p-1.5 text-xs space-y-0.5"
     >
       <button
         type="button"
@@ -320,10 +341,21 @@ export const FileManagerPage: React.FC<FileManagerPageProps> = ({
           setOpenMenuId(null);
           onPreviewFile(file, visibleFiles);
         }}
-        className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl hover:bg-[var(--mj-elevated)] cursor-pointer"
+        className="w-full flex items-center gap-2.5 px-3 py-2 rounded-[10px] hover:bg-[var(--mj-elevated)] cursor-pointer"
       >
         <Eye className="w-3.5 h-3.5 text-[var(--mj-primary)]" />
         <span>প্রিভিউ দেখুন</span>
+      </button>
+      <button
+        type="button"
+        onClick={() => {
+          setOpenMenuId(null);
+          setDetailsFileId(file.id);
+        }}
+        className="w-full flex items-center gap-2.5 px-3 py-2 rounded-[10px] hover:bg-[var(--mj-elevated)] cursor-pointer"
+      >
+        <Info className="w-3.5 h-3.5 text-[var(--mj-accent)]" />
+        <span>তথ্য দেখুন</span>
       </button>
       <button
         type="button"
@@ -478,7 +510,7 @@ export const FileManagerPage: React.FC<FileManagerPageProps> = ({
             <button
               type="button"
               onClick={onNewTextFile}
-              className="min-h-[42px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border border-[var(--mj-border)] bg-[var(--mj-surface)] text-xs sm:text-sm hover:border-[var(--mj-accent)]/55 transition cursor-pointer whitespace-nowrap"
+              className="min-h-[42px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[10px] border border-[var(--mj-border)] bg-[var(--mj-surface)] text-xs sm:text-sm hover:border-[var(--mj-accent)]/55 transition cursor-pointer whitespace-nowrap"
             >
               <FilePlus2 className="w-4 h-4 text-[var(--mj-accent)]" />
               <span>টেক্সট ফাইল</span>
@@ -487,7 +519,7 @@ export const FileManagerPage: React.FC<FileManagerPageProps> = ({
           <button
             type="button"
             onClick={onNewFolder}
-            className="min-h-[42px] inline-flex items-center gap-1.5 px-4 py-2 rounded-full border border-[var(--mj-border)] bg-[var(--mj-surface)] text-xs sm:text-sm hover:border-[var(--mj-secondary)]/55 transition cursor-pointer whitespace-nowrap"
+            className="min-h-[42px] inline-flex items-center gap-1.5 px-4 py-2 rounded-[10px] border border-[var(--mj-border)] bg-[var(--mj-surface)] text-xs sm:text-sm hover:border-[var(--mj-secondary)]/55 transition cursor-pointer whitespace-nowrap"
           >
             <FolderPlus className="w-4 h-4 text-[var(--mj-secondary)]" />
             <span>নতুন খোপ</span>
@@ -496,7 +528,7 @@ export const FileManagerPage: React.FC<FileManagerPageProps> = ({
             <button
               type="button"
               onClick={onTriggerFilePicker}
-              className="min-h-[42px] inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[var(--mj-primary)] text-[var(--mj-primary-fg)] text-xs sm:text-sm font-semibold hover:bg-[var(--mj-primary-hover)] transition cursor-pointer whitespace-nowrap"
+              className="min-h-[42px] inline-flex items-center gap-1.5 px-4 py-2 rounded-[10px] border border-[var(--mj-primary)]/45 bg-[var(--mj-primary)]/10 text-[var(--mj-primary)] text-xs sm:text-sm font-medium hover:bg-[var(--mj-primary)]/18 transition cursor-pointer whitespace-nowrap"
             >
               <Upload className="w-4 h-4" />
               <span>ফাইল যোগ করুন</span>
@@ -505,8 +537,8 @@ export const FileManagerPage: React.FC<FileManagerPageProps> = ({
         </div>
       </div>
 
-      {/* Sticky Glass Toolbar Pill */}
-      <div className="sticky top-[74px] z-20 rounded-[22px] border border-[var(--mj-border)] bg-[var(--mj-sidebar)]/84 backdrop-blur-xl p-2.5 sm:p-3 space-y-2.5 shadow-[0_14px_34px_-22px_rgba(7,11,20,0.5)]">
+      {/* Sticky Glass Toolbar */}
+      <div className="sticky top-[74px] z-20 rounded-[18px] border border-[var(--mj-border)] bg-[var(--mj-sidebar)]/88 backdrop-blur-xl p-2.5 sm:p-3 space-y-2.5 shadow-[0_14px_34px_-22px_rgba(7,11,20,0.5)]">
         <div className="flex flex-col lg:flex-row lg:items-center gap-2.5">
           <div className="relative flex-1">
             <Search className="w-4 h-4 text-[var(--mj-text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2" />
@@ -516,7 +548,7 @@ export const FileManagerPage: React.FC<FileManagerPageProps> = ({
               onChange={(e) => setSearchText(e.target.value)}
               placeholder="খুঁজুন… (যেমন: PDF, প্রিয় ছবি, বড়)"
               aria-label="তালিকায় খুঁজুন"
-              className="w-full min-h-[40px] pl-10 pr-3 py-2 rounded-full border border-[var(--mj-border)] bg-[var(--mj-surface)]/80 text-sm outline-none focus:border-[var(--mj-primary)] transition"
+              className="w-full min-h-[40px] pl-10 pr-3 py-2 rounded-[10px] border border-[var(--mj-border)] bg-[var(--mj-surface)]/85 text-sm outline-none focus:border-[var(--mj-primary)] transition"
             />
           </div>
 
@@ -530,7 +562,7 @@ export const FileManagerPage: React.FC<FileManagerPageProps> = ({
                   setSortField(field);
                   setSortDirection(dir);
                 }}
-                className="min-h-[40px] rounded-full border border-[var(--mj-border)] bg-[var(--mj-surface)]/85 px-3.5 py-2 text-xs outline-none focus:border-[var(--mj-primary)] cursor-pointer"
+                className="min-h-[40px] rounded-[10px] border border-[var(--mj-border)] bg-[var(--mj-surface)]/85 px-3.5 py-2 text-xs outline-none focus:border-[var(--mj-primary)] cursor-pointer"
               >
                 <option value="createdAt:desc">নতুন আগে</option>
                 <option value="createdAt:asc">পুরনো আগে</option>
@@ -544,7 +576,7 @@ export const FileManagerPage: React.FC<FileManagerPageProps> = ({
               <div
                 role="group"
                 aria-label="দেখার ধরন"
-                className="inline-flex items-center p-1 rounded-full border border-[var(--mj-border)] bg-[var(--mj-surface)]/80"
+                className="inline-flex items-center p-1 rounded-[10px] border border-[var(--mj-border)] bg-[var(--mj-surface)]/80"
               >
                 {([
                   { id: 'grid', label: 'গ্রিড ভিউ', Icon: Grid },
@@ -559,7 +591,7 @@ export const FileManagerPage: React.FC<FileManagerPageProps> = ({
                       onClick={() => onChangeViewMode(id)}
                       aria-label={label}
                       title={label}
-                      className={`relative min-h-[34px] min-w-[34px] flex items-center justify-center rounded-full transition cursor-pointer ${
+                      className={`relative min-h-[34px] min-w-[34px] flex items-center justify-center rounded-[8px] transition cursor-pointer ${
                         active ? 'text-[var(--mj-primary)]' : 'text-[var(--mj-text-muted)] hover:text-[var(--mj-text)]'
                       }`}
                     >
@@ -567,7 +599,7 @@ export const FileManagerPage: React.FC<FileManagerPageProps> = ({
                         <motion.span
                           layoutId="mj-view-pill"
                           transition={{ type: 'spring', stiffness: 460, damping: 32 }}
-                          className="absolute inset-0 rounded-full bg-[var(--mj-primary)]/18 border border-[var(--mj-primary)]/30"
+                          className="absolute inset-0 rounded-[8px] bg-[var(--mj-primary)]/18 border border-[var(--mj-primary)]/30"
                         />
                       )}
                       <Icon className="relative z-10 w-4 h-4" />
@@ -590,7 +622,7 @@ export const FileManagerPage: React.FC<FileManagerPageProps> = ({
                     key={item.value}
                     type="button"
                     onClick={() => setCategoryFilter(item.value)}
-                    className={`min-h-[32px] px-3 rounded-full text-xs transition cursor-pointer whitespace-nowrap shrink-0 border ${
+                    className={`min-h-[32px] px-3 rounded-[10px] text-xs transition cursor-pointer whitespace-nowrap shrink-0 border ${
                       active
                         ? 'bg-[var(--mj-primary)]/18 border-[var(--mj-primary)]/40 text-[var(--mj-primary)] font-semibold'
                         : 'border-transparent text-[var(--mj-text-muted)] hover:text-[var(--mj-text)] hover:bg-[var(--mj-elevated)]/60'
@@ -610,7 +642,7 @@ export const FileManagerPage: React.FC<FileManagerPageProps> = ({
                     key={lens.value}
                     type="button"
                     onClick={() => setSmartLens(active ? 'all' : lens.value)}
-                    className={`min-h-[32px] px-3 rounded-full text-xs transition cursor-pointer whitespace-nowrap shrink-0 border ${
+                    className={`min-h-[32px] px-3 rounded-[10px] text-xs transition cursor-pointer whitespace-nowrap shrink-0 border ${
                       active
                         ? 'bg-[var(--mj-secondary)]/16 border-[var(--mj-secondary)]/40 text-[var(--mj-secondary)] font-semibold'
                         : 'border-transparent text-[var(--mj-text-muted)] hover:text-[var(--mj-text)] hover:bg-[var(--mj-elevated)]/60'
@@ -687,24 +719,25 @@ export const FileManagerPage: React.FC<FileManagerPageProps> = ({
                     setDragOverFolderId((prev) => (prev === folder.id ? null : prev));
                   }}
                   onDrop={(e) => void handleFolderDrop(e, folder.id)}
-                  className={`group mj-stagger-item relative flex flex-col justify-between gap-3 p-4 rounded-[22px] border overflow-hidden transition ${
+                  className={`group mj-stagger-item relative flex flex-col justify-between gap-3 rounded-[18px] border overflow-hidden transition ${
                     isDropTarget
                       ? 'border-[var(--mj-secondary)] bg-[var(--mj-secondary)]/12 ring-2 ring-[var(--mj-secondary)]/35 scale-[1.02]'
                       : 'border-[var(--mj-border)] bg-[var(--mj-surface)] hover:border-[var(--mj-primary)]/48'
                   }`}
                   style={{ '--mj-delay': `${getStaggerDelayMs(idx, 36, 260)}ms` } as React.CSSProperties}
                 >
-                  {/* Color tab stripe on top */}
-                  <span
-                    aria-hidden="true"
-                    className="absolute top-0 left-5 right-5 h-[3px] rounded-b-full opacity-80"
-                    style={{ backgroundColor: palette.hex }}
-                  />
+                  {/* Tactile woven band on top */}
+                  <div className="h-2.5 w-full mj-weave-strip relative" aria-hidden="true">
+                    <span
+                      className="absolute inset-0 opacity-35"
+                      style={{ backgroundColor: palette.hex }}
+                    />
+                  </div>
 
                   <button
                     type="button"
                     onClick={() => onSelectFolder(folder.id)}
-                    className="flex items-start gap-3.5 min-w-0 w-full text-left cursor-pointer pt-1"
+                    className="flex items-start gap-3.5 min-w-0 w-full text-left cursor-pointer px-4 pt-1"
                   >
                     <FolderGlyph color={folder.color} icon={folder.icon} size="md" />
                     <div className="min-w-0 flex-1 space-y-0.5">
@@ -720,19 +753,19 @@ export const FileManagerPage: React.FC<FileManagerPageProps> = ({
                     </div>
                   </button>
 
-                  <div className="flex items-center justify-end gap-0.5 pt-2 border-t border-[var(--mj-border)]/45">
+                  <div className="flex items-center justify-end gap-0.5 px-4 py-2 border-t border-[var(--mj-border)]/45">
                     <LivelyStarButton
                       starred={folder.starred}
                       size="sm"
                       label={folder.starred ? `${folder.name} প্রিয় থেকে সরান` : `${folder.name} প্রিয় করুন`}
                       onToggle={() => onToggleFolderStar(folder)}
-                      className="p-1.5 rounded-lg hover:bg-[var(--mj-elevated)]"
+                      className="p-1.5 rounded-[10px] hover:bg-[var(--mj-elevated)]"
                     />
                     <button
                       type="button"
                       onClick={() => onEditFolder(folder)}
                       aria-label={`${folder.name} সম্পাদনা করুন`}
-                      className="p-1.5 rounded-lg hover:bg-[var(--mj-elevated)] text-[var(--mj-text-muted)] hover:text-[var(--mj-text)] cursor-pointer"
+                      className="p-1.5 rounded-[10px] hover:bg-[var(--mj-elevated)] text-[var(--mj-text-muted)] hover:text-[var(--mj-text)] cursor-pointer"
                     >
                       <Edit3 className="w-3.5 h-3.5" />
                     </button>
@@ -740,7 +773,7 @@ export const FileManagerPage: React.FC<FileManagerPageProps> = ({
                       type="button"
                       onClick={() => void onTrashFolder(folder)}
                       aria-label={`${folder.name} ফেলে রাখুন`}
-                      className="p-1.5 rounded-lg hover:bg-[var(--mj-elevated)] text-[var(--mj-text-muted)] hover:text-[var(--mj-danger)] cursor-pointer"
+                      className="p-1.5 rounded-[10px] hover:bg-[var(--mj-elevated)] text-[var(--mj-text-muted)] hover:text-[var(--mj-danger)] cursor-pointer"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
@@ -825,10 +858,11 @@ export const FileManagerPage: React.FC<FileManagerPageProps> = ({
             >
               {visibleFiles.map((file, idx) => {
                 const isSelected = selectedIds.has(file.id);
-                const showThumb =
-                  file.category === 'image' &&
-                  file.extension.toLowerCase() !== 'svg' &&
-                  isSafeDownloadUrl(file.downloadUrl);
+                const thumbSrc = getThumbSrc(file);
+                const showThumb = Boolean(thumbSrc);
+                const isVideoThumb = showThumb && file.category === 'video';
+                const isPdfThumb =
+                  showThumb && (file.extension.toLowerCase() === 'pdf' || file.mimeType === 'application/pdf');
 
                 return (
                   <motion.div
@@ -845,7 +879,7 @@ export const FileManagerPage: React.FC<FileManagerPageProps> = ({
                         dt.effectAllowed = 'move';
                       }
                     }}
-                    className={`group mj-tilt-shine mj-stagger-item relative rounded-[20px] border bg-[var(--mj-surface)] transition-transform duration-200 ease-out will-change-transform ${
+                    className={`group mj-tilt-shine mj-stagger-item relative rounded-[18px] border bg-[var(--mj-surface)] transition-transform duration-200 ease-out will-change-transform ${
                       showThumb ? 'p-2.5 pb-3' : 'overflow-hidden'
                     } ${
                       isSelected
@@ -858,17 +892,35 @@ export const FileManagerPage: React.FC<FileManagerPageProps> = ({
                       type="button"
                       onClick={() => onPreviewFile(file, visibleFiles)}
                       className={`w-full aspect-[4/3] bg-gradient-to-br ${MOSAIC_SURFACE_GRADIENTS[file.category]} flex items-center justify-center overflow-hidden cursor-pointer relative ${
-                        showThumb ? 'rounded-[13px]' : ''
+                        showThumb ? 'rounded-[10px]' : ''
                       }`}
                     >
-                      {showThumb ? (
-                        <img
-                          src={file.downloadUrl}
-                          alt={file.name}
-                          loading="lazy"
-                          referrerPolicy="no-referrer"
-                          className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
-                        />
+                      {showThumb && thumbSrc ? (
+                        <>
+                          <img
+                            src={thumbSrc}
+                            alt={file.name}
+                            loading="lazy"
+                            referrerPolicy="no-referrer"
+                            className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
+                          />
+                          {isVideoThumb && (
+                            <span
+                              aria-hidden="true"
+                              className="absolute bottom-2 left-2 w-7 h-7 rounded-[10px] bg-black/65 text-white flex items-center justify-center backdrop-blur-sm"
+                            >
+                              <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
+                            </span>
+                          )}
+                          {isPdfThumb && (
+                            <span
+                              aria-hidden="true"
+                              className="absolute bottom-2 left-2 px-1.5 py-0.5 rounded-[6px] bg-black/70 text-[10px] font-mono text-white tracking-wider"
+                            >
+                              PDF
+                            </span>
+                          )}
+                        </>
                       ) : (
                         <div className="flex flex-col items-center gap-2 transition-transform duration-300 group-hover:scale-105">
                           <FileTypeIcon category={file.category} extension={file.extension} size="lg" />
@@ -917,16 +969,27 @@ export const FileManagerPage: React.FC<FileManagerPageProps> = ({
                         <div className="text-[11px] text-[var(--mj-text-muted)] tabular-nums truncate">
                           {formatBytesBn(file.size)}
                           <span className="mx-1.5" aria-hidden="true">·</span>
-                          {formatDateBn(file.createdAt)}
+                          {formatDateBn(file.capturedAt || file.createdAt)}
                         </div>
                       </button>
 
-                      <div className="relative shrink-0">
+                      <div className="relative flex items-center gap-0.5 shrink-0">
+                        <button
+                          type="button"
+                          aria-label={`${file.name} তথ্য দেখুন`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setDetailsFileId(file.id);
+                          }}
+                          className="min-h-[32px] min-w-[32px] hidden sm:flex items-center justify-center rounded-[10px] hover:bg-[var(--mj-elevated)] text-[var(--mj-text-muted)] hover:text-[var(--mj-accent)] opacity-0 group-hover:opacity-100 focus:opacity-100 transition cursor-pointer"
+                        >
+                          <Info className="w-3.5 h-3.5" />
+                        </button>
                         <button
                           type="button"
                           aria-label={`${file.name} মেনু`}
                           onClick={(e) => openFileMenu(e, file)}
-                          className="min-h-[34px] min-w-[34px] flex items-center justify-center rounded-xl hover:bg-[var(--mj-elevated)] text-[var(--mj-text-muted)] cursor-pointer"
+                          className="min-h-[34px] min-w-[34px] flex items-center justify-center rounded-[10px] hover:bg-[var(--mj-elevated)] text-[var(--mj-text-muted)] cursor-pointer"
                         >
                           <MoreVertical className="w-4 h-4" />
                         </button>
@@ -942,10 +1005,8 @@ export const FileManagerPage: React.FC<FileManagerPageProps> = ({
             <div className="mj-mosaic-grid">
               {visibleFiles.map((file, idx) => {
                 const isSelected = selectedIds.has(file.id);
-                const showThumb =
-                  file.category === 'image' &&
-                  file.extension.toLowerCase() !== 'svg' &&
-                  isSafeDownloadUrl(file.downloadUrl);
+                const thumbSrc = getThumbSrc(file);
+                const showThumb = Boolean(thumbSrc);
 
                 return (
                   <div
@@ -956,7 +1017,7 @@ export const FileManagerPage: React.FC<FileManagerPageProps> = ({
                       e.dataTransfer.setData('application/x-meghjhanpi-file', file.id);
                       e.dataTransfer.effectAllowed = 'move';
                     }}
-                    className={`group mj-mosaic-item mj-stagger-item relative rounded-[20px] border overflow-hidden bg-[var(--mj-surface)] ${
+                    className={`group mj-mosaic-item mj-stagger-item relative rounded-[18px] border overflow-hidden bg-[var(--mj-surface)] ${
                       isSelected
                         ? 'border-[var(--mj-primary)] ring-2 ring-[var(--mj-primary)]/35'
                         : 'border-[var(--mj-border)] hover:border-[var(--mj-primary)]/48'
@@ -968,10 +1029,10 @@ export const FileManagerPage: React.FC<FileManagerPageProps> = ({
                       onClick={() => onPreviewFile(file, visibleFiles)}
                       className="w-full text-left cursor-pointer block"
                     >
-                      {showThumb ? (
+                      {showThumb && thumbSrc ? (
                         <div className="relative overflow-hidden bg-[var(--mj-panel)]">
                           <img
-                            src={file.downloadUrl}
+                            src={thumbSrc}
                             alt={file.name}
                             loading="lazy"
                             referrerPolicy="no-referrer"
@@ -982,7 +1043,7 @@ export const FileManagerPage: React.FC<FileManagerPageProps> = ({
                             <div className="text-[11px] text-[var(--mj-text-muted)] tabular-nums">
                               {formatBytesBn(file.size)}
                               <span className="mx-1.5" aria-hidden="true">·</span>
-                              {formatDateBn(file.createdAt)}
+                              {formatDateBn(file.capturedAt || file.createdAt)}
                             </div>
                           </div>
                         </div>
@@ -1129,7 +1190,20 @@ export const FileManagerPage: React.FC<FileManagerPageProps> = ({
                             onClick={() => onPreviewFile(file, visibleFiles)}
                             className="flex items-center gap-3 text-left max-w-[340px] cursor-pointer"
                           >
-                            <FileTypeIcon category={file.category} extension={file.extension} size="sm" />
+                            {(() => {
+                              const thumbSrc = getThumbSrc(file);
+                              return thumbSrc ? (
+                                <img
+                                  src={thumbSrc}
+                                  alt=""
+                                  loading="lazy"
+                                  referrerPolicy="no-referrer"
+                                  className="w-9 h-9 rounded-[10px] object-cover border border-[var(--mj-border)] shrink-0 bg-[var(--mj-panel)]"
+                                />
+                              ) : (
+                                <FileTypeIcon category={file.category} extension={file.extension} size="sm" />
+                              );
+                            })()}
                             <div className="min-w-0">
                               <div className="font-medium truncate">{file.name}</div>
                               {file.tags.length > 0 && (
@@ -1147,15 +1221,23 @@ export const FileManagerPage: React.FC<FileManagerPageProps> = ({
                           {formatBytesBn(file.size)}
                         </td>
                         <td className="px-3 py-2.5 text-xs tabular-nums text-[var(--mj-text-muted)]">
-                          {formatDateBn(file.createdAt)}
+                          {formatDateBn(file.capturedAt || file.createdAt)}
                         </td>
                         <td className="px-3.5 py-2.5">
                           <div className="flex items-center justify-end gap-1">
                             <button
                               type="button"
+                              onClick={() => setDetailsFileId(file.id)}
+                              aria-label={`${file.name} তথ্য দেখুন`}
+                              className="p-1.5 rounded-[10px] hover:bg-[var(--mj-surface)] text-[var(--mj-text-muted)] hover:text-[var(--mj-accent)] cursor-pointer"
+                            >
+                              <Info className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
                               onClick={() => void onToggleFileStar(file)}
                               aria-label={file.starred ? `${file.name} প্রিয় থেকে সরান` : `${file.name} প্রিয় করুন`}
-                              className="p-1.5 rounded-lg hover:bg-[var(--mj-surface)] text-[var(--mj-text-muted)] cursor-pointer"
+                              className="p-1.5 rounded-[10px] hover:bg-[var(--mj-surface)] text-[var(--mj-text-muted)] cursor-pointer"
                             >
                               <Star className={`w-3.5 h-3.5 ${file.starred ? 'fill-[var(--mj-accent)] text-[var(--mj-accent)]' : ''}`} />
                             </button>
@@ -1206,7 +1288,7 @@ export const FileManagerPage: React.FC<FileManagerPageProps> = ({
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 20, scale: 0.96 }}
             transition={{ type: 'spring', stiffness: 420, damping: 32 }}
-            className="fixed bottom-24 md:bottom-6 left-1/2 -translate-x-1/2 z-40 w-[calc(100vw-1.5rem)] max-w-2xl flex items-center justify-between gap-2 sm:gap-3 flex-wrap px-4 py-2.5 rounded-2xl border border-[var(--mj-primary)]/40 bg-[var(--mj-sidebar)]/92 backdrop-blur-xl shadow-[0_22px_60px_-16px_rgba(0,0,0,0.65)] text-xs sm:text-sm"
+            className="fixed bottom-24 md:bottom-6 left-1/2 -translate-x-1/2 z-40 w-[calc(100vw-1.5rem)] max-w-2xl flex items-center justify-between gap-2 sm:gap-3 flex-wrap px-4 py-2.5 rounded-[18px] border border-[var(--mj-primary)]/40 bg-[var(--mj-sidebar)]/94 backdrop-blur-xl shadow-[0_22px_60px_-16px_rgba(0,0,0,0.65)] text-xs sm:text-sm"
           >
             <div className="flex items-center gap-2.5">
               <span className="font-semibold tabular-nums text-[var(--mj-text)]">
@@ -1224,7 +1306,7 @@ export const FileManagerPage: React.FC<FileManagerPageProps> = ({
               <button
                 type="button"
                 onClick={() => void handleBulkDownload()}
-                className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[var(--mj-border)] bg-[var(--mj-surface)] text-xs hover:border-[var(--mj-secondary)] cursor-pointer"
+                className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[10px] border border-[var(--mj-border)] bg-[var(--mj-surface)] text-xs hover:border-[var(--mj-secondary)] cursor-pointer"
               >
                 <Download className="w-3.5 h-3.5 text-[var(--mj-secondary)]" />
                 <span>নামিয়ে নিন</span>
@@ -1235,7 +1317,7 @@ export const FileManagerPage: React.FC<FileManagerPageProps> = ({
                   setMoveTargets(Array.from(selectedIds));
                   setMoveDestFolder(currentFolderId);
                 }}
-                className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[var(--mj-border)] bg-[var(--mj-surface)] text-xs hover:border-[var(--mj-primary)] cursor-pointer"
+                className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[10px] border border-[var(--mj-border)] bg-[var(--mj-surface)] text-xs hover:border-[var(--mj-primary)] cursor-pointer"
               >
                 <FolderInput className="w-3.5 h-3.5 text-[var(--mj-primary)]" />
                 <span>সরান</span>
@@ -1243,7 +1325,7 @@ export const FileManagerPage: React.FC<FileManagerPageProps> = ({
               <button
                 type="button"
                 onClick={() => void handleBulkStar()}
-                className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[var(--mj-border)] bg-[var(--mj-surface)] text-xs hover:border-[var(--mj-accent)] cursor-pointer"
+                className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[10px] border border-[var(--mj-border)] bg-[var(--mj-surface)] text-xs hover:border-[var(--mj-accent)] cursor-pointer"
               >
                 <Star className="w-3.5 h-3.5 text-[var(--mj-accent)]" />
                 <span>প্রিয় করুন</span>
@@ -1254,7 +1336,7 @@ export const FileManagerPage: React.FC<FileManagerPageProps> = ({
                   await onTrashFiles(Array.from(selectedIds));
                   setSelectedIds(new Set());
                 }}
-                className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[var(--mj-danger)]/40 bg-[var(--mj-danger)]/12 text-[var(--mj-danger)] text-xs cursor-pointer"
+                className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[10px] border border-[var(--mj-danger)]/40 bg-[var(--mj-danger)]/12 text-[var(--mj-danger)] text-xs cursor-pointer"
               >
                 <Trash2 className="w-3.5 h-3.5" />
                 <span>ফেলে দিন</span>
@@ -1301,6 +1383,7 @@ export const FileManagerPage: React.FC<FileManagerPageProps> = ({
               </div>
               {[
                 { label: 'প্রিভিউ দেখুন', icon: Eye, color: 'text-[var(--mj-primary)]', action: () => onPreviewFile(sheetFile, visibleFiles) },
+                { label: 'তথ্য দেখুন', icon: Info, color: 'text-[var(--mj-accent)]', action: () => setDetailsFileId(sheetFile.id) },
                 { label: 'নামিয়ে নিন', icon: Download, color: 'text-[var(--mj-secondary)]', action: () => void onDownloadFile(sheetFile) },
                 { label: sheetFile.starred ? 'প্রিয় থেকে সরান' : 'প্রিয় করুন', icon: Star, color: 'text-[var(--mj-accent)]', action: () => void onToggleFileStar(sheetFile) },
                 { label: 'নাম বদলান', icon: Edit3, color: '', action: () => { setRenameTarget(sheetFile); setRenameDraft(sheetFile.name); } },
@@ -1336,7 +1419,7 @@ export const FileManagerPage: React.FC<FileManagerPageProps> = ({
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 mj-backdrop-in">
           <form
             onSubmit={(e) => void handleConfirmRename(e)}
-            className="mj-modal-in w-full max-w-sm rounded-[24px] border border-[var(--mj-border)] bg-[var(--mj-sidebar)]/96 backdrop-blur-xl p-5 space-y-4 shadow-2xl"
+            className="mj-modal-in w-full max-w-sm rounded-[18px] border border-[var(--mj-border)] bg-[var(--mj-sidebar)]/96 backdrop-blur-xl p-5 space-y-4 shadow-2xl"
           >
             <h3 className="mj-font-display text-lg font-bold">ফাইলের নাম পরিবর্তন করুন</h3>
             <input
@@ -1345,19 +1428,19 @@ export const FileManagerPage: React.FC<FileManagerPageProps> = ({
               value={renameDraft}
               onChange={(e) => setRenameDraft(e.target.value)}
               maxLength={255}
-              className="w-full min-h-[44px] rounded-xl border border-[var(--mj-border)] bg-[var(--mj-bg)] px-3.5 py-2 text-sm outline-none focus:border-[var(--mj-primary)]"
+              className="w-full min-h-[44px] rounded-[10px] border border-[var(--mj-border)] bg-[var(--mj-bg)] px-3.5 py-2 text-sm outline-none focus:border-[var(--mj-primary)]"
             />
             <div className="flex justify-end gap-2">
               <button
                 type="button"
                 onClick={() => setRenameTarget(null)}
-                className="min-h-[40px] px-4 py-1.5 rounded-full border border-[var(--mj-border)] text-sm cursor-pointer"
+                className="min-h-[40px] px-4 py-1.5 rounded-[10px] border border-[var(--mj-border)] text-sm cursor-pointer"
               >
                 বাতিল
               </button>
               <button
                 type="submit"
-                className="min-h-[40px] px-5 py-1.5 rounded-full bg-[var(--mj-primary)] text-[var(--mj-primary-fg)] text-sm font-semibold cursor-pointer"
+                className="min-h-[40px] px-5 py-1.5 rounded-[10px] bg-[var(--mj-primary)] text-[var(--mj-primary-fg)] text-sm font-semibold cursor-pointer"
               >
                 সংরক্ষণ করুন
               </button>
@@ -1371,7 +1454,7 @@ export const FileManagerPage: React.FC<FileManagerPageProps> = ({
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 mj-backdrop-in">
           <form
             onSubmit={(e) => void handleConfirmMove(e)}
-            className="mj-modal-in w-full max-w-sm rounded-[24px] border border-[var(--mj-border)] bg-[var(--mj-sidebar)]/96 backdrop-blur-xl p-5 space-y-4 shadow-2xl"
+            className="mj-modal-in w-full max-w-sm rounded-[18px] border border-[var(--mj-border)] bg-[var(--mj-sidebar)]/96 backdrop-blur-xl p-5 space-y-4 shadow-2xl"
           >
             <h3 className="mj-font-display text-lg font-bold">
               {formatNumberBn(moveTargets.length)} টি ফাইল কোন খোপে নেবেন?
@@ -1379,7 +1462,7 @@ export const FileManagerPage: React.FC<FileManagerPageProps> = ({
             <select
               value={moveDestFolder}
               onChange={(e) => setMoveDestFolder(e.target.value)}
-              className="w-full min-h-[44px] rounded-xl border border-[var(--mj-border)] bg-[var(--mj-bg)] px-3.5 py-2 text-sm outline-none focus:border-[var(--mj-primary)]"
+              className="w-full min-h-[44px] rounded-[10px] border border-[var(--mj-border)] bg-[var(--mj-bg)] px-3.5 py-2 text-sm outline-none focus:border-[var(--mj-primary)]"
             >
               <option value="">মূল ঝাঁপি (সর্বোচ্চ স্তর)</option>
               {activeFolders.map((folder) => (
@@ -1392,13 +1475,13 @@ export const FileManagerPage: React.FC<FileManagerPageProps> = ({
               <button
                 type="button"
                 onClick={() => setMoveTargets(null)}
-                className="min-h-[40px] px-4 py-1.5 rounded-full border border-[var(--mj-border)] text-sm cursor-pointer"
+                className="min-h-[40px] px-4 py-1.5 rounded-[10px] border border-[var(--mj-border)] text-sm cursor-pointer"
               >
                 বাতিল
               </button>
               <button
                 type="submit"
-                className="min-h-[40px] px-5 py-1.5 rounded-full bg-[var(--mj-primary)] text-[var(--mj-primary-fg)] text-sm font-semibold cursor-pointer"
+                className="min-h-[40px] px-5 py-1.5 rounded-[10px] bg-[var(--mj-primary)] text-[var(--mj-primary-fg)] text-sm font-semibold cursor-pointer"
               >
                 এখানে সরান
               </button>
@@ -1406,6 +1489,186 @@ export const FileManagerPage: React.FC<FileManagerPageProps> = ({
           </form>
         </div>
       )}
+      {/* Details Side Panel (Desktop Right Drawer / Mobile Bottom Sheet) */}
+      {typeof document !== 'undefined' &&
+        createPortal(
+          <AnimatePresence>
+            {detailsFile && (
+              <motion.div
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                className="fixed inset-0 z-[60] bg-black/55 backdrop-blur-sm flex items-end sm:items-stretch sm:justify-end"
+                onClick={() => setDetailsFileId(null)}
+              >
+            <motion.aside
+              initial={{ y: '100%', x: 0 }}
+              animate={{ y: 0, x: 0 }}
+              exit={{ y: '100%', x: 0 }}
+              transition={{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }}
+              onClick={(e) => e.stopPropagation()}
+              aria-label="ফাইলের বিস্তারিত তথ্য"
+              className="w-full sm:w-[360px] max-h-[85vh] sm:max-h-full overflow-y-auto rounded-t-[18px] sm:rounded-none sm:border-l border-t sm:border-t-0 border-[var(--mj-border)] bg-[var(--mj-sidebar)]/98 backdrop-blur-xl p-5 space-y-5 shadow-2xl"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="mj-font-display text-lg font-semibold">ফাইলের তথ্য</h2>
+                <button
+                  type="button"
+                  onClick={() => setDetailsFileId(null)}
+                  aria-label="তথ্য প্যানেল বন্ধ করুন"
+                  className="p-2 rounded-[10px] hover:bg-[var(--mj-elevated)] text-[var(--mj-text-muted)] cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="aspect-[4/3] w-full rounded-[10px] overflow-hidden border border-[var(--mj-border)] bg-[var(--mj-panel)] flex items-center justify-center">
+                {getThumbSrc(detailsFile) ? (
+                  <img
+                    src={getThumbSrc(detailsFile)!}
+                    alt={detailsFile.name}
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  <FileTypeIcon category={detailsFile.category} extension={detailsFile.extension} size="lg" />
+                )}
+              </div>
+
+              <div className="space-y-1">
+                <h3 className="text-base font-semibold break-words leading-snug">{detailsFile.name}</h3>
+                {detailsFile.description && (
+                  <p className="text-sm text-[var(--mj-text-muted)] leading-relaxed">{detailsFile.description}</p>
+                )}
+              </div>
+
+              <dl className="divide-y divide-[var(--mj-border)]/50 border-y border-[var(--mj-border)]/60 text-sm">
+                <div className="py-2.5 flex items-center justify-between gap-3">
+                  <dt className="text-[var(--mj-text-muted)]">ধরন</dt>
+                  <dd className="text-right">
+                    {CATEGORY_LABELS_BN[detailsFile.category]}
+                    {detailsFile.extension ? ` (.${detailsFile.extension})` : ''}
+                  </dd>
+                </div>
+                <div className="py-2.5 flex items-center justify-between gap-3">
+                  <dt className="text-[var(--mj-text-muted)]">আকার</dt>
+                  <dd className="tabular-nums text-right">{formatBytesBn(detailsFile.size)}</dd>
+                </div>
+                <div className="py-2.5 flex items-center justify-between gap-3">
+                  <dt className="text-[var(--mj-text-muted)]">খোপ</dt>
+                  <dd className="text-right truncate max-w-[190px]">
+                    {activeFolders.find((f) => f.id === detailsFile.folderId)?.name || 'মূল ঝাঁপি'}
+                  </dd>
+                </div>
+                {detailsFile.capturedAt && (
+                  <div className="py-2.5 flex items-center justify-between gap-3">
+                    <dt className="text-[var(--mj-text-muted)]">তোলার তারিখ</dt>
+                    <dd className="text-right text-[var(--mj-accent)] tabular-nums">
+                      {formatDateTimeBn(detailsFile.capturedAt)}
+                    </dd>
+                  </div>
+                )}
+                <div className="py-2.5 flex items-center justify-between gap-3">
+                  <dt className="text-[var(--mj-text-muted)]">আপলোড</dt>
+                  <dd className="text-right tabular-nums">{formatDateTimeBn(detailsFile.createdAt)}</dd>
+                </div>
+                {detailsFile.width && detailsFile.height ? (
+                  <div className="py-2.5 flex items-center justify-between gap-3">
+                    <dt className="text-[var(--mj-text-muted)]">মাত্রা</dt>
+                    <dd className="text-right tabular-nums">
+                      {formatNumberBn(detailsFile.width)} × {formatNumberBn(detailsFile.height)}
+                    </dd>
+                  </div>
+                ) : null}
+                {detailsFile.dominantColor && (
+                  <div className="py-2.5 flex items-center justify-between gap-3">
+                    <dt className="text-[var(--mj-text-muted)]">মূল রং</dt>
+                    <dd className="inline-flex items-center gap-2 font-mono text-xs uppercase">
+                      <span
+                        className="w-3.5 h-3.5 rounded-full border border-[var(--mj-border)]"
+                        style={{ backgroundColor: detailsFile.dominantColor }}
+                      />
+                      {detailsFile.dominantColor}
+                    </dd>
+                  </div>
+                )}
+              </dl>
+
+              {detailsFile.tags.length > 0 && (
+                <div className="flex flex-wrap gap-2 text-xs text-[var(--mj-secondary)]">
+                  {detailsFile.tags.map((tag) => (
+                    <span key={tag}>#{tag}</span>
+                  ))}
+                </div>
+              )}
+
+              <div className="grid grid-cols-2 gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDetailsFileId(null);
+                    onPreviewFile(detailsFile, visibleFiles);
+                  }}
+                  className="min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-[10px] bg-[var(--mj-primary)] text-[var(--mj-primary-fg)] text-xs font-semibold cursor-pointer"
+                >
+                  <Eye className="w-3.5 h-3.5" />
+                  <span>প্রিভিউ</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void onDownloadFile(detailsFile)}
+                  className="min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-[10px] border border-[var(--mj-border)] bg-[var(--mj-surface)] text-xs font-medium cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5 text-[var(--mj-secondary)]" />
+                  <span>নামিয়ে নিন</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRenameTarget(detailsFile);
+                    setRenameDraft(detailsFile.name);
+                  }}
+                  className="min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-[10px] border border-[var(--mj-border)] bg-[var(--mj-surface)] text-xs cursor-pointer"
+                >
+                  <Edit3 className="w-3.5 h-3.5" />
+                  <span>নাম বদলান</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMoveTargets([detailsFile.id]);
+                    setMoveDestFolder(detailsFile.folderId);
+                  }}
+                  className="min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-[10px] border border-[var(--mj-border)] bg-[var(--mj-surface)] text-xs cursor-pointer"
+                >
+                  <FolderInput className="w-3.5 h-3.5" />
+                  <span>সরান</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void onToggleFileStar(detailsFile)}
+                  className="min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-[10px] border border-[var(--mj-border)] bg-[var(--mj-surface)] text-xs cursor-pointer"
+                >
+                  <Star className={`w-3.5 h-3.5 text-[var(--mj-accent)] ${detailsFile.starred ? 'fill-[var(--mj-accent)]' : ''}`} />
+                  <span>{detailsFile.starred ? 'প্রিয় সরান' : 'প্রিয়'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    setDetailsFileId(null);
+                    await onTrashFiles([detailsFile.id]);
+                  }}
+                  className="min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-[10px] border border-[var(--mj-danger)]/40 text-[var(--mj-danger)] text-xs cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>ফেলে রাখুন</span>
+                </button>
+              </div>
+            </motion.aside>
+          </motion.div>
+            )}
+          </AnimatePresence>,
+          document.body
+        )}
     </div>
   );
 };

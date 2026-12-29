@@ -60,6 +60,7 @@ function mapFolder(raw: Record<string, unknown>): Folder {
     parentId: typeof raw.parentId === 'string' ? raw.parentId : '',
     starred: Boolean(raw.starred),
     trashed: Boolean(raw.trashed),
+    trashedAt: raw.trashedAt ? toDate(raw.trashedAt) : null,
     createdAt: toDate(raw.createdAt),
     updatedAt: toDate(raw.updatedAt),
   };
@@ -84,6 +85,10 @@ function mapFile(raw: Record<string, unknown>): FileItem {
     checksum: typeof raw.checksum === 'string' ? raw.checksum : undefined,
     width: typeof raw.width === 'number' ? raw.width : undefined,
     height: typeof raw.height === 'number' ? raw.height : undefined,
+    thumbDataUrl: typeof raw.thumbDataUrl === 'string' ? raw.thumbDataUrl : undefined,
+    dominantColor: typeof raw.dominantColor === 'string' ? raw.dominantColor : undefined,
+    capturedAt: raw.capturedAt ? toDate(raw.capturedAt) : null,
+    offlinePinned: Boolean(raw.offlinePinned),
     createdAt: toDate(raw.createdAt),
     updatedAt: toDate(raw.updatedAt),
     trashedAt: raw.trashedAt ? toDate(raw.trashedAt) : null,
@@ -479,7 +484,7 @@ export async function downloadVaultFile(token: string, file: FileItem): Promise<
 export async function updateVaultFile(
   token: string,
   fileId: string,
-  patch: Partial<Pick<FileItem, 'name' | 'folderId' | 'starred' | 'trashed' | 'tags' | 'description'>>
+  patch: Partial<Pick<FileItem, 'name' | 'folderId' | 'starred' | 'trashed' | 'tags' | 'description' | 'width' | 'height' | 'thumbDataUrl' | 'dominantColor' | 'offlinePinned'>> & { capturedAt?: string }
 ): Promise<FileItem> {
   const data = await apiJson<{ file: Record<string, unknown> }>(`/api/vault/files/${encodeURIComponent(fileId)}`, {
     method: 'PATCH',

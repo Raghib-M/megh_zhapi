@@ -1,20 +1,18 @@
 /**
  * Cloudflare Pages Function handling all /api/* routes on the free Edge runtime.
- * Stores vault metadata in Backblaze B2 (_meghjhanpi/vault-db.json) and real
- * uploaded files in Backblaze B2 (files/<id>/<safeName>) via AWS SigV4.
+ * Stores vault metadata and PIN lockout counters atomically in Cloudflare D1 (env.DB)
+ * and stores uploaded file binaries in Backblaze B2 via AWS SigV4.
  */
 
 import {
   b2DeleteObject,
   b2GetObject,
   b2PutObject,
-  b2ReadJson,
-  b2WriteJson,
   getMissingB2Vars,
   readB2Config,
-  type B2Config,
   type EnvLike,
 } from '../../shared/b2Storage';
+import type { SqlDatabase } from '../../shared/sqlAdapter';
 import {
   ACTIVE_UNSAFE_EXTENSIONS,
   ALLOWED_FOLDER_COLORS,
@@ -22,28 +20,25 @@ import {
   ALLOWED_NOTE_COLORS,
   ALLOWED_POOL_PROVIDERS,
   ALLOWED_ROUTING_RULES,
-  appendActivityToDb,
-  B2_DB_KEY,
   B2_FILES_PREFIX,
+  DEFAULT_QUOTA_BYTES,
+  MAX_PIN_FAILS,
+  MAX_UPLOAD_BYTES_EDGE,
+  PIN_LOCK_DURATION_MS,
+  SESSION_TTL_MS,
+  STARTER_FOLDER_DEFS,
   classifyExt,
   computeSha256Hex,
-  DEFAULT_QUOTA_BYTES,
   deriveSigningSecretHex,
   detectConfiguredEnvPools,
   generateId,
   getExt,
   hashPinWeb,
-  MAX_PIN_FAILS,
-  MAX_UPLOAD_BYTES_EDGE,
-  normalizeVaultDb,
-  PIN_LOCK_DURATION_MS,
   randomHex,
   safeFileName,
   sanitizeExternalUrl,
   sanitizeId,
-  SESSION_TTL_MS,
   signTokenWeb,
-  STARTER_FOLDER_DEFS,
   timingSafeEqualPin,
   verifyPinWeb,
   verifyTokenWeb,
@@ -52,13 +47,79 @@ import {
   type StoredQuickNote,
   type StoredStoragePool,
   type TokenPayload,
-  type VaultDb,
 } from '../../shared/vaultCore';
+import {
+  appendActivityRow,
+  bulkMoveFileRecords,
+  bulkTrashFileRecords,
+  checkPinLockSql,
+  clearActivitiesRows,
+  clearPinLockSql,
+  deleteFileRecord,
+  deleteFolderRecord,
+  deleteNoteRecord,
+  deleteStoragePoolRecord,
+  ensureSchema,
+  folderExists,
+  getFileRecord,
+  getFolderRecord,
+  purgeExpiredTrashRecords,
+  getNoteRecord,
+  getPinHash,
+  getPreferencesRecord,
+  getStoragePoolRecord,
+  getVaultState,
+  insertFileRecord,
+  insertFolderRecord,
+  insertNoteRecord,
+  insertStoragePoolRecord,
+  isDeviceRevoked,
+  isNonceRevoked,
+  listActiveFolders,
+  listStoragePools,
+  purgeTrashRecords,
+  recordPinFailSql,
+  revokeDeviceRecord,
+  revokeNonce,
+  savePreferencesRecord,
+  setPinHash,
+  updateFileRecord,
+  updateFolderRecord,
+  updateNoteRecord,
+  upsertDeviceRecord,
+} from '../../shared/vaultRepository';
+
+interface PagesEnv {
+  DB?: SqlDatabase;
+  [key: string]: unknown;
+}
 
 interface PagesContext {
   request: Request;
-  env: EnvLike;
+  env: PagesEnv;
   params: { path?: string | string[] };
+}
+
+let schemaReadyPromise: Promise<void> | null = null;
+
+function toStringEnv(env: PagesEnv): EnvLike {
+  const out: EnvLike = {};
+  for (const [k, v] of Object.entries(env)) {
+    if (typeof v === 'string') out[k] = v;
+  }
+  return out;
+}
+
+function getD1Binding(env: PagesEnv): SqlDatabase | null {
+  const candidate = env.DB;
+  if (
+    candidate &&
+    typeof candidate.prepare === 'function' &&
+    typeof candidate.batch === 'function'
+  ) {
+    return candidate;
+  }
+  return null;
 }
 
 function jsonResponse(data: unknown, status = 200): Response {
@@ -73,15 +134,6 @@ function getQuotaBytes(env: EnvLike): number {
   return Number.isFinite(n) && n > 0 ? n : DEFAULT_QUOTA_BYTES;
 }
 
-async function loadVaultDb(b2: B2Config, quotaBytes: number): Promise<VaultDb> {
-  const raw = await b2ReadJson<Partial<VaultDb>>(b2, B2_DB_KEY);
-  return normalizeVaultDb(raw, quotaBytes);
-}
-
-async function saveVaultDb(b2: B2Config, db: VaultDb): Promise<void> {
-  await b2WriteJson(b2, B2_DB_KEY, db);
-}
-
 function getBearerToken(request: Request): string | null {
   const auth = request.headers.get('authorization') || '';
   if (!auth.startsWith('Bearer ')) return null;
@@ -92,15 +144,21 @@ function getBearerToken(request: Request): string | null {
 async function requireAuth(
   request: Request,
   secret: string,
-  db: VaultDb
+  sql: SqlDatabase
 ): Promise<{ session: TokenPayload; token: string } | Response> {
   const token = getBearerToken(request);
   if (!token) {
     return jsonResponse({ error: 'লগইন সেশন পাওয়া যায়নি। আবার সিকিউরিটি পিন দিয়ে প্রবেশ করুন।' }, 401);
   }
-  const session = await verifyTokenWeb(token, secret, db);
+  const session = await verifyTokenWeb(token, secret);
   if (!session) {
     return jsonResponse({ error: 'সেশনের মেয়াদ শেষ হয়েছে। অনুগ্রহ করে আবার লগইন করুন।' }, 401);
+  }
+  if (session.nonce && (await isNonceRevoked(sql, session.nonce))) {
+    return jsonResponse({ error: 'সেশনটি বাতিল করা হয়েছে। আবার লগইন করুন।' }, 401);
+  }
+  if (session.devId && (await isDeviceRevoked(sql, session.devId))) {
+    return jsonResponse({ error: 'এই ডিভাইসটির প্রবেশাধিকার বাতিল করা হয়েছে।' }, 401);
   }
   return { session, token };
 }
@@ -113,20 +171,28 @@ async function readJsonBody<T = Record<string, unknown>>(request: Request): Prom
   }
 }
 
-async function verifyCandidatePin(candidate: string, db: VaultDb): Promise<boolean> {
-  if (db.pinHash) {
-    return verifyPinWeb(candidate, db.pinHash);
+async function verifyCandidatePin(candidate: string, sql: SqlDatabase): Promise<boolean> {
+  const pinHash = await getPinHash(sql);
+  if (pinHash) {
+    if (pinHash.startsWith('pbkdf2:')) {
+      return verifyPinWeb(candidate, pinHash);
+    }
+    // Non-PBKDF2 hashes cannot be verified inside Workers without Node crypto
+    return false;
   }
   return timingSafeEqualPin(candidate, '8815');
 }
 
 export async function onRequest(context: PagesContext): Promise<Response> {
-  const { request, env } = context;
+  const { request, env: rawEnv } = context;
+  const env = toStringEnv(rawEnv);
+  const d1 = getD1Binding(rawEnv);
   const url = new URL(request.url);
   const method = request.method.toUpperCase();
   if (method === 'OPTIONS') {
     return new Response(null, { status: 204 });
   }
+
   const segments = Array.isArray(context.params.path)
     ? context.params.path
     : typeof context.params.path === 'string' && context.params.path
@@ -137,9 +203,14 @@ export async function onRequest(context: PagesContext): Promise<Response> {
   const b2 = readB2Config(env);
   const aiAvailable = Boolean(env.GEMINI_API_KEY && env.GEMINI_API_KEY !== 'MY_GEMINI_API_KEY');
 
-  // Public health & config endpoints (work even before B2 keys are configured)
+  // Public health & config endpoints (work before D1/B2 binding)
   if (method === 'GET' && apiPath === '/health') {
-    return jsonResponse({ ok: true, service: 'meghjhanpi', runtime: 'cloudflare-pages' });
+    return jsonResponse({
+      ok: true,
+      service: 'meghjhanpi',
+      runtime: 'cloudflare-pages',
+      metadataBackend: d1 ? 'd1' : 'unconfigured',
+    });
   }
 
   if (method === 'GET' && apiPath === '/config/public') {
@@ -149,8 +220,20 @@ export async function onRequest(context: PagesContext): Promise<Response> {
       aiSearchAvailable: aiAvailable,
       authMode: 'pin',
       storageBackend: b2 ? 'b2' : 'unconfigured',
+      metadataBackend: d1 ? 'd1' : 'unconfigured',
       ...(missingB2Vars.length > 0 ? { missingB2Vars } : {}),
     });
+  }
+
+  if (!d1) {
+    return jsonResponse(
+      {
+        error:
+          'Cloudflare D1 ডেটাবেস (DB binding) যুক্ত করা হয়নি। wrangler.toml-এ database_id বসিয়ে D1 binding যুক্ত করুন এবং মাইগ্রেশন চালান।',
+        metadataBackend: 'unconfigured',
+      },
+      503
+    );
   }
 
   if (!b2) {
@@ -167,8 +250,16 @@ export async function onRequest(context: PagesContext): Promise<Response> {
   const signingSecret = await deriveSigningSecretHex(env);
 
   try {
+    if (!schemaReadyPromise) {
+      schemaReadyPromise = ensureSchema(d1).catch((err) => {
+        schemaReadyPromise = null;
+        throw err;
+      });
+    }
+    await schemaReadyPromise;
+
     // ============================================================
-    // Authentication Routes
+    // Authentication Routes (atomic D1 lockout counter)
     // ============================================================
     if (method === 'POST' && apiPath === '/auth/pin-login') {
       const body = await readJsonBody<{
@@ -185,74 +276,57 @@ export async function onRequest(context: PagesContext): Promise<Response> {
         return jsonResponse({ error: 'অনুগ্রহ করে ৪ সংখ্যার সঠিক সিকিউরিটি পিন লিখুন।' }, 400);
       }
 
-      const db = await loadVaultDb(b2, quotaBytes);
+      const clientIp = request.headers.get('cf-connecting-ip') || 'global';
+      const lockKey = `${clientIp}:pin`;
       const nowMs = Date.now();
-      if (db.lockout && db.lockout.lockedUntil > nowMs) {
-        const minutesLeft = Math.ceil((db.lockout.lockedUntil - nowMs) / 60_000);
+      const lockStatus = await checkPinLockSql(d1, lockKey, nowMs);
+      if (lockStatus.locked) {
         return jsonResponse(
-          { error: `অনেকবার ভুল পিন দেওয়া হয়েছে। অনুগ্রহ করে ${minutesLeft} মিনিট পর আবার চেষ্টা করুন।` },
+          { error: `অনেকবার ভুল পিন দেওয়া হয়েছে। অনুগ্রহ করে ${lockStatus.minutesLeft} মিনিট পর আবার চেষ্টা করুন।` },
           429
         );
       }
 
-      const valid = await verifyCandidatePin(pin, db);
+      const valid = await verifyCandidatePin(pin, d1);
       if (!valid) {
-        const prevFails = db.lockout && db.lockout.lockedUntil <= nowMs && db.lockout.lockedUntil > 0
-          ? 0
-          : db.lockout?.fails || 0;
-        const fails = prevFails + 1;
-        if (fails >= MAX_PIN_FAILS) {
-          db.lockout = { fails, lockedUntil: nowMs + PIN_LOCK_DURATION_MS };
-          await saveVaultDb(b2, db);
-          return jsonResponse(
-            { error: 'অনেকবার ভুল পিন দেওয়া হয়েছে। ১৫ মিনিটের জন্য লগইন বন্ধ করা হলো।' },
-            401
-          );
-        }
-        db.lockout = { fails, lockedUntil: 0 };
-        await saveVaultDb(b2, db);
+        const fail = await recordPinFailSql(d1, lockKey, MAX_PIN_FAILS, PIN_LOCK_DURATION_MS, nowMs);
         return jsonResponse(
-          { error: `সিকিউরিটি পিন মেলেনি। আবার চেষ্টা করুন। (বাকি চেষ্টা: ${MAX_PIN_FAILS - fails} বার)` },
+          {
+            error: fail.locked
+              ? 'অনেকবার ভুল পিন দেওয়া হয়েছে। ১৫ মিনিটের জন্য লগইন বন্ধ করা হলো।'
+              : `সিকিউরিটি পিন মেলেনি। আবার চেষ্টা করুন। (বাকি চেষ্টা: ${fail.remaining} বার)`,
+          },
           401
         );
       }
 
-      db.lockout = { fails: 0, lockedUntil: 0 };
+      await clearPinLockSql(d1, lockKey);
       const nowIso = new Date().toISOString();
       const safeDevId =
         typeof body?.deviceId === 'string' && sanitizeId(body.deviceId) ? body.deviceId : generateId('dev');
       const devType: 'desktop' | 'mobile' | 'tablet' =
         body?.deviceType === 'mobile' || body?.deviceType === 'tablet' ? body.deviceType : 'desktop';
-      const existingDev = db.devices.find((d) => d.id === safeDevId);
-      if (existingDev) {
-        existingDev.deviceLabel = String(body?.deviceLabel || existingDev.deviceLabel).slice(0, 120);
-        existingDev.browser = String(body?.browser || existingDev.browser).slice(0, 80);
-        existingDev.os = String(body?.os || existingDev.os).slice(0, 80);
-        existingDev.revoked = false;
-        existingDev.lastSeenAt = nowIso;
-      } else {
-        db.devices.unshift({
-          id: safeDevId,
-          ownerId: 'owner',
-          deviceLabel: String(body?.deviceLabel || 'ব্যক্তিগত ডিভাইস').slice(0, 120),
-          deviceType: devType,
-          browser: String(body?.browser || 'Browser').slice(0, 80),
-          os: String(body?.os || 'OS').slice(0, 80),
-          revoked: false,
-          lastSeenAt: nowIso,
-          createdAt: nowIso,
-        });
-        if (db.devices.length > 30) db.devices = db.devices.slice(0, 30);
-      }
 
-      appendActivityToDb(db, {
+      await upsertDeviceRecord(d1, {
+        id: safeDevId,
+        ownerId: 'owner',
+        deviceLabel: String(body?.deviceLabel || 'ব্যক্তিগত ডিভাইস').slice(0, 120),
+        deviceType: devType,
+        browser: String(body?.browser || 'Browser').slice(0, 80),
+        os: String(body?.os || 'OS').slice(0, 80),
+        revoked: false,
+        lastSeenAt: nowIso,
+        createdAt: nowIso,
+      });
+
+      await appendActivityRow(d1, {
         action: 'login',
         targetName: 'সিকিউরিটি পিন',
         targetType: 'security',
         details: String(body?.deviceLabel || 'পিন লগইন'),
       });
-      await saveVaultDb(b2, db);
 
+      const prefs = await getPreferencesRecord(d1, quotaBytes);
       const expiresAt = nowMs + SESSION_TTL_MS;
       const token = await signTokenWeb(
         { sub: 'owner', devId: safeDevId, exp: expiresAt, nonce: randomHex(12) },
@@ -260,21 +334,21 @@ export async function onRequest(context: PagesContext): Promise<Response> {
       );
       return jsonResponse({
         token,
-        displayName: db.preferences.ownerDisplayName || 'মালিক',
+        displayName: prefs.ownerDisplayName || 'মালিক',
         deviceId: safeDevId,
         expiresAt,
       });
     }
 
-    // Load DB for all authenticated routes
-    const db = await loadVaultDb(b2, quotaBytes);
-    const authResult = await requireAuth(request, signingSecret, db);
+    // Verify Bearer session against D1 revoked_nonces & devices
+    const authResult = await requireAuth(request, signingSecret, d1);
     if (authResult instanceof Response) return authResult;
     const { session } = authResult;
 
     if (method === 'POST' && apiPath === '/auth/logout') {
-      db.revokedNonces = [...(db.revokedNonces || []).slice(-99), session.nonce];
-      await saveVaultDb(b2, db);
+      if (session.nonce) {
+        await revokeNonce(d1, session.nonce);
+      }
       return jsonResponse({ ok: true });
     }
 
@@ -286,17 +360,16 @@ export async function onRequest(context: PagesContext): Promise<Response> {
       if (!/^\d{4}$/.test(body.newPin.trim())) {
         return jsonResponse({ error: 'নতুন সিকিউরিটি পিন অবশ্যই ৪ সংখ্যার হতে হবে।' }, 400);
       }
-      if (!(await verifyCandidatePin(body.currentPin.trim(), db))) {
+      if (!(await verifyCandidatePin(body.currentPin.trim(), d1))) {
         return jsonResponse({ error: 'বর্তমান সিকিউরিটি পিনটি সঠিক নয়।' }, 401);
       }
-      db.pinHash = await hashPinWeb(body.newPin.trim());
-      appendActivityToDb(db, {
+      await setPinHash(d1, await hashPinWeb(body.newPin.trim()));
+      await appendActivityRow(d1, {
         action: 'pin_change',
         targetName: 'সিকিউরিটি পিন',
         targetType: 'security',
         details: 'নতুন ৪ সংখ্যার পিন সংরক্ষিত হয়েছে',
       });
-      await saveVaultDb(b2, db);
       return jsonResponse({ ok: true });
     }
 
@@ -304,24 +377,25 @@ export async function onRequest(context: PagesContext): Promise<Response> {
     // Vault State
     // ============================================================
     if (method === 'GET' && apiPath === '/vault/state') {
-      return jsonResponse({
-        folders: db.folders,
-        files: db.files,
-        notes: db.notes,
-        activities: db.activities,
-        devices: db.devices,
-        preferences: db.preferences,
-      });
+      const cutoffIso = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
+      const expired = await purgeExpiredTrashRecords(d1, cutoffIso).catch(() => []);
+      if (expired.length > 0) {
+        await Promise.all(expired.map((f) => b2DeleteObject(b2, f.storagePath).catch(() => {})));
+      }
+      const state = await getVaultState(d1, quotaBytes);
+      return jsonResponse(state);
     }
 
     // ============================================================
     // Folders CRUD
     // ============================================================
     if (method === 'POST' && apiPath === '/vault/folders/starter') {
+      const activeFolders = await listActiveFolders(d1);
+      const existingNames = new Set(activeFolders.map((f) => f.name));
       const now = new Date().toISOString();
       const created: StoredFolder[] = [];
       for (const def of STARTER_FOLDER_DEFS) {
-        if (db.folders.some((f) => !f.trashed && f.name === def.name)) continue;
+        if (existingNames.has(def.name)) continue;
         const fld: StoredFolder = {
           id: generateId('fld'),
           ownerId: 'owner',
@@ -335,17 +409,16 @@ export async function onRequest(context: PagesContext): Promise<Response> {
           createdAt: now,
           updatedAt: now,
         };
-        db.folders.push(fld);
+        await insertFolderRecord(d1, fld);
         created.push(fld);
       }
       if (created.length > 0) {
-        appendActivityToDb(db, {
+        await appendActivityRow(d1, {
           action: 'folder_create',
           targetName: `${created.length} টি প্রাথমিক খোপ`,
           targetType: 'folder',
           details: created.map((c) => c.name).join(', '),
         });
-        await saveVaultDb(b2, db);
       }
       return jsonResponse({ created });
     }
@@ -368,9 +441,13 @@ export async function onRequest(context: PagesContext): Promise<Response> {
         createdAt: now,
         updatedAt: now,
       };
-      db.folders.push(folder);
-      appendActivityToDb(db, { action: 'folder_create', targetName: folder.name, targetId: folder.id, targetType: 'folder' });
-      await saveVaultDb(b2, db);
+      await insertFolderRecord(d1, folder);
+      await appendActivityRow(d1, {
+        action: 'folder_create',
+        targetName: folder.name,
+        targetId: folder.id,
+        targetType: 'folder',
+      });
       return jsonResponse({ folder }, 201);
     }
 
@@ -378,7 +455,7 @@ export async function onRequest(context: PagesContext): Promise<Response> {
     if (folderMatch) {
       const id = sanitizeId(decodeURIComponent(folderMatch[1]));
       if (method === 'PATCH') {
-        const folder = id ? db.folders.find((f) => f.id === id) : undefined;
+        const folder = id ? await getFolderRecord(d1, id) : null;
         if (!folder) return jsonResponse({ error: 'খোপটি পাওয়া যায়নি।' }, 404);
         const patch = (await readJsonBody(request)) || {};
         const oldName = folder.name;
@@ -388,28 +465,47 @@ export async function onRequest(context: PagesContext): Promise<Response> {
         if (typeof patch.icon === 'string' && ALLOWED_FOLDER_ICONS.includes(patch.icon)) folder.icon = patch.icon;
         if (typeof patch.parentId === 'string') folder.parentId = patch.parentId.slice(0, 128);
         if (typeof patch.starred === 'boolean') folder.starred = patch.starred;
-        if (typeof patch.trashed === 'boolean') folder.trashed = patch.trashed;
+        if (typeof patch.trashed === 'boolean') {
+          folder.trashed = patch.trashed;
+          folder.trashedAt = patch.trashed ? new Date().toISOString() : null;
+        }
         folder.updatedAt = new Date().toISOString();
 
+        await updateFolderRecord(d1, folder);
         if (typeof patch.name === 'string' && folder.name !== oldName) {
-          appendActivityToDb(db, { action: 'folder_rename', targetName: folder.name, targetId: folder.id, targetType: 'folder', details: `${oldName} থেকে পরিবর্তন` });
+          await appendActivityRow(d1, {
+            action: 'folder_rename',
+            targetName: folder.name,
+            targetId: folder.id,
+            targetType: 'folder',
+            details: `${oldName} থেকে পরিবর্তন`,
+          });
         } else if (typeof patch.starred === 'boolean') {
-          appendActivityToDb(db, { action: patch.starred ? 'star' : 'unstar', targetName: folder.name, targetId: folder.id, targetType: 'folder' });
+          await appendActivityRow(d1, {
+            action: patch.starred ? 'star' : 'unstar',
+            targetName: folder.name,
+            targetId: folder.id,
+            targetType: 'folder',
+          });
         } else if (typeof patch.trashed === 'boolean') {
-          appendActivityToDb(db, { action: patch.trashed ? 'delete' : 'restore', targetName: folder.name, targetId: folder.id, targetType: 'folder' });
+          await appendActivityRow(d1, {
+            action: patch.trashed ? 'delete' : 'restore',
+            targetName: folder.name,
+            targetId: folder.id,
+            targetType: 'folder',
+          });
         }
-        await saveVaultDb(b2, db);
         return jsonResponse({ folder });
       }
       if (method === 'DELETE') {
-        const idx = id ? db.folders.findIndex((f) => f.id === id) : -1;
-        if (idx === -1) return jsonResponse({ error: 'খোপটি পাওয়া যায়নি।' }, 404);
-        const [removed] = db.folders.splice(idx, 1);
-        for (const file of db.files) {
-          if (file.folderId === removed.id) file.folderId = '';
-        }
-        appendActivityToDb(db, { action: 'folder_delete', targetName: removed.name, targetId: removed.id, targetType: 'folder' });
-        await saveVaultDb(b2, db);
+        const removed = id ? await deleteFolderRecord(d1, id) : null;
+        if (!removed) return jsonResponse({ error: 'খোপটি পাওয়া যায়নি।' }, 404);
+        await appendActivityRow(d1, {
+          action: 'folder_delete',
+          targetName: removed.name,
+          targetId: removed.id,
+          targetType: 'folder',
+        });
         return jsonResponse({ ok: true });
       }
     }
@@ -445,6 +541,7 @@ export async function onRequest(context: PagesContext): Promise<Response> {
       const checksum = await computeSha256Hex(bytes);
       const extension = getExt(rawName);
       const now = new Date().toISOString();
+      const validFolderId = folderId && (await folderExists(d1, folderId)) ? folderId : '';
 
       const item: StoredFileItem = {
         id: fileId,
@@ -456,7 +553,7 @@ export async function onRequest(context: PagesContext): Promise<Response> {
         extension,
         category: classifyExt(mimeType, extension),
         size: bytes.byteLength,
-        folderId: folderId && db.folders.some((f) => f.id === folderId) ? folderId : '',
+        folderId: validFolderId,
         starred: false,
         trashed: false,
         tags: [],
@@ -467,9 +564,13 @@ export async function onRequest(context: PagesContext): Promise<Response> {
         updatedAt: now,
         trashedAt: null,
       };
-      db.files.unshift(item);
-      appendActivityToDb(db, { action: 'upload', targetName: item.name, targetId: item.id, targetType: 'file' });
-      await saveVaultDb(b2, db);
+      await insertFileRecord(d1, item);
+      await appendActivityRow(d1, {
+        action: 'upload',
+        targetName: item.name,
+        targetId: item.id,
+        targetType: 'file',
+      });
       return jsonResponse({ file: item }, 201);
     }
 
@@ -489,6 +590,10 @@ export async function onRequest(context: PagesContext): Promise<Response> {
 
       await b2PutObject(b2, storagePath, bytes, mimeType);
       const now = new Date().toISOString();
+      const validFolderId =
+        typeof body?.folderId === 'string' && body.folderId && (await folderExists(d1, body.folderId))
+          ? body.folderId
+          : '';
       const item: StoredFileItem = {
         id: fileId,
         ownerId: 'owner',
@@ -499,7 +604,7 @@ export async function onRequest(context: PagesContext): Promise<Response> {
         extension: ext,
         category: 'document',
         size: bytes.byteLength,
-        folderId: typeof body?.folderId === 'string' && db.folders.some((f) => f.id === body.folderId) ? body.folderId : '',
+        folderId: validFolderId,
         starred: false,
         trashed: false,
         tags: ['নোট'],
@@ -508,16 +613,21 @@ export async function onRequest(context: PagesContext): Promise<Response> {
         updatedAt: now,
         trashedAt: null,
       };
-      db.files.unshift(item);
-      appendActivityToDb(db, { action: 'upload', targetName: item.name, targetId: item.id, targetType: 'file', details: 'নতুন টেক্সট ফাইল তৈরি' });
-      await saveVaultDb(b2, db);
+      await insertFileRecord(d1, item);
+      await appendActivityRow(d1, {
+        action: 'upload',
+        targetName: item.name,
+        targetId: item.id,
+        targetType: 'file',
+        details: 'নতুন টেক্সট ফাইল তৈরি',
+      });
       return jsonResponse({ file: item }, 201);
     }
 
     const fileContentMatch = apiPath.match(/^\/vault\/files\/([^/]+)\/content$/);
     if (fileContentMatch && method === 'GET') {
       const id = sanitizeId(decodeURIComponent(fileContentMatch[1]));
-      const file = id ? db.files.find((f) => f.id === id) : undefined;
+      const file = id ? await getFileRecord(d1, id) : null;
       if (!file) return jsonResponse({ error: 'ফাইলটি পাওয়া যায়নি।' }, 404);
       const b2Res = await b2GetObject(b2, file.storagePath);
       if (!b2Res.ok) {
@@ -539,20 +649,13 @@ export async function onRequest(context: PagesContext): Promise<Response> {
     if (method === 'POST' && apiPath === '/vault/files/bulk-move') {
       const body = await readJsonBody<{ fileIds?: unknown; targetFolderId?: unknown }>(request);
       if (!Array.isArray(body?.fileIds)) return jsonResponse({ error: 'ফাইলের তালিকা সঠিক নয়।' }, 400);
+      const validIds = body.fileIds
+        .map((id) => (typeof id === 'string' ? sanitizeId(id) : null))
+        .filter((id): id is string => Boolean(id));
       const dest = typeof body.targetFolderId === 'string' ? body.targetFolderId.slice(0, 128) : '';
-      const now = new Date().toISOString();
-      let moved = 0;
-      for (const rawId of body.fileIds) {
-        const file = db.files.find((f) => f.id === rawId);
-        if (file) {
-          file.folderId = dest;
-          file.updatedAt = now;
-          moved += 1;
-        }
-      }
+      const moved = await bulkMoveFileRecords(d1, validIds, dest);
       if (moved > 0) {
-        appendActivityToDb(db, { action: 'move', targetName: `${moved} টি ফাইল`, targetType: 'file' });
-        await saveVaultDb(b2, db);
+        await appendActivityRow(d1, { action: 'move', targetName: `${moved} টি ফাইল`, targetType: 'file' });
       }
       return jsonResponse({ ok: true, moved });
     }
@@ -560,20 +663,12 @@ export async function onRequest(context: PagesContext): Promise<Response> {
     if (method === 'POST' && apiPath === '/vault/files/bulk-trash') {
       const body = await readJsonBody<{ fileIds?: unknown }>(request);
       if (!Array.isArray(body?.fileIds)) return jsonResponse({ error: 'ফাইলের তালিকা সঠিক নয়।' }, 400);
-      const now = new Date().toISOString();
-      let count = 0;
-      for (const rawId of body.fileIds) {
-        const file = db.files.find((f) => f.id === rawId);
-        if (file) {
-          file.trashed = true;
-          file.trashedAt = now;
-          file.updatedAt = now;
-          count += 1;
-        }
-      }
+      const validIds = body.fileIds
+        .map((id) => (typeof id === 'string' ? sanitizeId(id) : null))
+        .filter((id): id is string => Boolean(id));
+      const count = await bulkTrashFileRecords(d1, validIds);
       if (count > 0) {
-        appendActivityToDb(db, { action: 'delete', targetName: `${count} টি ফাইল`, targetType: 'file' });
-        await saveVaultDb(b2, db);
+        await appendActivityRow(d1, { action: 'delete', targetName: `${count} টি ফাইল`, targetType: 'file' });
       }
       return jsonResponse({ ok: true, count });
     }
@@ -582,7 +677,7 @@ export async function onRequest(context: PagesContext): Promise<Response> {
     if (fileMatch) {
       const id = sanitizeId(decodeURIComponent(fileMatch[1]));
       if (method === 'PATCH') {
-        const file = id ? db.files.find((f) => f.id === id) : undefined;
+        const file = id ? await getFileRecord(d1, id) : null;
         if (!file) return jsonResponse({ error: 'ফাইলটি পাওয়া যায়নি।' }, 404);
         const patch = (await readJsonBody(request)) || {};
         const oldName = file.name;
@@ -600,42 +695,79 @@ export async function onRequest(context: PagesContext): Promise<Response> {
             .filter(Boolean);
         }
         if (typeof patch.description === 'string') file.description = patch.description.trim().slice(0, 600);
+        if (typeof patch.offlinePinned === 'boolean') file.offlinePinned = patch.offlinePinned;
+        if (typeof patch.capturedAt === 'string') {
+          const dt = new Date(patch.capturedAt);
+          file.capturedAt = Number.isNaN(dt.getTime()) ? undefined : dt.toISOString();
+        }
+        if (typeof patch.width === 'number' && Number.isFinite(patch.width) && patch.width > 0) {
+          file.width = Math.min(32768, Math.round(patch.width));
+        }
+        if (typeof patch.height === 'number' && Number.isFinite(patch.height) && patch.height > 0) {
+          file.height = Math.min(32768, Math.round(patch.height));
+        }
+        if (
+          typeof patch.thumbDataUrl === 'string' &&
+          patch.thumbDataUrl.length <= 120_000 &&
+          /^data:image\/(webp|jpeg);base64,[A-Za-z0-9+/=]+$/.test(patch.thumbDataUrl)
+        ) {
+          file.thumbDataUrl = patch.thumbDataUrl;
+        }
+        if (typeof patch.dominantColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(patch.dominantColor)) {
+          file.dominantColor = patch.dominantColor;
+        }
         file.updatedAt = new Date().toISOString();
 
+        await updateFileRecord(d1, file);
         if (typeof patch.name === 'string' && file.name !== oldName) {
-          appendActivityToDb(db, { action: 'rename', targetName: file.name, targetId: file.id, targetType: 'file', details: `${oldName} থেকে পরিবর্তন` });
+          await appendActivityRow(d1, {
+            action: 'rename',
+            targetName: file.name,
+            targetId: file.id,
+            targetType: 'file',
+            details: `${oldName} থেকে পরিবর্তন`,
+          });
         } else if (typeof patch.starred === 'boolean') {
-          appendActivityToDb(db, { action: patch.starred ? 'star' : 'unstar', targetName: file.name, targetId: file.id, targetType: 'file' });
+          await appendActivityRow(d1, {
+            action: patch.starred ? 'star' : 'unstar',
+            targetName: file.name,
+            targetId: file.id,
+            targetType: 'file',
+          });
         } else if (typeof patch.trashed === 'boolean') {
-          appendActivityToDb(db, { action: patch.trashed ? 'delete' : 'restore', targetName: file.name, targetId: file.id, targetType: 'file' });
+          await appendActivityRow(d1, {
+            action: patch.trashed ? 'delete' : 'restore',
+            targetName: file.name,
+            targetId: file.id,
+            targetType: 'file',
+          });
         }
-        await saveVaultDb(b2, db);
         return jsonResponse({ file });
       }
       if (method === 'DELETE') {
-        const idx = id ? db.files.findIndex((f) => f.id === id) : -1;
-        if (idx === -1) return jsonResponse({ error: 'ফাইলটি পাওয়া যায়নি।' }, 404);
-        const [removed] = db.files.splice(idx, 1);
+        const removed = id ? await getFileRecord(d1, id) : null;
+        if (!removed) return jsonResponse({ error: 'ফাইলটি পাওয়া যায়নি।' }, 404);
+        await deleteFileRecord(d1, removed.id);
         await b2DeleteObject(b2, removed.storagePath).catch(() => {});
-        appendActivityToDb(db, { action: 'permanent_delete', targetName: removed.name, targetId: removed.id, targetType: 'file' });
-        await saveVaultDb(b2, db);
+        await appendActivityRow(d1, {
+          action: 'permanent_delete',
+          targetName: removed.name,
+          targetId: removed.id,
+          targetType: 'file',
+        });
         return jsonResponse({ ok: true });
       }
     }
 
     if (method === 'POST' && apiPath === '/vault/trash/empty') {
-      const trashedFiles = db.files.filter((f) => f.trashed);
-      const trashedFolders = db.folders.filter((f) => f.trashed);
+      const trashedFiles = await purgeTrashRecords(d1);
       await Promise.all(trashedFiles.map((f) => b2DeleteObject(b2, f.storagePath).catch(() => {})));
-      db.files = db.files.filter((f) => !f.trashed);
-      db.folders = db.folders.filter((f) => !f.trashed);
-      appendActivityToDb(db, {
+      await appendActivityRow(d1, {
         action: 'permanent_delete',
-        targetName: `${trashedFiles.length + trashedFolders.length} টি আইটেম`,
+        targetName: `${trashedFiles.length} টি আইটেম`,
         targetType: 'file',
         details: 'ফেলে রাখা অংশ খালি করা হয়েছে',
       });
-      await saveVaultDb(b2, db);
       return jsonResponse({ ok: true });
     }
 
@@ -660,9 +792,13 @@ export async function onRequest(context: PagesContext): Promise<Response> {
         createdAt: now,
         updatedAt: now,
       };
-      db.notes.unshift(note);
-      appendActivityToDb(db, { action: 'note_create', targetName: note.title, targetId: note.id, targetType: 'note' });
-      await saveVaultDb(b2, db);
+      await insertNoteRecord(d1, note);
+      await appendActivityRow(d1, {
+        action: 'note_create',
+        targetName: note.title,
+        targetId: note.id,
+        targetType: 'note',
+      });
       return jsonResponse({ note }, 201);
     }
 
@@ -670,7 +806,7 @@ export async function onRequest(context: PagesContext): Promise<Response> {
     if (noteMatch) {
       const id = sanitizeId(decodeURIComponent(noteMatch[1]));
       if (method === 'PATCH') {
-        const note = id ? db.notes.find((n) => n.id === id) : undefined;
+        const note = id ? await getNoteRecord(d1, id) : null;
         if (!note) return jsonResponse({ error: 'নোটটি পাওয়া যায়নি।' }, 404);
         const patch = (await readJsonBody(request)) || {};
         if (typeof patch.title === 'string') note.title = patch.title.trim().slice(0, 140) || 'শিরোনামহীন নোট';
@@ -678,16 +814,24 @@ export async function onRequest(context: PagesContext): Promise<Response> {
         if (typeof patch.color === 'string' && ALLOWED_NOTE_COLORS.includes(patch.color)) note.color = patch.color;
         if (typeof patch.pinned === 'boolean') note.pinned = patch.pinned;
         note.updatedAt = new Date().toISOString();
-        appendActivityToDb(db, { action: 'note_update', targetName: note.title, targetId: note.id, targetType: 'note' });
-        await saveVaultDb(b2, db);
+        await updateNoteRecord(d1, note);
+        await appendActivityRow(d1, {
+          action: 'note_update',
+          targetName: note.title,
+          targetId: note.id,
+          targetType: 'note',
+        });
         return jsonResponse({ note });
       }
       if (method === 'DELETE') {
-        const idx = id ? db.notes.findIndex((n) => n.id === id) : -1;
-        if (idx === -1) return jsonResponse({ error: 'নোটটি পাওয়া যায়নি।' }, 404);
-        const [removed] = db.notes.splice(idx, 1);
-        appendActivityToDb(db, { action: 'note_delete', targetName: removed.title, targetId: removed.id, targetType: 'note' });
-        await saveVaultDb(b2, db);
+        const removed = id ? await deleteNoteRecord(d1, id) : null;
+        if (!removed) return jsonResponse({ error: 'নোটটি পাওয়া যায়নি।' }, 404);
+        await appendActivityRow(d1, {
+          action: 'note_delete',
+          targetName: removed.title,
+          targetId: removed.id,
+          targetType: 'note',
+        });
         return jsonResponse({ ok: true });
       }
     }
@@ -696,42 +840,42 @@ export async function onRequest(context: PagesContext): Promise<Response> {
     // Activities / Preferences / Devices
     // ============================================================
     if (method === 'DELETE' && apiPath === '/vault/activities') {
-      db.activities = [];
-      await saveVaultDb(b2, db);
+      await clearActivitiesRows(d1);
       return jsonResponse({ ok: true });
     }
 
     if (method === 'PATCH' && apiPath === '/vault/preferences') {
+      const prefs = await getPreferencesRecord(d1, quotaBytes);
       const patch = (await readJsonBody(request)) || {};
-      if (patch.theme === 'dark' || patch.theme === 'light') db.preferences.theme = patch.theme;
+      if (patch.theme === 'dark' || patch.theme === 'light') prefs.theme = patch.theme;
       if (patch.defaultView === 'grid' || patch.defaultView === 'list' || patch.defaultView === 'mosaic') {
-        db.preferences.defaultView = patch.defaultView;
+        prefs.defaultView = patch.defaultView;
       }
-      if (typeof patch.aiSearchConsent === 'boolean') db.preferences.aiSearchConsent = patch.aiSearchConsent;
+      if (typeof patch.aiSearchConsent === 'boolean') prefs.aiSearchConsent = patch.aiSearchConsent;
       if (patch.autoLockMinutes === 0 || patch.autoLockMinutes === 5 || patch.autoLockMinutes === 15 || patch.autoLockMinutes === 30) {
-        db.preferences.autoLockMinutes = patch.autoLockMinutes;
+        prefs.autoLockMinutes = patch.autoLockMinutes;
       }
       if (typeof patch.ownerDisplayName === 'string' && patch.ownerDisplayName.trim()) {
-        db.preferences.ownerDisplayName = patch.ownerDisplayName.trim().slice(0, 120);
+        prefs.ownerDisplayName = patch.ownerDisplayName.trim().slice(0, 120);
       }
-      db.preferences.updatedAt = new Date().toISOString();
-      await saveVaultDb(b2, db);
-      return jsonResponse({ preferences: db.preferences });
+      if (patch.fontChoice === 'shishir' || patch.fontChoice === 'hind' || patch.fontChoice === 'serif') {
+        prefs.fontChoice = patch.fontChoice;
+      }
+      prefs.updatedAt = new Date().toISOString();
+      await savePreferencesRecord(d1, prefs);
+      return jsonResponse({ preferences: prefs });
     }
 
     const deviceRevokeMatch = apiPath.match(/^\/vault\/devices\/([^/]+)\/revoke$/);
     if (deviceRevokeMatch && method === 'POST') {
       const id = sanitizeId(decodeURIComponent(deviceRevokeMatch[1]));
-      const dev = id ? db.devices.find((d) => d.id === id) : undefined;
-      if (!dev) return jsonResponse({ error: 'ডিভাইসটি পাওয়া যায়নি।' }, 404);
-      dev.revoked = true;
-      dev.lastSeenAt = new Date().toISOString();
-      await saveVaultDb(b2, db);
+      const revoked = id ? await revokeDeviceRecord(d1, id) : false;
+      if (!revoked) return jsonResponse({ error: 'ডিভাইসটি পাওয়া যায়নি।' }, 404);
       return jsonResponse({ ok: true });
     }
 
     // ============================================================
-    // Multi-Storage Pools (no private secrets accepted or returned)
+    // Multi-Storage Pools (preserved intact; UI hidden behind flag)
     // ============================================================
     const MAX_POOL_QUOTA = 100 * 1024 * 1024 * 1024 * 1024;
     const MIN_POOL_QUOTA = 1024 * 1024;
@@ -747,8 +891,9 @@ export async function onRequest(context: PagesContext): Promise<Response> {
     };
 
     if (method === 'GET' && apiPath === '/storage-pools') {
+      const pools = await listStoragePools(d1);
       return jsonResponse({
-        pools: Array.isArray(db.storagePools) ? db.storagePools : [],
+        pools,
         envPools: detectConfiguredEnvPools(env as Record<string, string | undefined>),
         primaryPool: {
           provider: 'backblaze_b2',
@@ -780,8 +925,8 @@ export async function onRequest(context: PagesContext): Promise<Response> {
       if (rawUrl && !externalUrl) {
         return jsonResponse({ error: 'শুধুমাত্র নিরাপদ http:// বা https:// লিংক দেওয়া যাবে।' }, 400);
       }
-      if (!Array.isArray(db.storagePools)) db.storagePools = [];
-      if (db.storagePools.length >= 30) {
+      const existingPools = await listStoragePools(d1);
+      if (existingPools.length >= 30) {
         return jsonResponse({ error: 'সর্বোচ্চ ৩০টি স্টোরেজ পুল সংরক্ষণ করা যাবে।' }, 400);
       }
       const now = new Date().toISOString();
@@ -801,23 +946,21 @@ export async function onRequest(context: PagesContext): Promise<Response> {
         createdAt: now,
         updatedAt: now,
       };
-      db.storagePools.unshift(pool);
-      appendActivityToDb(db, {
+      await insertStoragePoolRecord(d1, pool);
+      await appendActivityRow(d1, {
         action: 'storage_pool_create',
         targetName: pool.name,
         targetId: pool.id,
         targetType: 'security',
       });
-      await saveVaultDb(b2, db);
       return jsonResponse({ pool }, 201);
     }
 
     const poolMatch = apiPath.match(/^\/storage-pools\/([^/]+)$/);
     if (poolMatch) {
       const id = sanitizeId(decodeURIComponent(poolMatch[1]));
-      if (!Array.isArray(db.storagePools)) db.storagePools = [];
       if (method === 'PATCH') {
-        const pool = id ? db.storagePools.find((p) => p.id === id) : undefined;
+        const pool = id ? await getStoragePoolRecord(d1, id) : null;
         if (!pool) return jsonResponse({ error: 'স্টোরেজ পুলটি পাওয়া যায়নি।' }, 404);
         const patch = (await readJsonBody<Record<string, unknown>>(request)) || {};
         if (typeof patch.name === 'string') {
@@ -857,20 +1000,18 @@ export async function onRequest(context: PagesContext): Promise<Response> {
         if (typeof patch.notes === 'string') pool.notes = patch.notes.trim().slice(0, 400) || undefined;
         if (typeof patch.enabled === 'boolean') pool.enabled = patch.enabled;
         pool.updatedAt = new Date().toISOString();
-        await saveVaultDb(b2, db);
+        await insertStoragePoolRecord(d1, pool);
         return jsonResponse({ pool });
       }
       if (method === 'DELETE') {
-        const idx = id ? db.storagePools.findIndex((p) => p.id === id) : -1;
-        if (idx === -1) return jsonResponse({ error: 'স্টোরেজ পুলটি পাওয়া যায়নি।' }, 404);
-        const [removed] = db.storagePools.splice(idx, 1);
-        appendActivityToDb(db, {
+        const removed = id ? await deleteStoragePoolRecord(d1, id) : null;
+        if (!removed) return jsonResponse({ error: 'স্টোরেজ পুলটি পাওয়া যায়নি।' }, 404);
+        await appendActivityRow(d1, {
           action: 'storage_pool_delete',
           targetName: removed.name,
           targetId: removed.id,
           targetType: 'security',
         });
-        await saveVaultDb(b2, db);
         return jsonResponse({ ok: true });
       }
     }

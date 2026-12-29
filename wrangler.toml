@@ -1,0 +1,15 @@
+name = "megh-zhapi"
+compatibility_date = "2026-06-01"
+pages_build_output_dir = "dist"
+
+# Cloudflare D1 database binding for vault metadata and persistent PIN lockout tracking.
+# 1. Run: npx wrangler d1 create meghjhanpi-db
+# 2. Paste the returned database_id below.
+# 3. Apply schema: npx wrangler d1 migrations apply meghjhanpi-db --remote
+# 4. Import backup: npx tsx scripts/migrate-vault-to-d1.ts --source data/vault-db.json --emit-sql data/backups/d1-import.sql
+#    then: npx wrangler d1 execute meghjhanpi-db --remote --file=data/backups/d1-import.sql
+[[d1_databases]]
+binding = "DB"
+database_name = "meghjhanpi-db"
+database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
+migrations_dir = "migrations"

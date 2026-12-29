@@ -41,6 +41,7 @@ import {
 } from '../utils/previewHelpers';
 import { FileTypeIcon } from './FileTypeIcon';
 import { AnimatedText } from './AnimatedText';
+import { extractDominantColorFromImage, isValidHexColor } from '../utils/thumbnailGenerator';
 
 interface FilePreviewModalProps {
   file: FileItem | null;
@@ -115,12 +116,17 @@ export const FilePreviewModal: React.FC<FilePreviewModalProps> = ({
   const [copiedHash, setCopiedHash] = useState(false);
 
   const imgRef = useRef<HTMLImageElement | null>(null);
+  const swipeStartRef = useRef<{ x: number; y: number; pointerId: number } | null>(null);
+  const [swipeOffsetX, setSwipeOffsetX] = useState(0);
+  const [liveDominantColor, setLiveDominantColor] = useState<string | null>(null);
 
   useEffect(() => {
     if (!file) return;
     setDescDraft(file.description || '');
     setTagDraft('');
-  }, [file?.id, file?.description]);
+    setSwipeOffsetX(0);
+    setLiveDominantColor(isValidHexColor(file.dominantColor) ? file.dominantColor : null);
+  }, [file?.id, file?.description, file?.dominantColor]);
 
   useEffect(() => {
     if (!file) return;
@@ -377,19 +383,69 @@ export const FilePreviewModal: React.FC<FilePreviewModalProps> = ({
     return files.slice(start, end);
   })();
 
+  const backdropTint = liveDominantColor || (isValidHexColor(file.dominantColor) ? file.dominantColor : null);
+
+  const handleStagePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (zoom !== 1 || files.length <= 1 || e.pointerType === 'mouse' && e.button !== 0) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest('button, a, input, textarea, select, video, audio, iframe')) return;
+    swipeStartRef.current = { x: e.clientX, y: e.clientY, pointerId: e.pointerId };
+  };
+
+  const handleStagePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const start = swipeStartRef.current;
+    if (!start || start.pointerId !== e.pointerId) return;
+    const dx = e.clientX - start.x;
+    const dy = e.clientY - start.y;
+    if (Math.abs(dy) > Math.abs(dx) && Math.abs(dy) > 18) {
+      swipeStartRef.current = null;
+      setSwipeOffsetX(0);
+      return;
+    }
+    if (Math.abs(dx) > 10) {
+      setSwipeOffsetX(Math.max(-140, Math.min(140, dx)));
+    }
+  };
+
+  const handleStagePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    const start = swipeStartRef.current;
+    swipeStartRef.current = null;
+    if (!start || start.pointerId !== e.pointerId) {
+      setSwipeOffsetX(0);
+      return;
+    }
+    const dx = e.clientX - start.x;
+    setSwipeOffsetX(0);
+    if (Math.abs(dx) >= 56) {
+      if (dx < 0 && hasNext) onSelectFile(files[currentIdx + 1]);
+      else if (dx > 0 && hasPrev) onSelectFile(files[currentIdx - 1]);
+    }
+  };
+
   return (
     <div
       role="dialog"
       aria-modal="true"
       aria-label={`প্রিভিউ: ${file.name}`}
-      className="fixed inset-0 z-50 flex flex-col bg-[#070B14]/96 text-[#EEF2FA] backdrop-blur-md overflow-hidden"
+      className="fixed inset-0 z-50 flex flex-col bg-[#070A12] text-[#EDF0F7] overflow-hidden"
     >
+      {/* Image-tinted radial darkroom backdrop */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-0 transition-all duration-700"
+        style={{
+          background: backdropTint
+            ? `radial-gradient(ellipse 80% 70% at 50% 45%, ${backdropTint}48 0%, ${backdropTint}18 46%, rgba(7,10,18,0.96) 100%)`
+            : 'radial-gradient(ellipse 80% 70% at 50% 45%, rgba(140,158,255,0.14) 0%, rgba(7,10,18,0.98) 100%)',
+        }}
+      />
+
       {/* Slideshow top progress bar */}
       {slideshowPlaying && (
         <div className="absolute top-0 left-0 right-0 h-[2px] z-30 bg-white/10">
           <div
             key={`${file.id}-${slideTick}`}
-            className="h-full bg-gradient-to-r from-[#91A8FF] via-[#62D6C5] to-[#EBC77C] mj-slideshow-bar"
+            className="h-full bg-gradient-to-r from-[#8C9EFF] via-[#62D6C5] to-[#EBC77C] mj-slideshow-bar"
           />
         </div>
       )}
@@ -401,8 +457,8 @@ export const FilePreviewModal: React.FC<FilePreviewModalProps> = ({
           alt=""
           aria-hidden="true"
           referrerPolicy="no-referrer"
-          className="pointer-events-none fixed inset-0 w-full h-full object-cover opacity-[0.14] scale-120 transition-all duration-700"
-          style={{ filter: `blur(36px) ${getImageFilterCss(filterId) === 'none' ? '' : getImageFilterCss(filterId)}` }}
+          className="pointer-events-none fixed inset-0 w-full h-full object-cover opacity-[0.12] scale-120 transition-all duration-700"
+          style={{ filter: `blur(42px) ${getImageFilterCss(filterId) === 'none' ? '' : getImageFilterCss(filterId)}` }}
         />
       )}
 
@@ -510,7 +566,21 @@ export const FilePreviewModal: React.FC<FilePreviewModalProps> = ({
       {/* Main stage + optional inspector */}
       <div className="relative z-10 flex-1 flex overflow-hidden">
         <div className="relative flex-1 flex flex-col overflow-hidden">
-          <div className="relative flex-1 flex items-center justify-center overflow-auto p-4 md:p-8">
+          <div
+            onPointerDown={handleStagePointerDown}
+            onPointerMove={handleStagePointerMove}
+            onPointerUp={handleStagePointerUp}
+            onPointerCancel={() => {
+              swipeStartRef.current = null;
+              setSwipeOffsetX(0);
+            }}
+            style={
+              swipeOffsetX !== 0
+                ? { transform: `translateX(${swipeOffsetX * 0.45}px)`, touchAction: zoom === 1 ? 'pan-y' : 'auto' }
+                : { touchAction: zoom === 1 ? 'pan-y' : 'auto' }
+            }
+            className="relative flex-1 flex items-center justify-center overflow-auto p-4 md:p-8 transition-transform duration-150"
+          >
             {hasPrev && (
               <button
                 type="button"
@@ -559,12 +629,19 @@ export const FilePreviewModal: React.FC<FilePreviewModalProps> = ({
                 {/* Image Studio Stage */}
                 {isImage && (
                   <div className="flex flex-col items-center gap-4 max-w-full max-h-full">
-                    <div className="flex items-center justify-center max-w-full overflow-hidden rounded-xl shadow-2xl">
+                    <div className="flex items-center justify-center max-w-full overflow-hidden rounded-[10px] shadow-2xl">
                       <img
                         ref={imgRef}
                         src={url}
                         alt={file.name}
+                        draggable={false}
                         referrerPolicy="no-referrer"
+                        onLoad={() => {
+                          if (!liveDominantColor && imgRef.current) {
+                            const extracted = extractDominantColorFromImage(imgRef.current);
+                            if (isValidHexColor(extracted)) setLiveDominantColor(extracted);
+                          }
+                        }}
                         className="max-h-[62vh] max-w-full object-contain transition-all duration-300 ease-out select-none"
                         style={{
                           transform: `scale(${zoom}) rotate(${rotation}deg) scaleX(${flipX ? -1 : 1}) scaleY(${flipY ? -1 : 1})`,
@@ -1093,6 +1170,24 @@ export const FilePreviewModal: React.FC<FilePreviewModalProps> = ({
                 <span className="text-slate-400">আপলোড</span>
                 <span className="text-right">{formatDateTimeBn(file.createdAt)}</span>
               </div>
+              {file.capturedAt && (
+                <div className="flex justify-between gap-2">
+                  <span className="text-slate-400">তোলার তারিখ</span>
+                  <span className="text-right text-[#EBC77C]">{formatDateTimeBn(file.capturedAt)}</span>
+                </div>
+              )}
+              {backdropTint && (
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-400">মূল রং</span>
+                  <span className="inline-flex items-center gap-1.5 font-mono text-[11px] uppercase">
+                    <span
+                      className="w-3 h-3 rounded-full border border-white/25"
+                      style={{ backgroundColor: backdropTint }}
+                    />
+                    {backdropTint}
+                  </span>
+                </div>
+              )}
               {file.checksum && (
                 <div className="pt-2 space-y-1">
                   <div className="flex items-center justify-between">

@@ -27,6 +27,7 @@ export interface StoredFolder {
   parentId: string;
   starred: boolean;
   trashed: boolean;
+  trashedAt?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -49,6 +50,11 @@ export interface StoredFileItem {
   checksum?: string;
   width?: number;
   height?: number;
+  thumbKey?: string;
+  thumbDataUrl?: string;
+  dominantColor?: string;
+  capturedAt?: string;
+  offlinePinned?: boolean;
   createdAt: string;
   updatedAt: string;
   trashedAt?: string | null;
@@ -96,6 +102,7 @@ export interface StoredPreferences {
   aiSearchConsent: boolean;
   autoLockMinutes: 0 | 5 | 15 | 30;
   ownerDisplayName: string;
+  fontChoice?: string;
   updatedAt: string;
 }
 

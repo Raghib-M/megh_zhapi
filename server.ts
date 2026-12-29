@@ -3,6 +3,7 @@ import express, { type Request, type Response, type NextFunction } from 'express
 import crypto from 'crypto';
 import path from 'path';
 import fs from 'fs';
+import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI } from '@google/genai';
 import {
@@ -10,19 +11,83 @@ import {
   b2GetObject,
   b2PutObject,
   b2ReadJson,
-  b2WriteJson,
   readB2Config,
 } from './shared/b2Storage';
+import { createNodeSqliteAdapter, type SqlDatabase } from './shared/sqlAdapter';
 import {
+  ACTIVE_UNSAFE_EXTENSIONS,
+  ALLOWED_FOLDER_COLORS,
+  ALLOWED_FOLDER_ICONS,
+  ALLOWED_NOTE_COLORS,
   ALLOWED_POOL_PROVIDERS,
   ALLOWED_ROUTING_RULES,
   B2_DB_KEY,
   B2_FILES_PREFIX,
   DEFAULT_QUOTA_BYTES,
+  MAX_PIN_FAILS,
+  MAX_UPLOAD_BYTES_NODE,
+  PIN_LOCK_DURATION_MS,
+  SESSION_TTL_MS,
+  STARTER_FOLDER_DEFS,
+  classifyExt,
   detectConfiguredEnvPools,
+  generateId,
+  getExt,
+  normalizeVaultDb,
+  safeFileName,
   sanitizeExternalUrl,
+  sanitizeId,
+  verifyPinWeb,
+  type StoredFileItem,
+  type StoredFolder,
+  type StoredQuickNote,
   type StoredStoragePool,
+  type TokenPayload,
+  type VaultDb,
 } from './shared/vaultCore';
+import {
+  appendActivityRow,
+  bulkMoveFileRecords,
+  bulkTrashFileRecords,
+  checkPinLockSql,
+  clearActivitiesRows,
+  clearPinLockSql,
+  deleteFileRecord,
+  deleteFolderRecord,
+  deleteNoteRecord,
+  deleteStoragePoolRecord,
+  ensureSchema,
+  exportSqlToVaultJson,
+  folderExists,
+  getFileRecord,
+  getFolderRecord,
+  getNoteRecord,
+  getPinHash,
+  purgeExpiredTrashRecords,
+  getPreferencesRecord,
+  getStoragePoolRecord,
+  getVaultState,
+  importVaultJsonToSql,
+  insertFileRecord,
+  insertFolderRecord,
+  insertNoteRecord,
+  insertStoragePoolRecord,
+  isDeviceRevoked,
+  isNonceRevoked,
+  listActiveFolders,
+  listStoragePools,
+  purgeTrashRecords,
+  recordPinFailSql,
+  revokeDeviceRecord,
+  revokeNonce,
+  savePreferencesRecord,
+  setPinHash,
+  updateFileRecord,
+  updateFolderRecord,
+  updateNoteRecord,
+  upsertDeviceRecord,
+  verifyMigrationParity,
+} from './shared/vaultRepository';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -30,8 +95,7 @@ const __dirname = path.dirname(__filename);
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
 const DEFAULT_QUOTA = Number(process.env.STORAGE_QUOTA_BYTES) || DEFAULT_QUOTA_BYTES;
-const MAX_UPLOAD_BYTES = 100 * 1024 * 1024; // 100 MB per file upload
-const SESSION_TTL_MS = 1000 * 60 * 60 * 12; // 12 hours
+const MAX_UPLOAD_BYTES = MAX_UPLOAD_BYTES_NODE;
 const B2_CONFIG = readB2Config(process.env);
 
 // Ephemeral signing secret fallback when SESSION_SECRET isn't configured in env
@@ -39,12 +103,25 @@ const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toSt
 
 // Data persistence directories (resolved relative to workspace root)
 const DATA_DIR = path.resolve(process.cwd(), 'data');
+const BACKUPS_DIR = path.resolve(DATA_DIR, 'backups');
 const VAULT_FILES_DIR = path.resolve(DATA_DIR, 'vault-files');
-const DB_PATH = path.resolve(DATA_DIR, 'vault-db.json');
+const LEGACY_JSON_PATH = path.resolve(DATA_DIR, 'vault-db.json');
+const SQLITE_PATH = process.env.SQLITE_DB_PATH
+  ? path.resolve(process.env.SQLITE_DB_PATH)
+  : path.resolve(DATA_DIR, 'vault.sqlite');
 
 fs.mkdirSync(VAULT_FILES_DIR, { recursive: true });
+fs.mkdirSync(path.dirname(SQLITE_PATH), { recursive: true });
 
 app.set('trust proxy', 1);
+
+// ============================================================
+// Local SQLite Metadata Store (Cloudflare D1 parity)
+// ============================================================
+
+const sqliteRaw = new DatabaseSync(SQLITE_PATH);
+sqliteRaw.exec('PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;');
+const sqlDb: SqlDatabase = createNodeSqliteAdapter(sqliteRaw);
 
 // ============================================================
 // Cryptographic helpers for PIN verification & Bearer sessions
@@ -56,7 +133,7 @@ function hashPin(pin: string, salt?: string): string {
   return `${realSalt}:${derived}`;
 }
 
-function verifyPinHash(pin: string, stored: string): boolean {
+function verifyScryptPinHash(pin: string, stored: string): boolean {
   const parts = stored.split(':');
   if (parts.length !== 2) return false;
   const [salt, hexHash] = parts;
@@ -74,19 +151,13 @@ function verifyPinHash(pin: string, stored: string): boolean {
 // Compute in-memory default scrypt hash for PIN-only login (changeable in Settings)
 const DEFAULT_BOOT_PIN_HASH = hashPin('8815');
 
-function sanitizeId(raw: string): string | null {
-  if (typeof raw !== 'string') return null;
-  if (!/^[a-zA-Z0-9_-]{1,128}$/.test(raw)) return null;
-  return raw;
-}
-
-function safeFileName(raw: string): string {
-  const base = raw
-    .replace(/[/\\:*?"<>|\x00-\x1f]/g, '_')
-    .replace(/\.\.+/g, '.')
-    .trim()
-    .slice(0, 140);
-  return base || 'file';
+async function checkConfiguredPin(candidatePin: string): Promise<boolean> {
+  const stored = await getPinHash(sqlDb);
+  if (!stored) return verifyScryptPinHash(candidatePin, DEFAULT_BOOT_PIN_HASH);
+  if (stored.startsWith('pbkdf2:')) {
+    return verifyPinWeb(candidatePin, stored);
+  }
+  return verifyScryptPinHash(candidatePin, stored);
 }
 
 function safeResolveVaultFile(storagePath: string): string | null {
@@ -95,204 +166,9 @@ function safeResolveVaultFile(storagePath: string): string | null {
   return resolved;
 }
 
-function generateId(prefix: string): string {
-  return `${prefix}_${Date.now().toString(36)}_${crypto.randomBytes(5).toString('hex')}`;
-}
-
-// ============================================================
-// Vault JSON Store (atomic writes via temp file + rename)
-// ============================================================
-
-interface StoredFolder {
-  id: string;
-  ownerId: string;
-  name: string;
-  description?: string;
-  color: string;
-  icon: string;
-  parentId: string;
-  starred: boolean;
-  trashed: boolean;
-  createdAt: string;
-  updatedAt: string;
-}
-
-interface StoredFileItem {
-  id: string;
-  ownerId: string;
-  name: string;
-  originalName: string;
-  storagePath: string;
-  mimeType: string;
-  extension: string;
-  category: string;
-  size: number;
-  folderId: string;
-  starred: boolean;
-  trashed: boolean;
-  tags: string[];
-  description?: string;
-  checksum?: string;
-  width?: number;
-  height?: number;
-  createdAt: string;
-  updatedAt: string;
-  trashedAt?: string | null;
-}
-
-interface StoredQuickNote {
-  id: string;
-  ownerId: string;
-  title: string;
-  content: string;
-  color: string;
-  pinned: boolean;
-  createdAt: string;
-  updatedAt: string;
-}
-
-interface StoredActivity {
-  id: string;
-  ownerId: string;
-  action: string;
-  targetName: string;
-  targetId?: string;
-  targetType: 'file' | 'folder' | 'note' | 'security';
-  details?: string;
-  createdAt: string;
-}
-
-interface StoredDevice {
-  id: string;
-  ownerId: string;
-  deviceLabel: string;
-  deviceType: 'desktop' | 'mobile' | 'tablet';
-  browser: string;
-  os: string;
-  revoked: boolean;
-  lastSeenAt: string;
-  createdAt: string;
-}
-
-interface StoredPreferences {
-  ownerId: string;
-  theme: 'dark' | 'light';
-  defaultView: 'grid' | 'list' | 'mosaic';
-  storageQuotaBytes: number;
-  aiSearchConsent: boolean;
-  autoLockMinutes: 0 | 5 | 15 | 30;
-  ownerDisplayName: string;
-  updatedAt: string;
-}
-
-interface VaultDb {
-  pinHash?: string;
-  folders: StoredFolder[];
-  files: StoredFileItem[];
-  notes: StoredQuickNote[];
-  activities: StoredActivity[];
-  devices: StoredDevice[];
-  storagePools: StoredStoragePool[];
-  preferences: StoredPreferences;
-}
-
-function createEmptyDb(): VaultDb {
-  return {
-    folders: [],
-    files: [],
-    notes: [],
-    activities: [],
-    devices: [],
-    storagePools: [],
-    preferences: {
-      ownerId: 'owner',
-      theme: 'dark',
-      defaultView: 'grid',
-      storageQuotaBytes: DEFAULT_QUOTA,
-      aiSearchConsent: false,
-      autoLockMinutes: 15,
-      ownerDisplayName: 'মালিক',
-      updatedAt: new Date().toISOString(),
-    },
-  };
-}
-
-let vaultDb: VaultDb = createEmptyDb();
-try {
-  if (fs.existsSync(DB_PATH)) {
-    const parsed = JSON.parse(fs.readFileSync(DB_PATH, 'utf8')) as Partial<VaultDb>;
-    vaultDb = {
-      ...createEmptyDb(),
-      ...parsed,
-      folders: Array.isArray(parsed.folders) ? parsed.folders : [],
-      files: Array.isArray(parsed.files) ? parsed.files : [],
-      notes: Array.isArray(parsed.notes) ? parsed.notes : [],
-      activities: Array.isArray(parsed.activities) ? parsed.activities : [],
-      devices: Array.isArray(parsed.devices) ? parsed.devices : [],
-      storagePools: Array.isArray(parsed.storagePools) ? parsed.storagePools : [],
-      preferences: {
-        ...createEmptyDb().preferences,
-        ...(parsed.preferences || {}),
-      },
-    };
-  }
-} catch {
-  vaultDb = createEmptyDb();
-}
-
-function persistDb(): void {
-  if (B2_CONFIG) {
-    void b2WriteJson(B2_CONFIG, B2_DB_KEY, vaultDb).catch((err) => {
-      console.error('Backblaze B2 DB sync error:', err instanceof Error ? err.message : String(err));
-    });
-    return;
-  }
-  const tmpPath = `${DB_PATH}.${process.pid}.${Date.now()}.tmp`;
-  fs.writeFileSync(tmpPath, JSON.stringify(vaultDb, null, 2), 'utf8');
-  fs.renameSync(tmpPath, DB_PATH);
-}
-
-function appendActivity(entry: {
-  action: string;
-  targetName: string;
-  targetId?: string;
-  targetType: 'file' | 'folder' | 'note' | 'security';
-  details?: string;
-}): void {
-  vaultDb.activities.unshift({
-    id: generateId('act'),
-    ownerId: 'owner',
-    action: entry.action,
-    targetName: entry.targetName.slice(0, 255),
-    targetId: entry.targetId?.slice(0, 128),
-    targetType: entry.targetType,
-    details: entry.details?.slice(0, 300),
-    createdAt: new Date().toISOString(),
-  });
-  if (vaultDb.activities.length > 250) {
-    vaultDb.activities = vaultDb.activities.slice(0, 250);
-  }
-}
-
-function checkConfiguredPin(candidatePin: string): boolean {
-  if (vaultDb.pinHash) {
-    return verifyPinHash(candidatePin, vaultDb.pinHash);
-  }
-  return verifyPinHash(candidatePin, DEFAULT_BOOT_PIN_HASH);
-}
-
 // ============================================================
 // Signed Bearer Token Sessions (never stored in localStorage)
 // ============================================================
-
-interface TokenPayload {
-  sub: 'owner';
-  devId?: string;
-  exp: number;
-  nonce: string;
-}
-
-const revokedTokenNonces = new Set<string>();
 
 function signSessionToken(payload: TokenPayload): string {
   const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
@@ -300,7 +176,7 @@ function signSessionToken(payload: TokenPayload): string {
   return `${encoded}.${sig}`;
 }
 
-function verifySessionToken(token: string): TokenPayload | null {
+async function verifySessionToken(token: string): Promise<TokenPayload | null> {
   const parts = token.split('.');
   if (parts.length !== 2) return null;
   const [encoded, sig] = parts;
@@ -313,11 +189,8 @@ function verifySessionToken(token: string): TokenPayload | null {
     const payload = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')) as TokenPayload;
     if (!payload || payload.sub !== 'owner' || typeof payload.exp !== 'number') return null;
     if (Date.now() > payload.exp) return null;
-    if (revokedTokenNonces.has(payload.nonce)) return null;
-    if (payload.devId) {
-      const device = vaultDb.devices.find((d) => d.id === payload.devId);
-      if (device?.revoked) return null;
-    }
+    if (payload.nonce && (await isNonceRevoked(sqlDb, payload.nonce))) return null;
+    if (payload.devId && (await isDeviceRevoked(sqlDb, payload.devId))) return null;
     return payload;
   } catch {
     return null;
@@ -335,17 +208,23 @@ function requirePinSession(req: AuthedRequest, res: Response, next: NextFunction
     return;
   }
   const token = authHeader.slice(7).trim();
-  const payload = verifySessionToken(token);
-  if (!payload) {
-    res.status(401).json({ error: 'সেশনের মেয়াদ শেষ হয়েছে। অনুগ্রহ করে আবার লগইন করুন।' });
-    return;
-  }
-  req.session = payload;
-  next();
+  verifySessionToken(token)
+    .then((payload) => {
+      if (!payload) {
+        res.status(401).json({ error: 'সেশনের মেয়াদ শেষ হয়েছে। অনুগ্রহ করে আবার লগইন করুন।' });
+        return;
+      }
+      req.session = payload;
+      next();
+    })
+    .catch((err) => {
+      console.error('Session verify error:', err instanceof Error ? err.message : String(err));
+      res.status(500).json({ error: 'সেশন যাচাই করা যায়নি।' });
+    });
 }
 
 // ============================================================
-// Rate limiter & PIN brute-force lockout protection
+// Lightweight per-IP rate limiter (PIN lockouts are persisted in SQL)
 // ============================================================
 
 const rateHits = new Map<string, { count: number; resetAt: number }>();
@@ -366,55 +245,6 @@ function rateLimit(maxPerMin: number) {
     bucket.count += 1;
     next();
   };
-}
-
-const pinLockouts = new Map<string, { fails: number; lockedUntil: number }>();
-const MAX_PIN_FAILS = 5;
-const PIN_LOCK_DURATION_MS = 15 * 60 * 1000;
-
-function checkPinLock(key: string): { locked: boolean; minutesLeft: number } {
-  const rec = pinLockouts.get(key);
-  if (!rec) return { locked: false, minutesLeft: 0 };
-  if (rec.lockedUntil > Date.now()) {
-    return { locked: true, minutesLeft: Math.ceil((rec.lockedUntil - Date.now()) / 60_000) };
-  }
-  if (rec.lockedUntil > 0 && rec.lockedUntil <= Date.now()) {
-    pinLockouts.delete(key);
-  }
-  return { locked: false, minutesLeft: 0 };
-}
-
-function recordPinFail(key: string): { remaining: number; locked: boolean } {
-  const rec = pinLockouts.get(key) || { fails: 0, lockedUntil: 0 };
-  rec.fails += 1;
-  if (rec.fails >= MAX_PIN_FAILS) {
-    rec.lockedUntil = Date.now() + PIN_LOCK_DURATION_MS;
-    pinLockouts.set(key, rec);
-    return { remaining: 0, locked: true };
-  }
-  pinLockouts.set(key, rec);
-  return { remaining: MAX_PIN_FAILS - rec.fails, locked: false };
-}
-
-function classifyExt(mime: string, ext: string): string {
-  const m = mime.toLowerCase();
-  const e = ext.toLowerCase();
-  if (m.startsWith('image/') || ['jpg', 'jpeg', 'png', 'gif', 'webp', 'svg', 'bmp', 'heic', 'avif'].includes(e)) return 'image';
-  if (m.startsWith('video/') || ['mp4', 'webm', 'mov', 'mkv', 'avi', 'm4v'].includes(e)) return 'video';
-  if (m.startsWith('audio/') || ['mp3', 'wav', 'ogg', 'm4a', 'flac', 'aac'].includes(e)) return 'audio';
-  if (['zip', 'rar', '7z', 'tar', 'gz', 'bz2'].includes(e)) return 'archive';
-  if (
-    m.includes('pdf') ||
-    m.startsWith('text/') ||
-    ['pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'txt', 'md', 'csv', 'json', 'xml'].includes(e)
-  ) return 'document';
-  return 'other';
-}
-
-function getExt(name: string): string {
-  const idx = name.lastIndexOf('.');
-  if (idx <= 0 || idx === name.length - 1) return '';
-  return name.slice(idx + 1).toLowerCase().slice(0, 24);
 }
 
 // ============================================================
@@ -464,6 +294,7 @@ app.post(
       const extension = getExt(rawName);
       const category = classifyExt(mimeType, extension);
       const now = new Date().toISOString();
+      const validFolderId = folderId && (await folderExists(sqlDb, folderId)) ? folderId : '';
 
       const item: StoredFileItem = {
         id: fileId,
@@ -475,7 +306,7 @@ app.post(
         extension,
         category,
         size: body.length,
-        folderId: folderId && vaultDb.folders.some((f) => f.id === folderId) ? folderId : '',
+        folderId: validFolderId,
         starred: false,
         trashed: false,
         tags: [],
@@ -487,14 +318,13 @@ app.post(
         trashedAt: null,
       };
 
-      vaultDb.files.unshift(item);
-      appendActivity({
+      await insertFileRecord(sqlDb, item);
+      await appendActivityRow(sqlDb, {
         action: 'upload',
         targetName: item.name,
         targetId: item.id,
         targetType: 'file',
       });
-      persistDb();
 
       res.status(201).json({ file: item });
     } catch (err) {
@@ -511,7 +341,7 @@ app.use(express.json({ limit: '2mb' }));
 // ============================================================
 
 app.get('/api/health', (_req: Request, res: Response) => {
-  res.json({ ok: true, service: 'meghjhanpi' });
+  res.json({ ok: true, service: 'meghjhanpi', metadataBackend: 'sqlite' });
 });
 
 app.get('/api/config/public', (_req: Request, res: Response) => {
@@ -520,64 +350,57 @@ app.get('/api/config/public', (_req: Request, res: Response) => {
     aiSearchAvailable: Boolean(process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY !== 'MY_GEMINI_API_KEY'),
     authMode: 'pin',
     storageBackend: B2_CONFIG ? 'b2' : 'local',
+    metadataBackend: 'sqlite',
   });
 });
 
 // ============================================================
-// Security PIN Authentication Routes
+// Security PIN Authentication Routes (persistent SQL lockouts)
 // ============================================================
 
-app.post('/api/auth/pin-login', rateLimit(15), (req: Request, res: Response) => {
-  const { pin, deviceLabel, deviceType, browser, os, deviceId } = req.body as {
-    pin?: unknown;
-    deviceLabel?: unknown;
-    deviceType?: unknown;
-    browser?: unknown;
-    os?: unknown;
-    deviceId?: unknown;
-  };
+app.post('/api/auth/pin-login', rateLimit(15), async (req: Request, res: Response) => {
+  try {
+    const { pin, deviceLabel, deviceType, browser, os, deviceId } = req.body as {
+      pin?: unknown;
+      deviceLabel?: unknown;
+      deviceType?: unknown;
+      browser?: unknown;
+      os?: unknown;
+      deviceId?: unknown;
+    };
 
-  if (typeof pin !== 'string' || !/^\d{4,8}$/.test(pin.trim())) {
-    res.status(400).json({ error: 'অনুগ্রহ করে ৪ সংখ্যার সঠিক সিকিউরিটি পিন লিখুন।' });
-    return;
-  }
+    if (typeof pin !== 'string' || !/^\d{4,8}$/.test(pin.trim())) {
+      res.status(400).json({ error: 'অনুগ্রহ করে ৪ সংখ্যার সঠিক সিকিউরিটি পিন লিখুন।' });
+      return;
+    }
 
-  const lockKey = `${req.ip || 'anon'}:pin`;
-  const lockStatus = checkPinLock(lockKey);
-  if (lockStatus.locked) {
-    res.status(429).json({
-      error: `অনেকবার ভুল পিন দেওয়া হয়েছে। অনুগ্রহ করে ${lockStatus.minutesLeft} মিনিট পর আবার চেষ্টা করুন।`,
-    });
-    return;
-  }
+    const lockKey = `${req.ip || 'anon'}:pin`;
+    const lockStatus = await checkPinLockSql(sqlDb, lockKey);
+    if (lockStatus.locked) {
+      res.status(429).json({
+        error: `অনেকবার ভুল পিন দেওয়া হয়েছে। অনুগ্রহ করে ${lockStatus.minutesLeft} মিনিট পর আবার চেষ্টা করুন।`,
+      });
+      return;
+    }
 
-  if (!checkConfiguredPin(pin.trim())) {
-    const fail = recordPinFail(lockKey);
-    res.status(401).json({
-      error: fail.locked
-        ? 'অনেকবার ভুল পিন দেওয়া হয়েছে। ১৫ মিনিটের জন্য লগইন বন্ধ করা হলো।'
-        : `সিকিউরিটি পিন মেলেনি। আবার চেষ্টা করুন। (বাকি চেষ্টা: ${fail.remaining} বার)`,
-    });
-    return;
-  }
+    if (!(await checkConfiguredPin(pin.trim()))) {
+      const fail = await recordPinFailSql(sqlDb, lockKey, MAX_PIN_FAILS, PIN_LOCK_DURATION_MS);
+      res.status(401).json({
+        error: fail.locked
+          ? 'অনেকবার ভুল পিন দেওয়া হয়েছে। ১৫ মিনিটের জন্য লগইন বন্ধ করা হলো।'
+          : `সিকিউরিটি পিন মেলেনি। আবার চেষ্টা করুন। (বাকি চেষ্টা: ${fail.remaining} বার)`,
+      });
+      return;
+    }
 
-  pinLockouts.delete(lockKey);
+    await clearPinLockSql(sqlDb, lockKey);
 
-  // Register/update device session
-  const now = new Date().toISOString();
-  const safeDevId = typeof deviceId === 'string' && sanitizeId(deviceId) ? deviceId : generateId('dev');
-  const existingDevice = vaultDb.devices.find((d) => d.id === safeDevId);
-  const devType: 'desktop' | 'mobile' | 'tablet' =
-    deviceType === 'mobile' || deviceType === 'tablet' ? deviceType : 'desktop';
+    const now = new Date().toISOString();
+    const safeDevId = typeof deviceId === 'string' && sanitizeId(deviceId) ? deviceId : generateId('dev');
+    const devType: 'desktop' | 'mobile' | 'tablet' =
+      deviceType === 'mobile' || deviceType === 'tablet' ? deviceType : 'desktop';
 
-  if (existingDevice) {
-    existingDevice.deviceLabel = String(deviceLabel || existingDevice.deviceLabel).slice(0, 120);
-    existingDevice.browser = String(browser || existingDevice.browser).slice(0, 80);
-    existingDevice.os = String(os || existingDevice.os).slice(0, 80);
-    existingDevice.revoked = false;
-    existingDevice.lastSeenAt = now;
-  } else {
-    vaultDb.devices.unshift({
+    await upsertDeviceRecord(sqlDb, {
       id: safeDevId,
       ownerId: 'owner',
       deviceLabel: String(deviceLabel || 'ব্যক্তিগত ডিভাইস').slice(0, 120),
@@ -588,196 +411,264 @@ app.post('/api/auth/pin-login', rateLimit(15), (req: Request, res: Response) => 
       lastSeenAt: now,
       createdAt: now,
     });
-    if (vaultDb.devices.length > 30) vaultDb.devices = vaultDb.devices.slice(0, 30);
+
+    await appendActivityRow(sqlDb, {
+      action: 'login',
+      targetName: 'সিকিউরিটি পিন',
+      targetType: 'security',
+      details: String(deviceLabel || 'পিন লগইন'),
+    });
+
+    const prefs = await getPreferencesRecord(sqlDb, DEFAULT_QUOTA);
+    const expiresAt = Date.now() + SESSION_TTL_MS;
+    const token = signSessionToken({
+      sub: 'owner',
+      devId: safeDevId,
+      exp: expiresAt,
+      nonce: crypto.randomBytes(12).toString('hex'),
+    });
+
+    res.json({
+      token,
+      displayName: prefs.ownerDisplayName || 'মালিক',
+      deviceId: safeDevId,
+      expiresAt,
+    });
+  } catch (err) {
+    console.error('Login error:', err instanceof Error ? err.message : String(err));
+    res.status(500).json({ error: 'লগইন সম্পন্ন করা যায়নি। আবার চেষ্টা করুন।' });
   }
-
-  appendActivity({
-    action: 'login',
-    targetName: 'সিকিউরিটি পিন',
-    targetType: 'security',
-    details: String(deviceLabel || 'পিন লগইন'),
-  });
-  persistDb();
-
-  const expiresAt = Date.now() + SESSION_TTL_MS;
-  const token = signSessionToken({
-    sub: 'owner',
-    devId: safeDevId,
-    exp: expiresAt,
-    nonce: crypto.randomBytes(12).toString('hex'),
-  });
-
-  res.json({
-    token,
-    displayName: vaultDb.preferences.ownerDisplayName || 'মালিক',
-    deviceId: safeDevId,
-    expiresAt,
-  });
 });
 
-app.post('/api/auth/logout', requirePinSession, (req: AuthedRequest, res: Response) => {
-  if (req.session?.nonce) {
-    revokedTokenNonces.add(req.session.nonce);
+app.post('/api/auth/logout', requirePinSession, async (req: AuthedRequest, res: Response) => {
+  try {
+    if (req.session?.nonce) {
+      await revokeNonce(sqlDb, req.session.nonce);
+    }
+    res.json({ ok: true });
+  } catch {
+    res.status(500).json({ error: 'লগআউট সম্পন্ন করা যায়নি।' });
   }
-  res.json({ ok: true });
 });
 
-app.post('/api/auth/change-pin', requirePinSession, rateLimit(10), (req: AuthedRequest, res: Response) => {
-  const { currentPin, newPin } = req.body as { currentPin?: unknown; newPin?: unknown };
-  if (typeof currentPin !== 'string' || typeof newPin !== 'string') {
-    res.status(400).json({ error: 'বর্তমান এবং নতুন পিন লিখুন।' });
-    return;
-  }
-  if (!/^\d{4}$/.test(newPin.trim())) {
-    res.status(400).json({ error: 'নতুন সিকিউরিটি পিন অবশ্যই ৪ সংখ্যার হতে হবে।' });
-    return;
-  }
-  if (!checkConfiguredPin(currentPin.trim())) {
-    res.status(401).json({ error: 'বর্তমান সিকিউরিটি পিনটি সঠিক নয়।' });
-    return;
-  }
+app.post('/api/auth/change-pin', requirePinSession, rateLimit(10), async (req: AuthedRequest, res: Response) => {
+  try {
+    const { currentPin, newPin } = req.body as { currentPin?: unknown; newPin?: unknown };
+    if (typeof currentPin !== 'string' || typeof newPin !== 'string') {
+      res.status(400).json({ error: 'বর্তমান এবং নতুন পিন লিখুন।' });
+      return;
+    }
+    if (!/^\d{4}$/.test(newPin.trim())) {
+      res.status(400).json({ error: 'নতুন সিকিউরিটি পিন অবশ্যই ৪ সংখ্যার হতে হবে।' });
+      return;
+    }
+    if (!(await checkConfiguredPin(currentPin.trim()))) {
+      res.status(401).json({ error: 'বর্তমান সিকিউরিটি পিনটি সঠিক নয়।' });
+      return;
+    }
 
-  vaultDb.pinHash = hashPin(newPin.trim());
-  appendActivity({
-    action: 'pin_change',
-    targetName: 'সিকিউরিটি পিন',
-    targetType: 'security',
-    details: 'নতুন ৪ সংখ্যার পিন সংরক্ষিত হয়েছে',
-  });
-  persistDb();
+    await setPinHash(sqlDb, hashPin(newPin.trim()));
+    await appendActivityRow(sqlDb, {
+      action: 'pin_change',
+      targetName: 'সিকিউরিটি পিন',
+      targetType: 'security',
+      details: 'নতুন ৪ সংখ্যার পিন সংরক্ষিত হয়েছে',
+    });
 
-  res.json({ ok: true });
+    res.json({ ok: true });
+  } catch (err) {
+    console.error('Change PIN error:', err instanceof Error ? err.message : String(err));
+    res.status(500).json({ error: 'পিন পরিবর্তন করা যায়নি।' });
+  }
 });
 
 // ============================================================
 // Authenticated Vault State & CRUD Routes
 // ============================================================
 
-app.get('/api/vault/state', requirePinSession, (_req: AuthedRequest, res: Response) => {
-  res.json({
-    folders: vaultDb.folders,
-    files: vaultDb.files,
-    notes: vaultDb.notes,
-    activities: vaultDb.activities,
-    devices: vaultDb.devices,
-    preferences: vaultDb.preferences,
-  });
+app.get('/api/vault/state', requirePinSession, async (_req: AuthedRequest, res: Response) => {
+  try {
+    const cutoffIso = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
+    const expired = await purgeExpiredTrashRecords(sqlDb, cutoffIso).catch(() => []);
+    if (expired.length > 0) {
+      await Promise.all(
+        expired.map(async (f) => {
+          if (B2_CONFIG) {
+            await b2DeleteObject(B2_CONFIG, f.storagePath).catch(() => {});
+          } else {
+            const fullPath = safeResolveVaultFile(f.storagePath);
+            if (fullPath && fs.existsSync(fullPath)) {
+              try {
+                fs.unlinkSync(fullPath);
+                const parentDir = path.dirname(fullPath);
+                if (parentDir.startsWith(VAULT_FILES_DIR + path.sep) && fs.readdirSync(parentDir).length === 0) {
+                  fs.rmdirSync(parentDir);
+                }
+              } catch {
+                // ignore cleanup error
+              }
+            }
+          }
+        })
+      );
+    }
+    const state = await getVaultState(sqlDb, DEFAULT_QUOTA);
+    res.json(state);
+  } catch (err) {
+    console.error('Vault state error:', err instanceof Error ? err.message : String(err));
+    res.status(500).json({ error: 'তথ্য লোড করা যায়নি।' });
+  }
 });
 
 // Create starter Bengali folder set in one click
-app.post('/api/vault/folders/starter', requirePinSession, (_req: AuthedRequest, res: Response) => {
-  const starterDefs = [
-    { name: 'ব্যক্তিগত', description: 'নিজের প্রয়োজনীয় ফাইল ও তথ্য', color: 'indigo', icon: 'heart' },
-    { name: 'ছবি ও স্মৃতি', description: 'প্রিয় মুহূর্ত ও অ্যালবাম', color: 'teal', icon: 'image' },
-    { name: 'গুরুত্বপূর্ণ ডকুমেন্ট', description: 'PDF, সার্টিফিকেট ও কাগজপত্র', color: 'amber', icon: 'briefcase' },
-    { name: 'পড়াশোনা ও নোট', description: 'লেকচার শিট, বই ও খসড়া', color: 'emerald', icon: 'book' },
-  ];
-  const now = new Date().toISOString();
-  const created: StoredFolder[] = [];
-  for (const def of starterDefs) {
-    if (vaultDb.folders.some((f) => !f.trashed && f.name === def.name)) continue;
-    const fld: StoredFolder = {
+app.post('/api/vault/folders/starter', requirePinSession, async (_req: AuthedRequest, res: Response) => {
+  try {
+    const activeFolders = await listActiveFolders(sqlDb);
+    const existingNames = new Set(activeFolders.map((f) => f.name));
+    const now = new Date().toISOString();
+    const created: StoredFolder[] = [];
+    for (const def of STARTER_FOLDER_DEFS) {
+      if (existingNames.has(def.name)) continue;
+      const fld: StoredFolder = {
+        id: generateId('fld'),
+        ownerId: 'owner',
+        name: def.name,
+        description: def.description,
+        color: def.color,
+        icon: def.icon,
+        parentId: '',
+        starred: false,
+        trashed: false,
+        createdAt: now,
+        updatedAt: now,
+      };
+      await insertFolderRecord(sqlDb, fld);
+      created.push(fld);
+    }
+    if (created.length > 0) {
+      await appendActivityRow(sqlDb, {
+        action: 'folder_create',
+        targetName: `${created.length} টি প্রাথমিক খোপ`,
+        targetType: 'folder',
+        details: created.map((c) => c.name).join(', '),
+      });
+    }
+    res.json({ created });
+  } catch (err) {
+    console.error('Starter folder error:', err instanceof Error ? err.message : String(err));
+    res.status(500).json({ error: 'প্রাথমিক খোপ তৈরি করা যায়নি।' });
+  }
+});
+
+// Folders CRUD
+app.post('/api/vault/folders', requirePinSession, async (req: AuthedRequest, res: Response) => {
+  try {
+    const { name, description, color, icon, parentId } = req.body as Record<string, unknown>;
+    const cleanName = typeof name === 'string' ? name.trim().slice(0, 120) : '';
+    if (!cleanName) {
+      res.status(400).json({ error: 'খোপের একটি নাম লিখুন।' });
+      return;
+    }
+    const now = new Date().toISOString();
+    const folder: StoredFolder = {
       id: generateId('fld'),
       ownerId: 'owner',
-      name: def.name,
-      description: def.description,
-      color: def.color,
-      icon: def.icon,
-      parentId: '',
+      name: cleanName,
+      description: typeof description === 'string' ? description.trim().slice(0, 400) || undefined : undefined,
+      color: typeof color === 'string' && ALLOWED_FOLDER_COLORS.includes(color) ? color : 'indigo',
+      icon: typeof icon === 'string' && ALLOWED_FOLDER_ICONS.includes(icon) ? icon : 'folder',
+      parentId: typeof parentId === 'string' ? parentId.slice(0, 128) : '',
       starred: false,
       trashed: false,
       createdAt: now,
       updatedAt: now,
     };
-    vaultDb.folders.push(fld);
-    created.push(fld);
-  }
-  if (created.length > 0) {
-    appendActivity({
+    await insertFolderRecord(sqlDb, folder);
+    await appendActivityRow(sqlDb, {
       action: 'folder_create',
-      targetName: `${created.length} টি প্রাথমিক খোপ`,
+      targetName: folder.name,
+      targetId: folder.id,
       targetType: 'folder',
-      details: created.map((c) => c.name).join(', '),
     });
-    persistDb();
+    res.status(201).json({ folder });
+  } catch (err) {
+    console.error('Folder create error:', err instanceof Error ? err.message : String(err));
+    res.status(500).json({ error: 'খোপ তৈরি করা যায়নি।' });
   }
-  res.json({ created });
 });
 
-// Folders CRUD
-app.post('/api/vault/folders', requirePinSession, (req: AuthedRequest, res: Response) => {
-  const { name, description, color, icon, parentId } = req.body as Record<string, unknown>;
-  const cleanName = typeof name === 'string' ? name.trim().slice(0, 120) : '';
-  if (!cleanName) {
-    res.status(400).json({ error: 'খোপের একটি নাম লিখুন।' });
-    return;
+app.patch('/api/vault/folders/:id', requirePinSession, async (req: AuthedRequest, res: Response) => {
+  try {
+    const id = sanitizeId(String(req.params.id || ''));
+    const folder = id ? await getFolderRecord(sqlDb, id) : null;
+    if (!folder) {
+      res.status(404).json({ error: 'খোপটি পাওয়া যায়নি।' });
+      return;
+    }
+    const patch = req.body as Record<string, unknown>;
+    const oldName = folder.name;
+    if (typeof patch.name === 'string' && patch.name.trim()) folder.name = patch.name.trim().slice(0, 120);
+    if (typeof patch.description === 'string') folder.description = patch.description.trim().slice(0, 400);
+    if (typeof patch.color === 'string' && ALLOWED_FOLDER_COLORS.includes(patch.color)) folder.color = patch.color;
+    if (typeof patch.icon === 'string' && ALLOWED_FOLDER_ICONS.includes(patch.icon)) folder.icon = patch.icon;
+    if (typeof patch.parentId === 'string') folder.parentId = patch.parentId.slice(0, 128);
+    if (typeof patch.starred === 'boolean') folder.starred = patch.starred;
+    if (typeof patch.trashed === 'boolean') {
+      folder.trashed = patch.trashed;
+      folder.trashedAt = patch.trashed ? new Date().toISOString() : null;
+    }
+    folder.updatedAt = new Date().toISOString();
+
+    await updateFolderRecord(sqlDb, folder);
+    if (typeof patch.name === 'string' && folder.name !== oldName) {
+      await appendActivityRow(sqlDb, {
+        action: 'folder_rename',
+        targetName: folder.name,
+        targetId: folder.id,
+        targetType: 'folder',
+        details: `${oldName} থেকে পরিবর্তন`,
+      });
+    } else if (typeof patch.starred === 'boolean') {
+      await appendActivityRow(sqlDb, {
+        action: patch.starred ? 'star' : 'unstar',
+        targetName: folder.name,
+        targetId: folder.id,
+        targetType: 'folder',
+      });
+    } else if (typeof patch.trashed === 'boolean') {
+      await appendActivityRow(sqlDb, {
+        action: patch.trashed ? 'delete' : 'restore',
+        targetName: folder.name,
+        targetId: folder.id,
+        targetType: 'folder',
+      });
+    }
+    res.json({ folder });
+  } catch (err) {
+    console.error('Folder update error:', err instanceof Error ? err.message : String(err));
+    res.status(500).json({ error: 'খোপ হালনাগাদ করা যায়নি।' });
   }
-  const allowedColors = ['indigo', 'teal', 'amber', 'rose', 'slate', 'emerald', 'violet'];
-  const allowedIcons = ['folder', 'book', 'image', 'film', 'music', 'archive', 'briefcase', 'heart', 'star', 'code'];
-  const now = new Date().toISOString();
-  const folder: StoredFolder = {
-    id: generateId('fld'),
-    ownerId: 'owner',
-    name: cleanName,
-    description: typeof description === 'string' ? description.trim().slice(0, 400) || undefined : undefined,
-    color: typeof color === 'string' && allowedColors.includes(color) ? color : 'indigo',
-    icon: typeof icon === 'string' && allowedIcons.includes(icon) ? icon : 'folder',
-    parentId: typeof parentId === 'string' ? parentId.slice(0, 128) : '',
-    starred: false,
-    trashed: false,
-    createdAt: now,
-    updatedAt: now,
-  };
-  vaultDb.folders.push(folder);
-  appendActivity({ action: 'folder_create', targetName: folder.name, targetId: folder.id, targetType: 'folder' });
-  persistDb();
-  res.status(201).json({ folder });
 });
 
-app.patch('/api/vault/folders/:id', requirePinSession, (req: AuthedRequest, res: Response) => {
-  const id = sanitizeId(String(req.params.id || ''));
-  const folder = id ? vaultDb.folders.find((f) => f.id === id) : undefined;
-  if (!folder) {
-    res.status(404).json({ error: 'খোপটি পাওয়া যায়নি।' });
-    return;
+app.delete('/api/vault/folders/:id', requirePinSession, async (req: AuthedRequest, res: Response) => {
+  try {
+    const id = sanitizeId(String(req.params.id || ''));
+    const removed = id ? await deleteFolderRecord(sqlDb, id) : null;
+    if (!removed) {
+      res.status(404).json({ error: 'খোপটি পাওয়া যায়নি।' });
+      return;
+    }
+    await appendActivityRow(sqlDb, {
+      action: 'folder_delete',
+      targetName: removed.name,
+      targetId: removed.id,
+      targetType: 'folder',
+    });
+    res.json({ ok: true });
+  } catch (err) {
+    console.error('Folder delete error:', err instanceof Error ? err.message : String(err));
+    res.status(500).json({ error: 'খোপটি মুছে ফেলা যায়নি।' });
   }
-  const patch = req.body as Record<string, unknown>;
-  const oldName = folder.name;
-  if (typeof patch.name === 'string' && patch.name.trim()) folder.name = patch.name.trim().slice(0, 120);
-  if (typeof patch.description === 'string') folder.description = patch.description.trim().slice(0, 400);
-  if (typeof patch.color === 'string') folder.color = patch.color;
-  if (typeof patch.icon === 'string') folder.icon = patch.icon;
-  if (typeof patch.parentId === 'string') folder.parentId = patch.parentId.slice(0, 128);
-  if (typeof patch.starred === 'boolean') folder.starred = patch.starred;
-  if (typeof patch.trashed === 'boolean') folder.trashed = patch.trashed;
-  folder.updatedAt = new Date().toISOString();
-
-  if (typeof patch.name === 'string' && folder.name !== oldName) {
-    appendActivity({ action: 'folder_rename', targetName: folder.name, targetId: folder.id, targetType: 'folder', details: `${oldName} থেকে পরিবর্তন` });
-  } else if (typeof patch.starred === 'boolean') {
-    appendActivity({ action: patch.starred ? 'star' : 'unstar', targetName: folder.name, targetId: folder.id, targetType: 'folder' });
-  } else if (typeof patch.trashed === 'boolean') {
-    appendActivity({ action: patch.trashed ? 'delete' : 'restore', targetName: folder.name, targetId: folder.id, targetType: 'folder' });
-  }
-  persistDb();
-  res.json({ folder });
-});
-
-app.delete('/api/vault/folders/:id', requirePinSession, (req: AuthedRequest, res: Response) => {
-  const id = sanitizeId(String(req.params.id || ''));
-  const idx = id ? vaultDb.folders.findIndex((f) => f.id === id) : -1;
-  if (idx === -1) {
-    res.status(404).json({ error: 'খোপটি পাওয়া যায়নি।' });
-    return;
-  }
-  const [removed] = vaultDb.folders.splice(idx, 1);
-  // Move files inside deleted folder safely back to root
-  for (const file of vaultDb.files) {
-    if (file.folderId === removed.id) file.folderId = '';
-  }
-  appendActivity({ action: 'folder_delete', targetName: removed.name, targetId: removed.id, targetType: 'folder' });
-  persistDb();
-  res.json({ ok: true });
 });
 
 // Create inline text / markdown file directly in vault
@@ -808,53 +699,62 @@ app.post('/api/vault/files/text', requirePinSession, async (req: AuthedRequest, 
       fs.mkdirSync(path.dirname(fullDiskPath), { recursive: true });
       fs.writeFileSync(fullDiskPath, buf);
     }
+
+    const now = new Date().toISOString();
+    const validFolderId =
+      typeof folderId === 'string' && folderId && (await folderExists(sqlDb, folderId)) ? folderId : '';
+    const item: StoredFileItem = {
+      id: fileId,
+      ownerId: 'owner',
+      name: finalName,
+      originalName: finalName,
+      storagePath: relStoragePath,
+      mimeType,
+      extension: ext,
+      category: 'document',
+      size: buf.length,
+      folderId: validFolderId,
+      starred: false,
+      trashed: false,
+      tags: ['নোট'],
+      checksum: crypto.createHash('sha256').update(buf).digest('hex'),
+      createdAt: now,
+      updatedAt: now,
+      trashedAt: null,
+    };
+    await insertFileRecord(sqlDb, item);
+    await appendActivityRow(sqlDb, {
+      action: 'upload',
+      targetName: item.name,
+      targetId: item.id,
+      targetType: 'file',
+      details: 'নতুন টেক্সট ফাইল তৈরি',
+    });
+    res.status(201).json({ file: item });
   } catch (err) {
     console.error('Text upload error:', err instanceof Error ? err.message : String(err));
     res.status(502).json({ error: 'টেক্সট ফাইলটি সংরক্ষণ করা যায়নি।' });
-    return;
   }
-
-  const now = new Date().toISOString();
-  const item: StoredFileItem = {
-    id: fileId,
-    ownerId: 'owner',
-    name: finalName,
-    originalName: finalName,
-    storagePath: relStoragePath,
-    mimeType,
-    extension: ext,
-    category: 'document',
-    size: buf.length,
-    folderId: typeof folderId === 'string' && vaultDb.folders.some((f) => f.id === folderId) ? folderId : '',
-    starred: false,
-    trashed: false,
-    tags: ['নোট'],
-    checksum: crypto.createHash('sha256').update(buf).digest('hex'),
-    createdAt: now,
-    updatedAt: now,
-    trashedAt: null,
-  };
-  vaultDb.files.unshift(item);
-  appendActivity({ action: 'upload', targetName: item.name, targetId: item.id, targetType: 'file', details: 'নতুন টেক্সট ফাইল তৈরি' });
-  persistDb();
-  res.status(201).json({ file: item });
 });
 
 // Download / stream real file content (authenticated via Bearer header)
 app.get('/api/vault/files/:id/content', requirePinSession, async (req: AuthedRequest, res: Response) => {
-  const id = sanitizeId(String(req.params.id || ''));
-  const file = id ? vaultDb.files.find((f) => f.id === id) : undefined;
-  if (!file) {
-    res.status(404).json({ error: 'ফাইলটি পাওয়া যায়নি।' });
-    return;
-  }
-  const activeUnsafe = ['svg', 'html', 'htm', 'xhtml', 'xml'].includes(file.extension.toLowerCase());
-  res.setHeader('Content-Type', activeUnsafe ? 'text/plain; charset=utf-8' : file.mimeType || 'application/octet-stream');
-  res.setHeader('X-Content-Type-Options', 'nosniff');
-  res.setHeader('Content-Disposition', `${activeUnsafe || req.query.download === '1' ? 'attachment' : 'inline'}; filename*=UTF-8''${encodeURIComponent(file.name)}`);
+  try {
+    const id = sanitizeId(String(req.params.id || ''));
+    const file = id ? await getFileRecord(sqlDb, id) : null;
+    if (!file) {
+      res.status(404).json({ error: 'ফাইলটি পাওয়া যায়নি।' });
+      return;
+    }
+    const activeUnsafe = ACTIVE_UNSAFE_EXTENSIONS.includes(file.extension.toLowerCase());
+    res.setHeader('Content-Type', activeUnsafe ? 'text/plain; charset=utf-8' : file.mimeType || 'application/octet-stream');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader(
+      'Content-Disposition',
+      `${activeUnsafe || req.query.download === '1' ? 'attachment' : 'inline'}; filename*=UTF-8''${encodeURIComponent(file.name)}`
+    );
 
-  if (B2_CONFIG) {
-    try {
+    if (B2_CONFIG) {
       const b2Res = await b2GetObject(B2_CONFIG, file.storagePath);
       if (!b2Res.ok) {
         res.status(404).json({ error: 'Backblaze B2-তে ফাইলটি পাওয়া যায়নি।' });
@@ -862,270 +762,356 @@ app.get('/api/vault/files/:id/content', requirePinSession, async (req: AuthedReq
       }
       const ab = await b2Res.arrayBuffer();
       res.send(Buffer.from(ab));
-    } catch {
-      res.status(502).json({ error: 'Backblaze B2 থেকে ফাইল আনা যায়নি।' });
+      return;
     }
-    return;
-  }
 
-  const fullPath = safeResolveVaultFile(file.storagePath);
-  if (!fullPath || !fs.existsSync(fullPath)) {
-    res.status(404).json({ error: 'সার্ভারে ফাইলটির মূল ডেটা পাওয়া যায়নি।' });
-    return;
+    const fullPath = safeResolveVaultFile(file.storagePath);
+    if (!fullPath || !fs.existsSync(fullPath)) {
+      res.status(404).json({ error: 'সার্ভারে ফাইলটির মূল ডেটা পাওয়া যায়নি।' });
+      return;
+    }
+    fs.createReadStream(fullPath).pipe(res);
+  } catch {
+    res.status(502).json({ error: 'ফাইলটি আনা যায়নি।' });
   }
-  fs.createReadStream(fullPath).pipe(res);
+});
+
+app.post('/api/vault/files/bulk-move', requirePinSession, async (req: AuthedRequest, res: Response) => {
+  try {
+    const { fileIds, targetFolderId } = req.body as { fileIds?: unknown; targetFolderId?: unknown };
+    if (!Array.isArray(fileIds)) {
+      res.status(400).json({ error: 'ফাইলের তালিকা সঠিক নয়।' });
+      return;
+    }
+    const validIds = fileIds
+      .map((id) => (typeof id === 'string' ? sanitizeId(id) : null))
+      .filter((id): id is string => Boolean(id));
+    const dest = typeof targetFolderId === 'string' ? targetFolderId.slice(0, 128) : '';
+    const moved = await bulkMoveFileRecords(sqlDb, validIds, dest);
+    if (moved > 0) {
+      await appendActivityRow(sqlDb, { action: 'move', targetName: `${moved} টি ফাইল`, targetType: 'file' });
+    }
+    res.json({ ok: true, moved });
+  } catch (err) {
+    console.error('Bulk move error:', err instanceof Error ? err.message : String(err));
+    res.status(500).json({ error: 'ফাইল সরানো যায়নি।' });
+  }
+});
+
+app.post('/api/vault/files/bulk-trash', requirePinSession, async (req: AuthedRequest, res: Response) => {
+  try {
+    const { fileIds } = req.body as { fileIds?: unknown };
+    if (!Array.isArray(fileIds)) {
+      res.status(400).json({ error: 'ফাইলের তালিকা সঠিক নয়।' });
+      return;
+    }
+    const validIds = fileIds
+      .map((id) => (typeof id === 'string' ? sanitizeId(id) : null))
+      .filter((id): id is string => Boolean(id));
+    const count = await bulkTrashFileRecords(sqlDb, validIds);
+    if (count > 0) {
+      await appendActivityRow(sqlDb, { action: 'delete', targetName: `${count} টি ফাইল`, targetType: 'file' });
+    }
+    res.json({ ok: true, count });
+  } catch (err) {
+    console.error('Bulk trash error:', err instanceof Error ? err.message : String(err));
+    res.status(500).json({ error: 'ফাইল ফেলে রাখা যায়নি।' });
+  }
 });
 
 // Update file metadata (rename, star, trash, move, tags, description)
-app.patch('/api/vault/files/:id', requirePinSession, (req: AuthedRequest, res: Response) => {
-  const id = sanitizeId(String(req.params.id || ''));
-  const file = id ? vaultDb.files.find((f) => f.id === id) : undefined;
-  if (!file) {
-    res.status(404).json({ error: 'ফাইলটি পাওয়া যায়নি।' });
-    return;
-  }
-  const patch = req.body as Record<string, unknown>;
-  const oldName = file.name;
-  if (typeof patch.name === 'string' && patch.name.trim()) file.name = patch.name.trim().slice(0, 255);
-  if (typeof patch.folderId === 'string') file.folderId = patch.folderId.slice(0, 128);
-  if (typeof patch.starred === 'boolean') file.starred = patch.starred;
-  if (typeof patch.trashed === 'boolean') {
-    file.trashed = patch.trashed;
-    file.trashedAt = patch.trashed ? new Date().toISOString() : null;
-  }
-  if (Array.isArray(patch.tags)) {
-    file.tags = patch.tags
-      .slice(0, 12)
-      .map((t) => String(t).trim().slice(0, 40))
-      .filter(Boolean);
-  }
-  if (typeof patch.description === 'string') file.description = patch.description.trim().slice(0, 600);
-  file.updatedAt = new Date().toISOString();
-
-  if (typeof patch.name === 'string' && file.name !== oldName) {
-    appendActivity({ action: 'rename', targetName: file.name, targetId: file.id, targetType: 'file', details: `${oldName} থেকে পরিবর্তন` });
-  } else if (typeof patch.starred === 'boolean') {
-    appendActivity({ action: patch.starred ? 'star' : 'unstar', targetName: file.name, targetId: file.id, targetType: 'file' });
-  } else if (typeof patch.trashed === 'boolean') {
-    appendActivity({ action: patch.trashed ? 'delete' : 'restore', targetName: file.name, targetId: file.id, targetType: 'file' });
-  }
-  persistDb();
-  res.json({ file });
-});
-
-app.post('/api/vault/files/bulk-move', requirePinSession, (req: AuthedRequest, res: Response) => {
-  const { fileIds, targetFolderId } = req.body as { fileIds?: unknown; targetFolderId?: unknown };
-  if (!Array.isArray(fileIds)) {
-    res.status(400).json({ error: 'ফাইলের তালিকা সঠিক নয়।' });
-    return;
-  }
-  const dest = typeof targetFolderId === 'string' ? targetFolderId.slice(0, 128) : '';
-  const now = new Date().toISOString();
-  let moved = 0;
-  for (const rawId of fileIds) {
-    const file = vaultDb.files.find((f) => f.id === rawId);
-    if (file) {
-      file.folderId = dest;
-      file.updatedAt = now;
-      moved += 1;
+app.patch('/api/vault/files/:id', requirePinSession, async (req: AuthedRequest, res: Response) => {
+  try {
+    const id = sanitizeId(String(req.params.id || ''));
+    const file = id ? await getFileRecord(sqlDb, id) : null;
+    if (!file) {
+      res.status(404).json({ error: 'ফাইলটি পাওয়া যায়নি।' });
+      return;
     }
-  }
-  if (moved > 0) {
-    appendActivity({ action: 'move', targetName: `${moved} টি ফাইল`, targetType: 'file' });
-    persistDb();
-  }
-  res.json({ ok: true, moved });
-});
-
-app.post('/api/vault/files/bulk-trash', requirePinSession, (req: AuthedRequest, res: Response) => {
-  const { fileIds } = req.body as { fileIds?: unknown };
-  if (!Array.isArray(fileIds)) {
-    res.status(400).json({ error: 'ফাইলের তালিকা সঠিক নয়।' });
-    return;
-  }
-  const now = new Date().toISOString();
-  let count = 0;
-  for (const rawId of fileIds) {
-    const file = vaultDb.files.find((f) => f.id === rawId);
-    if (file) {
-      file.trashed = true;
-      file.trashedAt = now;
-      file.updatedAt = now;
-      count += 1;
+    const patch = req.body as Record<string, unknown>;
+    const oldName = file.name;
+    if (typeof patch.name === 'string' && patch.name.trim()) file.name = patch.name.trim().slice(0, 255);
+    if (typeof patch.folderId === 'string') file.folderId = patch.folderId.slice(0, 128);
+    if (typeof patch.starred === 'boolean') file.starred = patch.starred;
+    if (typeof patch.trashed === 'boolean') {
+      file.trashed = patch.trashed;
+      file.trashedAt = patch.trashed ? new Date().toISOString() : null;
     }
+    if (Array.isArray(patch.tags)) {
+      file.tags = patch.tags
+        .slice(0, 12)
+        .map((t) => String(t).trim().slice(0, 40))
+        .filter(Boolean);
+    }
+    if (typeof patch.description === 'string') file.description = patch.description.trim().slice(0, 600);
+    if (typeof patch.offlinePinned === 'boolean') file.offlinePinned = patch.offlinePinned;
+    if (typeof patch.capturedAt === 'string') {
+      const dt = new Date(patch.capturedAt);
+      file.capturedAt = Number.isNaN(dt.getTime()) ? undefined : dt.toISOString();
+    }
+    if (typeof patch.width === 'number' && Number.isFinite(patch.width) && patch.width > 0) {
+      file.width = Math.min(32768, Math.round(patch.width));
+    }
+    if (typeof patch.height === 'number' && Number.isFinite(patch.height) && patch.height > 0) {
+      file.height = Math.min(32768, Math.round(patch.height));
+    }
+    if (
+      typeof patch.thumbDataUrl === 'string' &&
+      patch.thumbDataUrl.length <= 120_000 &&
+      /^data:image\/(webp|jpeg);base64,[A-Za-z0-9+/=]+$/.test(patch.thumbDataUrl)
+    ) {
+      file.thumbDataUrl = patch.thumbDataUrl;
+    }
+    if (typeof patch.dominantColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(patch.dominantColor)) {
+      file.dominantColor = patch.dominantColor;
+    }
+    file.updatedAt = new Date().toISOString();
+
+    await updateFileRecord(sqlDb, file);
+    if (typeof patch.name === 'string' && file.name !== oldName) {
+      await appendActivityRow(sqlDb, {
+        action: 'rename',
+        targetName: file.name,
+        targetId: file.id,
+        targetType: 'file',
+        details: `${oldName} থেকে পরিবর্তন`,
+      });
+    } else if (typeof patch.starred === 'boolean') {
+      await appendActivityRow(sqlDb, {
+        action: patch.starred ? 'star' : 'unstar',
+        targetName: file.name,
+        targetId: file.id,
+        targetType: 'file',
+      });
+    } else if (typeof patch.trashed === 'boolean') {
+      await appendActivityRow(sqlDb, {
+        action: patch.trashed ? 'delete' : 'restore',
+        targetName: file.name,
+        targetId: file.id,
+        targetType: 'file',
+      });
+    }
+    res.json({ file });
+  } catch (err) {
+    console.error('File update error:', err instanceof Error ? err.message : String(err));
+    res.status(500).json({ error: 'ফাইলের তথ্য হালনাগাদ করা যায়নি।' });
   }
-  if (count > 0) {
-    appendActivity({ action: 'delete', targetName: `${count} টি ফাইল`, targetType: 'file' });
-    persistDb();
-  }
-  res.json({ ok: true, count });
 });
 
 app.delete('/api/vault/files/:id', requirePinSession, async (req: AuthedRequest, res: Response) => {
-  const id = sanitizeId(String(req.params.id || ''));
-  const idx = id ? vaultDb.files.findIndex((f) => f.id === id) : -1;
-  if (idx === -1) {
-    res.status(404).json({ error: 'ফাইলটি পাওয়া যায়নি।' });
-    return;
-  }
-  const [removed] = vaultDb.files.splice(idx, 1);
-  if (B2_CONFIG) {
-    await b2DeleteObject(B2_CONFIG, removed.storagePath).catch(() => {});
-  } else {
-    const fullPath = safeResolveVaultFile(removed.storagePath);
-    if (fullPath && fs.existsSync(fullPath)) {
-      try {
-        fs.unlinkSync(fullPath);
-        const parentDir = path.dirname(fullPath);
-        if (parentDir.startsWith(VAULT_FILES_DIR + path.sep) && fs.readdirSync(parentDir).length === 0) {
-          fs.rmdirSync(parentDir);
+  try {
+    const id = sanitizeId(String(req.params.id || ''));
+    const removed = id ? await getFileRecord(sqlDb, id) : null;
+    if (!removed) {
+      res.status(404).json({ error: 'ফাইলটি পাওয়া যায়নি।' });
+      return;
+    }
+    await deleteFileRecord(sqlDb, removed.id);
+    if (B2_CONFIG) {
+      await b2DeleteObject(B2_CONFIG, removed.storagePath).catch(() => {});
+    } else {
+      const fullPath = safeResolveVaultFile(removed.storagePath);
+      if (fullPath && fs.existsSync(fullPath)) {
+        try {
+          fs.unlinkSync(fullPath);
+          const parentDir = path.dirname(fullPath);
+          if (parentDir.startsWith(VAULT_FILES_DIR + path.sep) && fs.readdirSync(parentDir).length === 0) {
+            fs.rmdirSync(parentDir);
+          }
+        } catch {
+          // ignore cleanup error
         }
-      } catch {
-        // ignore cleanup error
       }
     }
+    await appendActivityRow(sqlDb, {
+      action: 'permanent_delete',
+      targetName: removed.name,
+      targetId: removed.id,
+      targetType: 'file',
+    });
+    res.json({ ok: true });
+  } catch (err) {
+    console.error('File delete error:', err instanceof Error ? err.message : String(err));
+    res.status(500).json({ error: 'ফাইলটি স্থায়ীভাবে মুছে ফেলা যায়নি।' });
   }
-  appendActivity({ action: 'permanent_delete', targetName: removed.name, targetId: removed.id, targetType: 'file' });
-  persistDb();
-  res.json({ ok: true });
 });
 
 app.post('/api/vault/trash/empty', requirePinSession, async (_req: AuthedRequest, res: Response) => {
-  const trashedFiles = vaultDb.files.filter((f) => f.trashed);
-  const trashedFolders = vaultDb.folders.filter((f) => f.trashed);
-  if (B2_CONFIG) {
-    await Promise.all(trashedFiles.map((f) => b2DeleteObject(B2_CONFIG, f.storagePath).catch(() => {})));
-  } else {
-    for (const file of trashedFiles) {
-    const fullPath = safeResolveVaultFile(file.storagePath);
-    if (fullPath && fs.existsSync(fullPath)) {
-      try {
-        fs.unlinkSync(fullPath);
-        const parentDir = path.dirname(fullPath);
-        if (parentDir.startsWith(VAULT_FILES_DIR + path.sep) && fs.readdirSync(parentDir).length === 0) {
-          fs.rmdirSync(parentDir);
+  try {
+    const trashedFiles = await purgeTrashRecords(sqlDb);
+    if (B2_CONFIG) {
+      await Promise.all(trashedFiles.map((f) => b2DeleteObject(B2_CONFIG, f.storagePath).catch(() => {})));
+    } else {
+      for (const file of trashedFiles) {
+        const fullPath = safeResolveVaultFile(file.storagePath);
+        if (fullPath && fs.existsSync(fullPath)) {
+          try {
+            fs.unlinkSync(fullPath);
+            const parentDir = path.dirname(fullPath);
+            if (parentDir.startsWith(VAULT_FILES_DIR + path.sep) && fs.readdirSync(parentDir).length === 0) {
+              fs.rmdirSync(parentDir);
+            }
+          } catch {
+            // ignore cleanup error
+          }
         }
-      } catch {
-        // ignore cleanup error
       }
     }
-    }
+    await appendActivityRow(sqlDb, {
+      action: 'permanent_delete',
+      targetName: `${trashedFiles.length} টি আইটেম`,
+      targetType: 'file',
+      details: 'ফেলে রাখা অংশ খালি করা হয়েছে',
+    });
+    res.json({ ok: true });
+  } catch (err) {
+    console.error('Empty trash error:', err instanceof Error ? err.message : String(err));
+    res.status(500).json({ error: 'ফেলে রাখা অংশ খালি করা যায়নি।' });
   }
-  vaultDb.files = vaultDb.files.filter((f) => !f.trashed);
-  vaultDb.folders = vaultDb.folders.filter((f) => !f.trashed);
-  appendActivity({
-    action: 'permanent_delete',
-    targetName: `${trashedFiles.length + trashedFolders.length} টি আইটেম`,
-    targetType: 'file',
-    details: 'ফেলে রাখা অংশ খালি করা হয়েছে',
-  });
-  persistDb();
-  res.json({ ok: true });
 });
 
 // Quick Notes (দ্রুত নোট) CRUD
-app.post('/api/vault/notes', requirePinSession, (req: AuthedRequest, res: Response) => {
-  const { title, content, color, pinned } = req.body as Record<string, unknown>;
-  const cleanTitle = typeof title === 'string' ? title.trim().slice(0, 140) : '';
-  const cleanContent = typeof content === 'string' ? content.trim().slice(0, 4000) : '';
-  if (!cleanTitle && !cleanContent) {
-    res.status(400).json({ error: 'নোটের শিরোনাম বা লেখা লিখুন।' });
-    return;
+app.post('/api/vault/notes', requirePinSession, async (req: AuthedRequest, res: Response) => {
+  try {
+    const { title, content, color, pinned } = req.body as Record<string, unknown>;
+    const cleanTitle = typeof title === 'string' ? title.trim().slice(0, 140) : '';
+    const cleanContent = typeof content === 'string' ? content.trim().slice(0, 4000) : '';
+    if (!cleanTitle && !cleanContent) {
+      res.status(400).json({ error: 'নোটের শিরোনাম বা লেখা লিখুন।' });
+      return;
+    }
+    const now = new Date().toISOString();
+    const note: StoredQuickNote = {
+      id: generateId('not'),
+      ownerId: 'owner',
+      title: cleanTitle || 'শিরোনামহীন নোট',
+      content: cleanContent,
+      color: typeof color === 'string' && ALLOWED_NOTE_COLORS.includes(color) ? color : 'indigo',
+      pinned: Boolean(pinned),
+      createdAt: now,
+      updatedAt: now,
+    };
+    await insertNoteRecord(sqlDb, note);
+    await appendActivityRow(sqlDb, {
+      action: 'note_create',
+      targetName: note.title,
+      targetId: note.id,
+      targetType: 'note',
+    });
+    res.status(201).json({ note });
+  } catch (err) {
+    console.error('Note create error:', err instanceof Error ? err.message : String(err));
+    res.status(500).json({ error: 'নোটটি সংরক্ষণ করা যায়নি।' });
   }
-  const allowedColors = ['indigo', 'teal', 'amber', 'rose', 'emerald', 'slate'];
-  const now = new Date().toISOString();
-  const note: StoredQuickNote = {
-    id: generateId('not'),
-    ownerId: 'owner',
-    title: cleanTitle || 'শিরোনামহীন নোট',
-    content: cleanContent,
-    color: typeof color === 'string' && allowedColors.includes(color) ? color : 'indigo',
-    pinned: Boolean(pinned),
-    createdAt: now,
-    updatedAt: now,
-  };
-  vaultDb.notes.unshift(note);
-  appendActivity({ action: 'note_create', targetName: note.title, targetId: note.id, targetType: 'note' });
-  persistDb();
-  res.status(201).json({ note });
 });
 
-app.patch('/api/vault/notes/:id', requirePinSession, (req: AuthedRequest, res: Response) => {
-  const id = sanitizeId(String(req.params.id || ''));
-  const note = id ? vaultDb.notes.find((n) => n.id === id) : undefined;
-  if (!note) {
-    res.status(404).json({ error: 'নোটটি পাওয়া যায়নি।' });
-    return;
+app.patch('/api/vault/notes/:id', requirePinSession, async (req: AuthedRequest, res: Response) => {
+  try {
+    const id = sanitizeId(String(req.params.id || ''));
+    const note = id ? await getNoteRecord(sqlDb, id) : null;
+    if (!note) {
+      res.status(404).json({ error: 'নোটটি পাওয়া যায়নি।' });
+      return;
+    }
+    const patch = req.body as Record<string, unknown>;
+    if (typeof patch.title === 'string') note.title = patch.title.trim().slice(0, 140) || 'শিরোনামহীন নোট';
+    if (typeof patch.content === 'string') note.content = patch.content.trim().slice(0, 4000);
+    if (typeof patch.color === 'string' && ALLOWED_NOTE_COLORS.includes(patch.color)) note.color = patch.color;
+    if (typeof patch.pinned === 'boolean') note.pinned = patch.pinned;
+    note.updatedAt = new Date().toISOString();
+    await updateNoteRecord(sqlDb, note);
+    await appendActivityRow(sqlDb, {
+      action: 'note_update',
+      targetName: note.title,
+      targetId: note.id,
+      targetType: 'note',
+    });
+    res.json({ note });
+  } catch (err) {
+    console.error('Note update error:', err instanceof Error ? err.message : String(err));
+    res.status(500).json({ error: 'নোটটি হালনাগাদ করা যায়নি।' });
   }
-  const patch = req.body as Record<string, unknown>;
-  if (typeof patch.title === 'string') note.title = patch.title.trim().slice(0, 140) || 'শিরোনামহীন নোট';
-  if (typeof patch.content === 'string') note.content = patch.content.trim().slice(0, 4000);
-  if (typeof patch.color === 'string') note.color = patch.color;
-  if (typeof patch.pinned === 'boolean') note.pinned = patch.pinned;
-  note.updatedAt = new Date().toISOString();
-  appendActivity({ action: 'note_update', targetName: note.title, targetId: note.id, targetType: 'note' });
-  persistDb();
-  res.json({ note });
 });
 
-app.delete('/api/vault/notes/:id', requirePinSession, (req: AuthedRequest, res: Response) => {
-  const id = sanitizeId(String(req.params.id || ''));
-  const idx = id ? vaultDb.notes.findIndex((n) => n.id === id) : -1;
-  if (idx === -1) {
-    res.status(404).json({ error: 'নোটটি পাওয়া যায়নি।' });
-    return;
+app.delete('/api/vault/notes/:id', requirePinSession, async (req: AuthedRequest, res: Response) => {
+  try {
+    const id = sanitizeId(String(req.params.id || ''));
+    const removed = id ? await deleteNoteRecord(sqlDb, id) : null;
+    if (!removed) {
+      res.status(404).json({ error: 'নোটটি পাওয়া যায়নি।' });
+      return;
+    }
+    await appendActivityRow(sqlDb, {
+      action: 'note_delete',
+      targetName: removed.title,
+      targetId: removed.id,
+      targetType: 'note',
+    });
+    res.json({ ok: true });
+  } catch (err) {
+    console.error('Note delete error:', err instanceof Error ? err.message : String(err));
+    res.status(500).json({ error: 'নোটটি মুছে ফেলা যায়নি।' });
   }
-  const [removed] = vaultDb.notes.splice(idx, 1);
-  appendActivity({ action: 'note_delete', targetName: removed.title, targetId: removed.id, targetType: 'note' });
-  persistDb();
-  res.json({ ok: true });
 });
 
 // Clear activities
-app.delete('/api/vault/activities', requirePinSession, (_req: AuthedRequest, res: Response) => {
-  vaultDb.activities = [];
-  persistDb();
-  res.json({ ok: true });
+app.delete('/api/vault/activities', requirePinSession, async (_req: AuthedRequest, res: Response) => {
+  try {
+    await clearActivitiesRows(sqlDb);
+    res.json({ ok: true });
+  } catch {
+    res.status(500).json({ error: 'ইতিহাস মুছে ফেলা যায়নি।' });
+  }
 });
 
 // Preferences update
-app.patch('/api/vault/preferences', requirePinSession, (req: AuthedRequest, res: Response) => {
-  const patch = req.body as Record<string, unknown>;
-  if (patch.theme === 'dark' || patch.theme === 'light') vaultDb.preferences.theme = patch.theme;
-  if (patch.defaultView === 'grid' || patch.defaultView === 'list' || patch.defaultView === 'mosaic') {
-    vaultDb.preferences.defaultView = patch.defaultView;
+app.patch('/api/vault/preferences', requirePinSession, async (req: AuthedRequest, res: Response) => {
+  try {
+    const prefs = await getPreferencesRecord(sqlDb, DEFAULT_QUOTA);
+    const patch = req.body as Record<string, unknown>;
+    if (patch.theme === 'dark' || patch.theme === 'light') prefs.theme = patch.theme;
+    if (patch.defaultView === 'grid' || patch.defaultView === 'list' || patch.defaultView === 'mosaic') {
+      prefs.defaultView = patch.defaultView;
+    }
+    if (typeof patch.aiSearchConsent === 'boolean') prefs.aiSearchConsent = patch.aiSearchConsent;
+    if (patch.autoLockMinutes === 0 || patch.autoLockMinutes === 5 || patch.autoLockMinutes === 15 || patch.autoLockMinutes === 30) {
+      prefs.autoLockMinutes = patch.autoLockMinutes;
+    }
+    if (typeof patch.ownerDisplayName === 'string' && patch.ownerDisplayName.trim()) {
+      prefs.ownerDisplayName = patch.ownerDisplayName.trim().slice(0, 120);
+    }
+    if (patch.fontChoice === 'shishir' || patch.fontChoice === 'hind' || patch.fontChoice === 'serif') {
+      prefs.fontChoice = patch.fontChoice;
+    }
+    prefs.updatedAt = new Date().toISOString();
+    await savePreferencesRecord(sqlDb, prefs);
+    res.json({ preferences: prefs });
+  } catch (err) {
+    console.error('Preferences update error:', err instanceof Error ? err.message : String(err));
+    res.status(500).json({ error: 'পছন্দসমূহ সংরক্ষণ করা যায়নি।' });
   }
-  if (typeof patch.aiSearchConsent === 'boolean') vaultDb.preferences.aiSearchConsent = patch.aiSearchConsent;
-  if (patch.autoLockMinutes === 0 || patch.autoLockMinutes === 5 || patch.autoLockMinutes === 15 || patch.autoLockMinutes === 30) {
-    vaultDb.preferences.autoLockMinutes = patch.autoLockMinutes;
-  }
-  if (typeof patch.ownerDisplayName === 'string' && patch.ownerDisplayName.trim()) {
-    vaultDb.preferences.ownerDisplayName = patch.ownerDisplayName.trim().slice(0, 120);
-  }
-  vaultDb.preferences.updatedAt = new Date().toISOString();
-  persistDb();
-  res.json({ preferences: vaultDb.preferences });
 });
 
 // Revoke device session
-app.post('/api/vault/devices/:id/revoke', requirePinSession, (req: AuthedRequest, res: Response) => {
-  const id = sanitizeId(String(req.params.id || ''));
-  const dev = id ? vaultDb.devices.find((d) => d.id === id) : undefined;
-  if (!dev) {
-    res.status(404).json({ error: 'ডিভাইসটি পাওয়া যায়নি।' });
-    return;
+app.post('/api/vault/devices/:id/revoke', requirePinSession, async (req: AuthedRequest, res: Response) => {
+  try {
+    const id = sanitizeId(String(req.params.id || ''));
+    const revoked = id ? await revokeDeviceRecord(sqlDb, id) : false;
+    if (!revoked) {
+      res.status(404).json({ error: 'ডিভাইসটি পাওয়া যায়নি।' });
+      return;
+    }
+    res.json({ ok: true });
+  } catch {
+    res.status(500).json({ error: 'ডিভাইসটি বিচ্ছিন্ন করা যায়নি।' });
   }
-  dev.revoked = true;
-  dev.lastSeenAt = new Date().toISOString();
-  persistDb();
-  res.json({ ok: true });
 });
 
 // ============================================================
-// Multi-Storage Pool Management (No private secrets ever stored)
+// Multi-Storage Pool Management (preserved intact; UI hidden behind flag)
 // ============================================================
-const MAX_POOL_QUOTA_BYTES = 100 * 1024 * 1024 * 1024 * 1024; // 100 TB upper bound
-const MIN_POOL_QUOTA_BYTES = 1024 * 1024; // 1 MB lower bound
+const MAX_POOL_QUOTA_BYTES = 100 * 1024 * 1024 * 1024 * 1024;
+const MIN_POOL_QUOTA_BYTES = 1024 * 1024;
 
 function sanitizeEnvPrefix(raw: unknown): string | undefined {
   if (typeof raw !== 'string') return undefined;
@@ -1139,158 +1125,171 @@ function sanitizeQuotaBytes(raw: unknown, fallback = DEFAULT_QUOTA): number {
   return Math.max(MIN_POOL_QUOTA_BYTES, Math.min(MAX_POOL_QUOTA_BYTES, Math.round(num)));
 }
 
-app.get('/api/storage-pools', requirePinSession, (_req: AuthedRequest, res: Response) => {
-  res.json({
-    pools: vaultDb.storagePools || [],
-    envPools: detectConfiguredEnvPools(process.env),
-    primaryPool: {
-      provider: 'backblaze_b2',
-      configured: Boolean(B2_CONFIG),
-      backend: B2_CONFIG ? 'b2' : 'local',
-      bucketName: B2_CONFIG?.bucket || 'local-preview',
-      quotaBytes: DEFAULT_QUOTA,
-    },
-  });
+app.get('/api/storage-pools', requirePinSession, async (_req: AuthedRequest, res: Response) => {
+  try {
+    const pools = await listStoragePools(sqlDb);
+    res.json({
+      pools,
+      envPools: detectConfiguredEnvPools(process.env),
+      primaryPool: {
+        provider: 'backblaze_b2',
+        configured: Boolean(B2_CONFIG),
+        backend: B2_CONFIG ? 'b2' : 'local',
+        bucketName: B2_CONFIG?.bucket || 'local-preview',
+        quotaBytes: DEFAULT_QUOTA,
+      },
+    });
+  } catch {
+    res.status(500).json({ error: 'স্টোরেজ পুলের তথ্য আনা যায়নি।' });
+  }
 });
 
-app.post('/api/storage-pools', requirePinSession, (req: AuthedRequest, res: Response) => {
-  const body = (req.body || {}) as Record<string, unknown>;
-  const name = typeof body.name === 'string' ? body.name.trim().slice(0, 100) : '';
-  if (!name) {
-    res.status(400).json({ error: 'স্টোরেজ পুলের একটি নাম দিন।' });
-    return;
-  }
-  const provider =
-    typeof body.provider === 'string' &&
-    (ALLOWED_POOL_PROVIDERS as readonly string[]).includes(body.provider)
-      ? (body.provider as StoredStoragePool['provider'])
-      : null;
-  if (!provider) {
-    res.status(400).json({ error: 'সঠিক স্টোরেজ প্রোভাইডার নির্বাচন করুন।' });
-    return;
-  }
-  const routingRule =
-    typeof body.routingRule === 'string' &&
-    (ALLOWED_ROUTING_RULES as readonly string[]).includes(body.routingRule)
-      ? (body.routingRule as StoredStoragePool['routingRule'])
-      : 'backup';
-  const rawUrl = typeof body.externalUrl === 'string' ? body.externalUrl.trim() : '';
-  const externalUrl = rawUrl ? sanitizeExternalUrl(rawUrl) : undefined;
-  if (rawUrl && !externalUrl) {
-    res.status(400).json({ error: 'শুধুমাত্র নিরাপদ http:// বা https:// লিংক দেওয়া যাবে।' });
-    return;
-  }
-  if ((vaultDb.storagePools || []).length >= 30) {
-    res.status(400).json({ error: 'সর্বোচ্চ ৩০টি স্টোরেজ পুল সংরক্ষণ করা যাবে।' });
-    return;
-  }
-
-  const now = new Date().toISOString();
-  const pool: StoredStoragePool = {
-    id: generateId('pool'),
-    ownerId: 'owner',
-    name,
-    provider,
-    quotaBytes: sanitizeQuotaBytes(body.quotaBytes),
-    envPrefix: sanitizeEnvPrefix(body.envPrefix),
-    bucketName: typeof body.bucketName === 'string' ? body.bucketName.trim().slice(0, 100) || undefined : undefined,
-    endpointHost: typeof body.endpointHost === 'string' ? body.endpointHost.trim().slice(0, 180) || undefined : undefined,
-    externalUrl,
-    routingRule,
-    notes: typeof body.notes === 'string' ? body.notes.trim().slice(0, 400) || undefined : undefined,
-    enabled: body.enabled !== false,
-    createdAt: now,
-    updatedAt: now,
-  };
-  if (!Array.isArray(vaultDb.storagePools)) vaultDb.storagePools = [];
-  vaultDb.storagePools.unshift(pool);
-  appendActivity({
-    action: 'storage_pool_create',
-    targetName: pool.name,
-    targetId: pool.id,
-    targetType: 'security',
-  });
-  persistDb();
-  res.status(201).json({ pool });
-});
-
-app.patch('/api/storage-pools/:id', requirePinSession, (req: AuthedRequest, res: Response) => {
-  const id = sanitizeId(String(req.params.id || ''));
-  const pool = id ? (vaultDb.storagePools || []).find((p) => p.id === id) : undefined;
-  if (!pool) {
-    res.status(404).json({ error: 'স্টোরেজ পুলটি পাওয়া যায়নি।' });
-    return;
-  }
-  const patch = (req.body || {}) as Record<string, unknown>;
-  if (typeof patch.name === 'string') {
-    const cleanName = patch.name.trim().slice(0, 100);
-    if (cleanName) pool.name = cleanName;
-  }
-  if (
-    typeof patch.provider === 'string' &&
-    (ALLOWED_POOL_PROVIDERS as readonly string[]).includes(patch.provider)
-  ) {
-    pool.provider = patch.provider as StoredStoragePool['provider'];
-  }
-  if (
-    typeof patch.routingRule === 'string' &&
-    (ALLOWED_ROUTING_RULES as readonly string[]).includes(patch.routingRule)
-  ) {
-    pool.routingRule = patch.routingRule as StoredStoragePool['routingRule'];
-  }
-  if (patch.quotaBytes !== undefined) {
-    pool.quotaBytes = sanitizeQuotaBytes(patch.quotaBytes, pool.quotaBytes);
-  }
-  if (patch.envPrefix !== undefined) {
-    pool.envPrefix = sanitizeEnvPrefix(patch.envPrefix);
-  }
-  if (typeof patch.bucketName === 'string') {
-    pool.bucketName = patch.bucketName.trim().slice(0, 100) || undefined;
-  }
-  if (typeof patch.endpointHost === 'string') {
-    pool.endpointHost = patch.endpointHost.trim().slice(0, 180) || undefined;
-  }
-  if (patch.externalUrl !== undefined) {
-    const rawUrl = typeof patch.externalUrl === 'string' ? patch.externalUrl.trim() : '';
-    if (rawUrl) {
-      const safe = sanitizeExternalUrl(rawUrl);
-      if (!safe) {
-        res.status(400).json({ error: 'শুধুমাত্র নিরাপদ http:// বা https:// লিংক দেওয়া যাবে।' });
-        return;
-      }
-      pool.externalUrl = safe;
-    } else {
-      pool.externalUrl = undefined;
+app.post('/api/storage-pools', requirePinSession, async (req: AuthedRequest, res: Response) => {
+  try {
+    const body = (req.body || {}) as Record<string, unknown>;
+    const name = typeof body.name === 'string' ? body.name.trim().slice(0, 100) : '';
+    if (!name) {
+      res.status(400).json({ error: 'স্টোরেজ পুলের একটি নাম দিন।' });
+      return;
     }
+    const provider =
+      typeof body.provider === 'string' &&
+      (ALLOWED_POOL_PROVIDERS as readonly string[]).includes(body.provider)
+        ? (body.provider as StoredStoragePool['provider'])
+        : null;
+    if (!provider) {
+      res.status(400).json({ error: 'সঠিক স্টোরেজ প্রোভাইডার নির্বাচন করুন।' });
+      return;
+    }
+    const routingRule =
+      typeof body.routingRule === 'string' &&
+      (ALLOWED_ROUTING_RULES as readonly string[]).includes(body.routingRule)
+        ? (body.routingRule as StoredStoragePool['routingRule'])
+        : 'backup';
+    const rawUrl = typeof body.externalUrl === 'string' ? body.externalUrl.trim() : '';
+    const externalUrl = rawUrl ? sanitizeExternalUrl(rawUrl) : undefined;
+    if (rawUrl && !externalUrl) {
+      res.status(400).json({ error: 'শুধুমাত্র নিরাপদ http:// বা https:// লিংক দেওয়া যাবে।' });
+      return;
+    }
+    const existingPools = await listStoragePools(sqlDb);
+    if (existingPools.length >= 30) {
+      res.status(400).json({ error: 'সর্বোচ্চ ৩০টি স্টোরেজ পুল সংরক্ষণ করা যাবে।' });
+      return;
+    }
+
+    const now = new Date().toISOString();
+    const pool: StoredStoragePool = {
+      id: generateId('pool'),
+      ownerId: 'owner',
+      name,
+      provider,
+      quotaBytes: sanitizeQuotaBytes(body.quotaBytes),
+      envPrefix: sanitizeEnvPrefix(body.envPrefix),
+      bucketName: typeof body.bucketName === 'string' ? body.bucketName.trim().slice(0, 100) || undefined : undefined,
+      endpointHost: typeof body.endpointHost === 'string' ? body.endpointHost.trim().slice(0, 180) || undefined : undefined,
+      externalUrl,
+      routingRule,
+      notes: typeof body.notes === 'string' ? body.notes.trim().slice(0, 400) || undefined : undefined,
+      enabled: body.enabled !== false,
+      createdAt: now,
+      updatedAt: now,
+    };
+    await insertStoragePoolRecord(sqlDb, pool);
+    await appendActivityRow(sqlDb, {
+      action: 'storage_pool_create',
+      targetName: pool.name,
+      targetId: pool.id,
+      targetType: 'security',
+    });
+    res.status(201).json({ pool });
+  } catch {
+    res.status(500).json({ error: 'স্টোরেজ পুল সংরক্ষণ করা যায়নি।' });
   }
-  if (typeof patch.notes === 'string') {
-    pool.notes = patch.notes.trim().slice(0, 400) || undefined;
-  }
-  if (typeof patch.enabled === 'boolean') {
-    pool.enabled = patch.enabled;
-  }
-  pool.updatedAt = new Date().toISOString();
-  persistDb();
-  res.json({ pool });
 });
 
-app.delete('/api/storage-pools/:id', requirePinSession, (req: AuthedRequest, res: Response) => {
-  const id = sanitizeId(String(req.params.id || ''));
-  const list = vaultDb.storagePools || [];
-  const idx = id ? list.findIndex((p) => p.id === id) : -1;
-  if (idx === -1) {
-    res.status(404).json({ error: 'স্টোরেজ পুলটি পাওয়া যায়নি।' });
-    return;
+app.patch('/api/storage-pools/:id', requirePinSession, async (req: AuthedRequest, res: Response) => {
+  try {
+    const id = sanitizeId(String(req.params.id || ''));
+    const pool = id ? await getStoragePoolRecord(sqlDb, id) : null;
+    if (!pool) {
+      res.status(404).json({ error: 'স্টোরেজ পুলটি পাওয়া যায়নি।' });
+      return;
+    }
+    const patch = (req.body || {}) as Record<string, unknown>;
+    if (typeof patch.name === 'string') {
+      const cleanName = patch.name.trim().slice(0, 100);
+      if (cleanName) pool.name = cleanName;
+    }
+    if (
+      typeof patch.provider === 'string' &&
+      (ALLOWED_POOL_PROVIDERS as readonly string[]).includes(patch.provider)
+    ) {
+      pool.provider = patch.provider as StoredStoragePool['provider'];
+    }
+    if (
+      typeof patch.routingRule === 'string' &&
+      (ALLOWED_ROUTING_RULES as readonly string[]).includes(patch.routingRule)
+    ) {
+      pool.routingRule = patch.routingRule as StoredStoragePool['routingRule'];
+    }
+    if (patch.quotaBytes !== undefined) {
+      pool.quotaBytes = sanitizeQuotaBytes(patch.quotaBytes, pool.quotaBytes);
+    }
+    if (patch.envPrefix !== undefined) {
+      pool.envPrefix = sanitizeEnvPrefix(patch.envPrefix);
+    }
+    if (typeof patch.bucketName === 'string') {
+      pool.bucketName = patch.bucketName.trim().slice(0, 100) || undefined;
+    }
+    if (typeof patch.endpointHost === 'string') {
+      pool.endpointHost = patch.endpointHost.trim().slice(0, 180) || undefined;
+    }
+    if (patch.externalUrl !== undefined) {
+      const rawUrl = typeof patch.externalUrl === 'string' ? patch.externalUrl.trim() : '';
+      if (rawUrl) {
+        const safe = sanitizeExternalUrl(rawUrl);
+        if (!safe) {
+          res.status(400).json({ error: 'শুধুমাত্র নিরাপদ http:// বা https:// লিংক দেওয়া যাবে।' });
+          return;
+        }
+        pool.externalUrl = safe;
+      } else {
+        pool.externalUrl = undefined;
+      }
+    }
+    if (typeof patch.notes === 'string') {
+      pool.notes = patch.notes.trim().slice(0, 400) || undefined;
+    }
+    if (typeof patch.enabled === 'boolean') {
+      pool.enabled = patch.enabled;
+    }
+    pool.updatedAt = new Date().toISOString();
+    await insertStoragePoolRecord(sqlDb, pool);
+    res.json({ pool });
+  } catch {
+    res.status(500).json({ error: 'স্টোরেজ পুল হালনাগাদ করা যায়নি।' });
   }
-  const [removed] = list.splice(idx, 1);
-  appendActivity({
-    action: 'storage_pool_delete',
-    targetName: removed.name,
-    targetId: removed.id,
-    targetType: 'security',
-  });
-  persistDb();
-  res.json({ ok: true });
+});
+
+app.delete('/api/storage-pools/:id', requirePinSession, async (req: AuthedRequest, res: Response) => {
+  try {
+    const id = sanitizeId(String(req.params.id || ''));
+    const removed = id ? await deleteStoragePoolRecord(sqlDb, id) : null;
+    if (!removed) {
+      res.status(404).json({ error: 'স্টোরেজ পুলটি পাওয়া যায়নি।' });
+      return;
+    }
+    await appendActivityRow(sqlDb, {
+      action: 'storage_pool_delete',
+      targetName: removed.name,
+      targetId: removed.id,
+      targetType: 'security',
+    });
+    res.json({ ok: true });
+  } catch {
+    res.status(500).json({ error: 'স্টোরেজ পুলটি মুছে ফেলা যায়নি।' });
+  }
 });
 
 // ============================================================
@@ -1385,31 +1384,64 @@ app.post('/api/ai-search', rateLimit(20), requirePinSession, async (req: AuthedR
   }
 });
 
-async function startServer(): Promise<void> {
+// ============================================================
+// Startup: initialize SQLite schema + safe backup & auto-migration
+// ============================================================
+
+async function bootstrapDatabase(): Promise<void> {
+  await ensureSchema(sqlDb);
+
+  const [state, existingPinHash] = await Promise.all([
+    getVaultState(sqlDb, DEFAULT_QUOTA),
+    getPinHash(sqlDb),
+  ]);
+  const isEmpty =
+    state.files.length === 0 &&
+    state.folders.length === 0 &&
+    state.notes.length === 0 &&
+    state.activities.length === 0 &&
+    state.devices.length === 0 &&
+    !existingPinHash;
+
+  if (!isEmpty) return;
+
+  if (fs.existsSync(LEGACY_JSON_PATH)) {
+    fs.mkdirSync(BACKUPS_DIR, { recursive: true });
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    const backupPath = path.join(BACKUPS_DIR, `vault-db.${stamp}.backup.json`);
+    fs.copyFileSync(LEGACY_JSON_PATH, backupPath);
+
+    const raw = JSON.parse(fs.readFileSync(LEGACY_JSON_PATH, 'utf8')) as Partial<VaultDb>;
+    const normalizedSource = normalizeVaultDb(raw, DEFAULT_QUOTA);
+    await importVaultJsonToSql(sqlDb, raw, DEFAULT_QUOTA);
+    const exported = await exportSqlToVaultJson(sqlDb, DEFAULT_QUOTA);
+    const parity = verifyMigrationParity(normalizedSource, exported);
+    if (!parity.ok) {
+      throw new Error(`SQLite migration parity failed: ${parity.mismatches.join('; ')}`);
+    }
+    console.log(`Migrated legacy vault-db.json to SQLite (backup preserved at ${path.relative(process.cwd(), backupPath)}).`);
+    return;
+  }
+
   if (B2_CONFIG) {
     try {
       const remoteDb = await b2ReadJson<Partial<VaultDb>>(B2_CONFIG, B2_DB_KEY);
       if (remoteDb) {
-        vaultDb = {
-          ...createEmptyDb(),
-          ...remoteDb,
-          folders: Array.isArray(remoteDb.folders) ? remoteDb.folders : [],
-          files: Array.isArray(remoteDb.files) ? remoteDb.files : [],
-          notes: Array.isArray(remoteDb.notes) ? remoteDb.notes : [],
-          activities: Array.isArray(remoteDb.activities) ? remoteDb.activities : [],
-          devices: Array.isArray(remoteDb.devices) ? remoteDb.devices : [],
-          storagePools: Array.isArray(remoteDb.storagePools) ? remoteDb.storagePools : [],
-          preferences: {
-            ...createEmptyDb().preferences,
-            ...(remoteDb.preferences || {}),
-          },
-        };
+        await importVaultJsonToSql(sqlDb, remoteDb, DEFAULT_QUOTA);
+        console.log('Imported Backblaze B2 vault-db.json into local SQLite mirror.');
       }
-      console.log('Backblaze B2 storage active.');
     } catch (err) {
-      console.error('Failed to load vault DB from Backblaze B2:', err instanceof Error ? err.message : String(err));
+      console.error('Failed to import vault DB from Backblaze B2:', err instanceof Error ? err.message : String(err));
     }
   }
+}
+
+async function startServer(): Promise<void> {
+  await bootstrapDatabase();
+  if (B2_CONFIG) {
+    console.log('Backblaze B2 object storage active.');
+  }
+
   const isProd = process.env.NODE_ENV === 'production';
 
   if (!isProd) {

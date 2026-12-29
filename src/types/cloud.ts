@@ -60,6 +60,7 @@ export type NavSection =
   | 'folders'
   | 'recent'
   | 'favourites'
+  | 'seasons'
   | 'notes'
   | 'map'
   | 'activity'
@@ -122,6 +123,7 @@ export interface Folder {
   parentId: string; // '' means root
   starred: boolean;
   trashed: boolean;
+  trashedAt?: Date | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -145,6 +147,10 @@ export interface FileItem {
   checksum?: string;
   width?: number;
   height?: number;
+  thumbDataUrl?: string;
+  dominantColor?: string;
+  capturedAt?: Date | null;
+  offlinePinned?: boolean;
   createdAt: Date;
   updatedAt: Date;
   trashedAt?: Date | null;
@@ -242,4 +248,8 @@ export interface ToastNotice {
   id: string;
   message: string;
   tone: 'info' | 'success' | 'warning' | 'error';
+  action?: {
+    label: string;
+    onClick: () => void;
+  };
 }

@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { AlertTriangle, RotateCcw, Trash2 } from 'lucide-react';
 import type { FileItem, Folder } from '../types/cloud';
 import { formatBytesBn, formatDateTimeBn, formatNumberBn } from '../utils/formatBn';
+import { formatTrashRemainingBn } from '../utils/trashHelpers';
 import { FileTypeIcon } from '../components/FileTypeIcon';
 import { FolderGlyph } from '../components/FolderGlyph';
 
@@ -40,8 +41,8 @@ export const TrashPage: React.FC<TrashPageProps> = ({
       <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4">
         <div className="space-y-1">
           <h1 className="mj-font-display text-3xl sm:text-4xl font-bold leading-tight">ফেলে রাখা</h1>
-          <p className="text-xs sm:text-sm text-[var(--mj-text-muted)]">
-            মুছে ফেলা ফাইল ও খোপ স্থায়ীভাবে মোছার আগে এখান থেকে পুনরুদ্ধার করতে পারবেন।
+          <p className="text-[15px] text-[var(--mj-text-muted)]">
+            মুছে ফেলা ফাইল ও খোপ স্থায়ীভাবে মোছার আগে এখান থেকে পুনরুদ্ধার করতে পারবেন। ৩০ দিন পর ফেলে রাখা ফাইল ও খোপ স্বয়ংক্রিয়ভাবে মুছে যাবে।
           </p>
         </div>
 
@@ -49,7 +50,7 @@ export const TrashPage: React.FC<TrashPageProps> = ({
           <button
             type="button"
             onClick={() => setConfirmEmpty(true)}
-            className="min-h-[42px] inline-flex items-center gap-2 px-4 py-2 rounded-full border border-[var(--mj-danger)]/40 bg-[var(--mj-danger)]/10 text-[var(--mj-danger)] text-xs sm:text-sm font-medium hover:bg-[var(--mj-danger)]/20 transition cursor-pointer whitespace-nowrap self-start sm:self-end"
+            className="min-h-[42px] inline-flex items-center gap-2 px-4 py-2 rounded-[10px] border border-[var(--mj-danger)]/40 bg-[var(--mj-danger)]/10 text-[var(--mj-danger)] text-xs sm:text-sm font-medium hover:bg-[var(--mj-danger)]/20 transition cursor-pointer whitespace-nowrap self-start sm:self-end"
           >
             <Trash2 className="w-4 h-4" />
             <span>সব স্থায়ীভাবে মুছুন ({formatNumberBn(totalItems)})</span>
@@ -58,15 +59,15 @@ export const TrashPage: React.FC<TrashPageProps> = ({
       </div>
 
       {totalItems === 0 ? (
-        <div className="rounded-[26px] border border-dashed border-[var(--mj-border)] bg-[var(--mj-surface)] py-16 px-6 text-center space-y-3">
+        <div className="rounded-[18px] border border-dashed border-[var(--mj-border)] bg-[var(--mj-surface)] py-16 px-6 text-center space-y-3">
           <Trash2 className="w-9 h-9 mx-auto text-[var(--mj-text-muted)] opacity-55" />
           <p className="mj-font-display text-lg font-bold">ফেলে রাখার জায়গাটি ফাঁকা</p>
-          <p className="text-xs text-[var(--mj-text-muted)]">
-            কোনো ফাইল বা খোপ মুছে ফেললে সেটি এখানে নিরাপদে জমা থাকবে।
+          <p className="text-[15px] text-[var(--mj-text-muted)]">
+            কোনো ফাইল বা খোপ মুছে ফেললে সেটি এখানে ৩০ দিন পর্যন্ত নিরাপদে জমা থাকবে।
           </p>
         </div>
       ) : (
-        <div className="rounded-[24px] border border-[var(--mj-border)] bg-[var(--mj-surface)] divide-y divide-[var(--mj-border)]/55 overflow-hidden">
+        <div className="rounded-[18px] border border-[var(--mj-border)] bg-[var(--mj-surface)] divide-y divide-[var(--mj-border)]/55 overflow-hidden">
           <AnimatePresence initial={false}>
             {trashedFolders.map((folder) => (
               <motion.div
@@ -81,15 +82,23 @@ export const TrashPage: React.FC<TrashPageProps> = ({
                 <div className="flex items-center gap-3.5 min-w-0">
                   <FolderGlyph color={folder.color} icon={folder.icon} size="sm" />
                   <div className="min-w-0">
-                    <div className="text-sm font-semibold truncate">{folder.name}</div>
-                    <div className="text-xs text-[var(--mj-text-muted)]">খোপ</div>
+                    <div className="text-[15px] font-semibold truncate">{folder.name}</div>
+                    <div className="text-xs text-[var(--mj-text-muted)] tabular-nums">
+                      খোপ
+                      {folder.trashedAt ? (
+                        <>
+                          <span className="mx-1.5" aria-hidden="true">·</span>
+                          {formatTrashRemainingBn(folder.trashedAt)}
+                        </>
+                      ) : null}
+                    </div>
                   </div>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
                   <button
                     type="button"
                     onClick={() => void onRestoreFolder(folder)}
-                    className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full border border-[var(--mj-border)] bg-[var(--mj-panel)] text-xs font-medium hover:border-[var(--mj-secondary)] cursor-pointer transition"
+                    className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-[10px] border border-[var(--mj-border)] bg-[var(--mj-panel)] text-xs font-medium hover:border-[var(--mj-secondary)] cursor-pointer transition"
                   >
                     <RotateCcw className="w-3.5 h-3.5 text-[var(--mj-secondary)]" />
                     <span>পুনরুদ্ধার</span>
@@ -97,7 +106,7 @@ export const TrashPage: React.FC<TrashPageProps> = ({
                   <button
                     type="button"
                     onClick={() => setConfirmItem({ kind: 'folder', item: folder })}
-                    className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full border border-[var(--mj-danger)]/35 text-[var(--mj-danger)] text-xs hover:bg-[var(--mj-danger)]/10 cursor-pointer transition"
+                    className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-[10px] border border-[var(--mj-danger)]/35 text-[var(--mj-danger)] text-xs hover:bg-[var(--mj-danger)]/10 cursor-pointer transition"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                     <span>স্থায়ীভাবে মুছুন</span>
@@ -117,15 +126,25 @@ export const TrashPage: React.FC<TrashPageProps> = ({
                 className="flex items-center justify-between gap-3 p-4 flex-wrap hover:bg-[var(--mj-elevated)]/45 transition-colors"
               >
                 <div className="flex items-center gap-3.5 min-w-0">
-                  <FileTypeIcon category={file.category} extension={file.extension} size="sm" />
+                  {file.thumbDataUrl ? (
+                    <img
+                      src={file.thumbDataUrl}
+                      alt={file.name}
+                      className="w-11 h-11 rounded-[10px] object-cover border border-[var(--mj-border)] shrink-0 bg-[var(--mj-panel)]"
+                    />
+                  ) : (
+                    <FileTypeIcon category={file.category} extension={file.extension} size="sm" />
+                  )}
                   <div className="min-w-0">
-                    <div className="text-sm font-semibold truncate">{file.name}</div>
+                    <div className="text-[15px] font-semibold truncate">{file.name}</div>
                     <div className="text-xs text-[var(--mj-text-muted)] tabular-nums">
                       {formatBytesBn(file.size)}
                       {file.trashedAt ? (
                         <>
                           <span className="mx-1.5" aria-hidden="true">·</span>
                           {formatDateTimeBn(file.trashedAt)}
+                          <span className="mx-1.5" aria-hidden="true">·</span>
+                          <span className="text-[var(--mj-accent)]">{formatTrashRemainingBn(file.trashedAt)}</span>
                         </>
                       ) : null}
                     </div>
@@ -135,7 +154,7 @@ export const TrashPage: React.FC<TrashPageProps> = ({
                   <button
                     type="button"
                     onClick={() => void onRestoreFile(file)}
-                    className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full border border-[var(--mj-border)] bg-[var(--mj-panel)] text-xs font-medium hover:border-[var(--mj-secondary)] cursor-pointer transition"
+                    className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-[10px] border border-[var(--mj-border)] bg-[var(--mj-panel)] text-xs font-medium hover:border-[var(--mj-secondary)] cursor-pointer transition"
                   >
                     <RotateCcw className="w-3.5 h-3.5 text-[var(--mj-secondary)]" />
                     <span>পুনরুদ্ধার</span>
@@ -143,7 +162,7 @@ export const TrashPage: React.FC<TrashPageProps> = ({
                   <button
                     type="button"
                     onClick={() => setConfirmItem({ kind: 'file', item: file })}
-                    className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full border border-[var(--mj-danger)]/35 text-[var(--mj-danger)] text-xs hover:bg-[var(--mj-danger)]/10 cursor-pointer transition"
+                    className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-[10px] border border-[var(--mj-danger)]/35 text-[var(--mj-danger)] text-xs hover:bg-[var(--mj-danger)]/10 cursor-pointer transition"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                     <span>স্থায়ীভাবে মুছুন</span>
@@ -170,7 +189,7 @@ export const TrashPage: React.FC<TrashPageProps> = ({
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.96, y: 6 }}
               onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-sm rounded-[24px] border border-[var(--mj-border)] bg-[var(--mj-sidebar)]/96 backdrop-blur-xl p-6 space-y-4 shadow-2xl"
+              className="w-full max-w-sm rounded-[18px] border border-[var(--mj-border)] bg-[var(--mj-sidebar)]/96 backdrop-blur-xl p-6 space-y-4 shadow-2xl"
             >
               <div className="flex items-center gap-3 text-[var(--mj-danger)]">
                 <AlertTriangle className="w-5 h-5 shrink-0" />
@@ -183,7 +202,7 @@ export const TrashPage: React.FC<TrashPageProps> = ({
                 <button
                   type="button"
                   onClick={() => setConfirmItem(null)}
-                  className="min-h-[40px] px-4 py-2 rounded-full border border-[var(--mj-border)] text-sm cursor-pointer"
+                  className="min-h-[40px] px-4 py-2 rounded-[10px] border border-[var(--mj-border)] text-sm cursor-pointer"
                 >
                   বাতিল
                 </button>
@@ -203,7 +222,7 @@ export const TrashPage: React.FC<TrashPageProps> = ({
                       setBusy(false);
                     }
                   }}
-                  className="min-h-[40px] px-5 py-2 rounded-full bg-[var(--mj-danger)] text-white text-sm font-semibold disabled:opacity-60 cursor-pointer"
+                  className="min-h-[40px] px-5 py-2 rounded-[10px] bg-[var(--mj-danger)] text-white text-sm font-semibold disabled:opacity-60 cursor-pointer"
                 >
                   {busy ? 'মুছছে…' : 'মুছে ফেলুন'}
                 </button>
@@ -228,7 +247,7 @@ export const TrashPage: React.FC<TrashPageProps> = ({
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.96, y: 6 }}
               onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-sm rounded-[24px] border border-[var(--mj-border)] bg-[var(--mj-sidebar)]/96 backdrop-blur-xl p-6 space-y-4 shadow-2xl"
+              className="w-full max-w-sm rounded-[18px] border border-[var(--mj-border)] bg-[var(--mj-sidebar)]/96 backdrop-blur-xl p-6 space-y-4 shadow-2xl"
             >
               <div className="flex items-center gap-3 text-[var(--mj-danger)]">
                 <AlertTriangle className="w-5 h-5 shrink-0" />
@@ -241,7 +260,7 @@ export const TrashPage: React.FC<TrashPageProps> = ({
                 <button
                   type="button"
                   onClick={() => setConfirmEmpty(false)}
-                  className="min-h-[40px] px-4 py-2 rounded-full border border-[var(--mj-border)] text-sm cursor-pointer"
+                  className="min-h-[40px] px-4 py-2 rounded-[10px] border border-[var(--mj-border)] text-sm cursor-pointer"
                 >
                   বাতিল
                 </button>
@@ -257,7 +276,7 @@ export const TrashPage: React.FC<TrashPageProps> = ({
                       setBusy(false);
                     }
                   }}
-                  className="min-h-[40px] px-5 py-2 rounded-full bg-[var(--mj-danger)] text-white text-sm font-semibold disabled:opacity-60 cursor-pointer"
+                  className="min-h-[40px] px-5 py-2 rounded-[10px] bg-[var(--mj-danger)] text-white text-sm font-semibold disabled:opacity-60 cursor-pointer"
                 >
                   {busy ? 'মুছে ফেলা হচ্ছে…' : 'হ্যাঁ, মুছে ফেলুন'}
                 </button>

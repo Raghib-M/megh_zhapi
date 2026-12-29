@@ -9,11 +9,6 @@ import {
   getStaggerDelayMs,
   interpolateValue,
 } from './motionHelpers';
-import { OWNER_EMAIL } from '../lib/firebase';
-
-test('owner email is updated to user Gmail address', () => {
-  assert.equal(OWNER_EMAIL, 'raghib.rm2008@gmail.com');
-});
 
 test('Bengali time-of-day greetings match morning, noon, afternoon, evening, night', () => {
   assert.equal(getBengaliGreeting(new Date('2026-12-26T08:00:00')), 'শুভ সকাল');

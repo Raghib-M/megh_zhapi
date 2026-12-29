@@ -1,10 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion, MotionConfig } from 'framer-motion';
 import {
+  Activity,
   BarChart3,
+  CalendarDays,
+  ChevronDown,
   Clock,
   CloudRain,
-  Database,
   Folder as FolderIcon,
   FolderOpen,
   Headphones,
@@ -22,6 +24,7 @@ import {
   StickyNote,
   Sun,
   Trash2,
+  Type,
   Upload,
   X,
 } from 'lucide-react';
@@ -52,10 +55,12 @@ import {
   readStoredSkySeason,
   type SkySeason,
 } from './utils/gardenHelpers';
+import { generateMediaMetadata } from './utils/thumbnailGenerator';
 import { DashboardPage } from './pages/DashboardPage';
 import { FileManagerPage } from './pages/FileManagerPage';
 import { NotesPage } from './pages/NotesPage';
 import { ConstellationMapPage } from './pages/ConstellationMapPage';
+import { SeasonsPage } from './pages/SeasonsPage';
 import { TrashPage } from './pages/TrashPage';
 import { ActivityPage } from './pages/ActivityPage';
 import { StorageAnalyticsPage } from './pages/StorageAnalyticsPage';
@@ -115,60 +120,77 @@ import {
 import { JhanpiBox3D } from './components/JhanpiBox3D';
 import { formatBytesBn, formatNumberBn, formatPercentBn } from './utils/formatBn';
 
-const NAV_GROUPS: Array<{
-  title: string;
-  items: Array<{ id: NavSection; label: string; icon: React.FC<{ className?: string }> }>;
+const PRIMARY_NAV: Array<{
+  id: NavSection;
+  label: string;
+  icon: React.FC<{ className?: string }>;
 }> = [
-  {
-    title: 'মূল ভল্ট',
-    items: [
-      { id: 'dashboard', label: 'আমার আকাশ', icon: Home },
-      { id: 'files', label: 'আমার ঝাঁপি', icon: FolderOpen },
-      { id: 'folders', label: 'খোপ', icon: FolderIcon },
-      { id: 'recent', label: 'সাম্প্রতিক', icon: Clock },
-      { id: 'favourites', label: 'প্রিয়', icon: Star },
-    ],
-  },
-  {
-    title: 'সৃষ্টি ও বিশ্লেষণ',
-    items: [
-      { id: 'notes', label: 'দ্রুত নোট', icon: StickyNote },
-      { id: 'map', label: 'ফাইলের মানচিত্র', icon: Network },
-      { id: 'storage', label: 'জায়গার হিসাব', icon: BarChart3 },
-    ],
-  },
-  {
-    title: 'স্টোরেজ ও পুল',
-    items: [{ id: 'storage-pools', label: 'স্টোরেজ পুল', icon: Database }],
-  },
-  {
-    title: 'ব্যবস্থাপনা',
-    items: [
-      { id: 'activity', label: 'কাজের ইতিহাস', icon: Clock },
-      { id: 'trash', label: 'ফেলে রাখা', icon: Trash2 },
-    ],
-  },
+  { id: 'dashboard', label: 'আকাশ', icon: Home },
+  { id: 'files', label: 'ঝাঁপি', icon: FolderOpen },
+  { id: 'seasons', label: 'ঋতু', icon: CalendarDays },
+  { id: 'storage', label: 'হিসাব', icon: BarChart3 },
 ];
+
+const JHANPI_SUB_TABS: Array<{
+  id: NavSection;
+  label: string;
+  icon: React.FC<{ className?: string }>;
+}> = [
+  { id: 'files', label: 'সব ফাইল', icon: FolderOpen },
+  { id: 'folders', label: 'খোপ', icon: FolderIcon },
+  { id: 'notes', label: 'নোট', icon: StickyNote },
+  { id: 'recent', label: 'সাম্প্রতিক', icon: Clock },
+  { id: 'favourites', label: 'প্রিয়', icon: Star },
+  { id: 'trash', label: 'ফেলে রাখা', icon: Trash2 },
+];
+
+const HISAB_SUB_TABS: Array<{
+  id: NavSection;
+  label: string;
+  icon: React.FC<{ className?: string }>;
+}> = [
+  { id: 'storage', label: 'জায়গার হিসাব', icon: BarChart3 },
+  { id: 'map', label: 'ফাইলের মানচিত্র', icon: Network },
+];
+
+const FONT_QUICK_OPTIONS: Array<{ id: BnFontStyle; label: string }> = [
+  { id: 'shishir', label: 'শিশির' },
+  { id: 'tatsama', label: 'তৎসম' },
+  { id: 'sorolota', label: 'সরলতা' },
+];
+
+const JHANPI_SECTIONS = new Set<NavSection>(['files', 'folders', 'notes', 'recent', 'favourites', 'trash']);
+const HISAB_SECTIONS = new Set<NavSection>(['storage', 'map']);
+
+function getActivePrimaryNav(section: NavSection): NavSection {
+  if (JHANPI_SECTIONS.has(section)) return 'files';
+  if (HISAB_SECTIONS.has(section)) return 'storage';
+  if (section === 'seasons') return 'seasons';
+  return 'dashboard';
+}
+
+// Storage Pools stays hidden until files are routed to secondary buckets.
+const ENABLE_STORAGE_POOLS_UI = false;
 
 const MOBILE_TABS: Array<{ id: NavSection; label: string; icon: React.FC<{ className?: string }> }> = [
   { id: 'dashboard', label: 'আকাশ', icon: Home },
   { id: 'files', label: 'ঝাঁপি', icon: FolderOpen },
-  { id: 'storage', label: 'বিশ্লেষণ', icon: BarChart3 },
-  { id: 'storage-pools', label: 'পুল', icon: Database },
-  { id: 'settings', label: 'সেটিংস', icon: Settings },
+  { id: 'seasons', label: 'ঋতু', icon: CalendarDays },
+  { id: 'storage', label: 'হিসাব', icon: BarChart3 },
 ];
 
 const PAGE_TITLES: Record<NavSection, string> = {
-  dashboard: 'আমার আকাশ',
-  files: 'আমার ঝাঁপি',
+  dashboard: 'আকাশ',
+  files: 'ঝাঁপি',
   folders: 'খোপ',
   recent: 'সাম্প্রতিক',
   favourites: 'প্রিয়',
-  notes: 'দ্রুত নোট',
+  notes: 'নোট',
+  seasons: 'ঋতু',
   map: 'ফাইলের মানচিত্র',
   activity: 'কাজের ইতিহাস',
   trash: 'ফেলে রাখা',
-  storage: 'জায়গার হিসাব',
+  storage: 'হিসাব',
   'storage-pools': 'স্টোরেজ পুল',
   devices: 'আমার ডিভাইস',
   settings: 'সেটিংস',
@@ -183,7 +205,7 @@ function applyThemeClass(theme: ThemeMode): void {
   }
   const meta = document.querySelector('meta[name="theme-color"]');
   if (meta) {
-    meta.setAttribute('content', theme === 'dark' ? '#070B14' : '#F4F1E8');
+    meta.setAttribute('content', theme === 'dark' ? '#0A0F1C' : '#F4F1E8');
   }
 }
 
@@ -217,20 +239,7 @@ const MeghjhanpiWorkspace: React.FC = () => {
   const [bnFont, setBnFont] = useState<BnFontStyle>(() => {
     try {
       const saved = localStorage.getItem('meghjhanpi_bn_font');
-      const allowed: BnFontStyle[] = [
-        'shishir',
-        'kuyasha',
-        'showpnopuri',
-        'mayaboti',
-        'sangbadpatra',
-        'ekushey',
-        'purnopran',
-        'tatsama',
-        'sirajee',
-        'nolua',
-        'snigdha',
-        'sorolota',
-      ];
+      const allowed: BnFontStyle[] = ['shishir', 'tatsama', 'sorolota'];
       return saved && allowed.includes(saved as BnFontStyle) ? (saved as BnFontStyle) : 'shishir';
     } catch {
       return 'shishir';
@@ -256,6 +265,26 @@ const MeghjhanpiWorkspace: React.FC = () => {
   const [currentFolderId, setCurrentFolderId] = useState('');
   const [initialCategory, setInitialCategory] = useState<FileCategory | 'all'>('all');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [profileMenuOpen, setProfileMenuOpen] = useState(false);
+  const profileMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!profileMenuOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (profileMenuRef.current && !profileMenuRef.current.contains(e.target as Node)) {
+        setProfileMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setProfileMenuOpen(false);
+    };
+    window.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [profileMenuOpen]);
 
   const [folders, setFolders] = useState<Folder[]>([]);
   const [files, setFiles] = useState<FileItem[]>([]);
@@ -292,14 +321,20 @@ const MeghjhanpiWorkspace: React.FC = () => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const activeUploadHandles = useRef<Map<string, () => void>>(new Map());
   const lastActivityRef = useRef<number>(Date.now());
+  const thumbBackfillAttemptedRef = useRef<Set<string>>(new Set());
+  const thumbBackfillBusyRef = useRef(false);
 
-  const pushToast = useCallback((message: string, tone: ToastNotice['tone'] = 'info') => {
-    const id = generateEntityId('tst');
-    setToasts((prev) => [...prev.slice(-3), { id, message, tone }]);
-    window.setTimeout(() => {
-      setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, 4500);
-  }, []);
+  const pushToast = useCallback(
+    (message: string, tone: ToastNotice['tone'] = 'info', action?: ToastNotice['action']) => {
+      const id = generateEntityId('tst');
+      setToasts((prev) => [...prev.slice(-3), { id, message, tone, action }]);
+      const durationMs = action ? 6500 : 4500;
+      window.setTimeout(() => {
+        setToasts((prev) => prev.filter((t) => t.id !== id));
+      }, durationMs);
+    },
+    []
+  );
 
   const handleApiError = useCallback(
     (err: unknown, fallbackMessage: string) => {
@@ -653,8 +688,32 @@ const MeghjhanpiWorkspace: React.FC = () => {
             prev.map((t) => (t.id === taskId ? { ...t, progress: 100, status: 'completed' } : t))
           );
           setFiles((prev) => [savedFile, ...prev]);
+          thumbBackfillAttemptedRef.current.add(savedFile.id);
           pushToast(`"${resolvedName}" সফলভাবে ভল্টে সংরক্ষিত হয়েছে।`, 'success');
           void refreshVault(token);
+
+          // Generate compact thumbnail, dominant color, dimensions, and EXIF capture date quietly
+          void generateMediaMetadata(file, {
+            category: savedFile.category,
+            extension: savedFile.extension,
+            mimeType: savedFile.mimeType,
+          })
+            .then(async (meta) => {
+              if (
+                !meta.thumbDataUrl &&
+                !meta.dominantColor &&
+                !meta.capturedAt &&
+                !meta.width &&
+                !meta.height
+              ) {
+                return;
+              }
+              const updated = await updateVaultFile(token, savedFile.id, meta);
+              setFiles((prev) => prev.map((f) => (f.id === savedFile.id ? updated : f)));
+            })
+            .catch(() => {
+              // non-fatal: upload already succeeded
+            });
         })
         .catch((err) => {
           activeUploadHandles.current.delete(taskId);
@@ -791,6 +850,65 @@ const MeghjhanpiWorkspace: React.FC = () => {
     [session?.token]
   );
 
+  // Quiet background thumbnail / EXIF backfill for existing image, video, and PDF files
+  useEffect(() => {
+    const token = session?.token;
+    if (!token || dataLoading || typeof navigator === 'undefined' || !navigator.onLine) return;
+    if (thumbBackfillBusyRef.current) return;
+    if (typeof document !== 'undefined' && document.hidden) return;
+
+    const candidate = files.find((f) => {
+      if (f.trashed || f.thumbDataUrl) return false;
+      if (thumbBackfillAttemptedRef.current.has(f.id)) return false;
+      const ext = f.extension.toLowerCase();
+      if (ext === 'svg') return false;
+      return f.category === 'image' || f.category === 'video' || ext === 'pdf';
+    });
+    if (!candidate) return;
+
+    let cancelled = false;
+    thumbBackfillBusyRef.current = true;
+    thumbBackfillAttemptedRef.current.add(candidate.id);
+
+    const timer = window.setTimeout(async () => {
+      let blobUrl: string | null = null;
+      try {
+        blobUrl = await fetchFileBlobUrl(token, candidate.id);
+        if (cancelled) return;
+        const res = await fetch(blobUrl);
+        if (!res.ok) return;
+        const blob = await res.blob();
+        if (cancelled) return;
+        const meta = await generateMediaMetadata(blob, {
+          category: candidate.category,
+          extension: candidate.extension,
+          mimeType: candidate.mimeType,
+        });
+        if (
+          cancelled ||
+          (!meta.thumbDataUrl && !meta.dominantColor && !meta.capturedAt && !meta.width && !meta.height)
+        ) {
+          return;
+        }
+        const updated = await updateVaultFile(token, candidate.id, meta);
+        if (!cancelled) {
+          setFiles((prev) => prev.map((f) => (f.id === candidate.id ? updated : f)));
+        }
+      } catch {
+        // non-fatal background backfill
+      } finally {
+        if (blobUrl) URL.revokeObjectURL(blobUrl);
+        thumbBackfillBusyRef.current = false;
+      }
+    }, 850);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+      thumbBackfillBusyRef.current = false;
+    };
+  }, [dataLoading, files, session?.token]);
+
   // Quick Note actions
   const handleCreateNote = async (payload: { title: string; content: string; color: NoteColor; pinned?: boolean }) => {
     if (!session?.token) return;
@@ -865,6 +983,9 @@ const MeghjhanpiWorkspace: React.FC = () => {
       : '';
 
   const showRain = ambientEnabled && (section === 'dashboard' || section === 'map');
+  const activePrimaryNav = getActivePrimaryNav(section);
+  const showJhanpiSubTabs = JHANPI_SECTIONS.has(section);
+  const showHisabSubTabs = HISAB_SECTIONS.has(section);
 
   return (
     <div
@@ -962,99 +1083,80 @@ const MeghjhanpiWorkspace: React.FC = () => {
         />
       )}
 
-      {/* Desktop Detached Floating Sidebar (~248px, rounded-24px, glass blur) */}
+      {/* Desktop Detached Floating Sidebar (4 primary items: আকাশ, ঝাঁপি, ঋতু, হিসাব) */}
       <aside
-        className={`fixed md:sticky top-0 md:top-3 left-0 md:left-3 md:my-3 md:ml-3 z-40 h-screen md:h-[calc(100vh-1.5rem)] w-[256px] md:w-[248px] shrink-0 flex flex-col rounded-none md:rounded-[24px] border-r md:border border-[var(--mj-border)] bg-[var(--mj-sidebar)]/92 md:bg-[var(--mj-sidebar)]/84 backdrop-blur-xl shadow-[0_24px_60px_-28px_rgba(7,11,20,0.45)] transition-transform duration-250 ease-out ${
+        className={`fixed md:sticky top-0 md:top-3 left-0 md:left-3 md:my-3 md:ml-3 z-40 h-screen md:h-[calc(100vh-1.5rem)] w-[240px] md:w-[228px] shrink-0 flex flex-col rounded-none md:rounded-[18px] border-r md:border border-[var(--mj-border)] bg-[var(--mj-sidebar)]/94 md:bg-[var(--mj-sidebar)]/88 backdrop-blur-xl transition-transform duration-200 ease-out ${
           mobileMenuOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'
         }`}
+        style={{ boxShadow: 'var(--mj-elev-2)' }}
       >
-        <div className="h-[68px] px-4 flex items-center justify-between shrink-0">
+        <div className="h-[64px] px-4 flex items-center justify-between shrink-0">
           <button
             type="button"
             onClick={() => handleNavigate('dashboard')}
             className="group flex items-center gap-2.5 text-left cursor-pointer min-w-0"
           >
-            <MeghjhanpiLogo size={32} animated={ambientEnabled} />
+            <MeghjhanpiLogo size={30} animated={ambientEnabled} />
             <MeghjhanpiWordmark variant={wordmarkStyle} size="sm" animated={ambientEnabled} />
           </button>
           <button
             type="button"
             aria-label="মেনু বন্ধ করুন"
             onClick={() => setMobileMenuOpen(false)}
-            className="md:hidden min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl hover:bg-[var(--mj-elevated)] cursor-pointer"
+            className="md:hidden min-h-[40px] min-w-[40px] flex items-center justify-center rounded-[10px] hover:bg-[var(--mj-elevated)] cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        <nav aria-label="মূল নেভিগেশন" className="flex-1 overflow-y-auto px-3 py-2 space-y-4">
-          {NAV_GROUPS.map((group) => (
-            <div key={group.title} className="space-y-0.5">
-              <div className="px-3 pb-1 text-[11px] font-medium text-[var(--mj-text-muted)]/70">
-                {group.title}
-              </div>
-              {group.items.map((item) => {
-                const Icon = item.icon;
-                const active = section === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => handleNavigate(item.id)}
-                    className={`relative w-full flex items-center justify-between gap-2 px-3 py-2 min-h-[38px] rounded-xl text-[13.5px] cursor-pointer whitespace-nowrap transition-colors ${
-                      active
-                        ? 'text-[var(--mj-text)] font-semibold'
-                        : 'text-[var(--mj-text-muted)] hover:text-[var(--mj-text)] hover:bg-[var(--mj-elevated)]/45'
+        <nav aria-label="মূল নেভিগেশন" className="flex-1 overflow-y-auto px-3 py-3 space-y-1">
+          {PRIMARY_NAV.map((item) => {
+            const Icon = item.icon;
+            const active = activePrimaryNav === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => handleNavigate(item.id)}
+                className={`relative w-full flex items-center justify-between gap-2.5 px-3.5 py-2.5 min-h-[44px] rounded-[10px] text-[15px] cursor-pointer whitespace-nowrap transition-colors duration-150 ${
+                  active
+                    ? 'text-[var(--mj-text)] font-semibold'
+                    : 'text-[var(--mj-text-muted)] hover:text-[var(--mj-text)] hover:bg-[var(--mj-elevated)]/50'
+                }`}
+              >
+                {active && (
+                  <motion.span
+                    layoutId="mj-nav-pill"
+                    transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                    className="absolute inset-0 rounded-[10px] bg-[var(--mj-primary)]/14 border border-[var(--mj-primary)]/28"
+                  />
+                )}
+                <span className="relative z-10 flex items-center gap-3 min-w-0">
+                  <Icon
+                    className={`w-[18px] h-[18px] shrink-0 transition-colors ${
+                      active ? 'text-[var(--mj-primary)]' : ''
                     }`}
-                  >
-                    {active && (
-                      <motion.span
-                        layoutId="mj-nav-pill"
-                        transition={{ type: 'spring', stiffness: 420, damping: 32 }}
-                        className="absolute inset-0 rounded-xl bg-[var(--mj-primary)]/14 border border-[var(--mj-primary)]/28"
-                      />
-                    )}
-                    <span className="relative z-10 flex items-center gap-2.5 min-w-0">
-                      <Icon
-                        className={`w-[17px] h-[17px] shrink-0 transition-colors ${
-                          active ? 'text-[var(--mj-primary)]' : ''
-                        }`}
-                      />
-                      <span className="truncate">{item.label}</span>
-                    </span>
-                    <span className="relative z-10 flex items-center gap-1.5 shrink-0">
-                      {item.id === 'trash' && trashedCount > 0 && (
-                        <span className="text-[11px] tabular-nums text-[var(--mj-text-muted)]">
-                          {formatNumberBn(trashedCount)}
-                        </span>
-                      )}
-                      {item.id === 'notes' && notes.length > 0 && (
-                        <span className="text-[11px] tabular-nums text-[var(--mj-text-muted)]">
-                          {formatNumberBn(notes.length)}
-                        </span>
-                      )}
-                      {active && (
-                        <span
-                          aria-hidden="true"
-                          className="w-1.5 h-1.5 rounded-full bg-[var(--mj-secondary)]"
-                        />
-                      )}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          ))}
+                  />
+                  <span className="truncate">{item.label}</span>
+                </span>
+                {item.id === 'files' && trashedCount > 0 && (
+                  <span className="relative z-10 text-xs tabular-nums text-[var(--mj-text-muted)]">
+                    {formatNumberBn(stats.totalFiles)}
+                  </span>
+                )}
+              </button>
+            );
+          })}
         </nav>
 
-        {/* Bottom: Circular Storage Ring + Utility row + Owner Profile */}
+        {/* Bottom: Compact Storage Card + Quick Profile trigger */}
         <div className="p-3 border-t border-[var(--mj-border)] space-y-2.5 shrink-0">
           <button
             type="button"
             onClick={() => handleNavigate('storage')}
-            className="w-full flex items-center gap-3 rounded-2xl bg-[var(--mj-surface)]/80 border border-[var(--mj-border)] p-3 hover:border-[var(--mj-primary)]/45 transition cursor-pointer text-left"
+            className="w-full flex items-center gap-3 rounded-[10px] bg-[var(--mj-surface)] border border-[var(--mj-border)] p-2.5 hover:border-[var(--mj-secondary)]/45 transition-colors cursor-pointer text-left"
           >
-            <svg viewBox="0 0 38 38" className="w-9 h-9 shrink-0 -rotate-90" aria-hidden="true">
+            <svg viewBox="0 0 38 38" className="w-8 h-8 shrink-0 -rotate-90" aria-hidden="true">
               <circle
                 cx="19"
                 cy="19"
@@ -1078,7 +1180,7 @@ const MeghjhanpiWorkspace: React.FC = () => {
             </svg>
             <div className="min-w-0 flex-1">
               <div className="flex items-center justify-between text-xs">
-                <span className="font-medium text-[var(--mj-text)]">জায়গার হিসাব</span>
+                <span className="font-medium text-[var(--mj-text)]">জায়গা</span>
                 <span className="text-[11px] tabular-nums text-[var(--mj-secondary)]">
                   {formatPercentBn(stats.usagePercent)}
                 </span>
@@ -1091,87 +1193,7 @@ const MeghjhanpiWorkspace: React.FC = () => {
 
           <PWAInstallButton variant="sidebar" />
 
-          <div className="grid grid-cols-6 md:grid-cols-5 gap-1">
-            <button
-              type="button"
-              onClick={toggleAmbient}
-              title={ambientEnabled ? 'বৃষ্টি ও মেঘ চালু' : 'বৃষ্টি ও মেঘ বন্ধ'}
-              aria-label="বৃষ্টি ও মেঘের অ্যানিমেশন"
-              className={`min-h-[36px] flex items-center justify-center rounded-xl transition cursor-pointer ${
-                ambientEnabled
-                  ? 'text-[var(--mj-secondary)] bg-[var(--mj-secondary)]/12'
-                  : 'text-[var(--mj-text-muted)] hover:text-[var(--mj-text)] hover:bg-[var(--mj-elevated)]'
-              }`}
-            >
-              <CloudRain className={`w-4 h-4 ${ambientEnabled ? 'mj-icon-bob' : ''}`} />
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setMobileMenuOpen(false);
-                setStudioOpen(true);
-              }}
-              title="বর্ষা স্টুডিও"
-              aria-label="বর্ষা স্টুডিও"
-              className={`md:hidden min-h-[36px] flex items-center justify-center rounded-xl transition cursor-pointer ${
-                soundPlaying
-                  ? 'text-[var(--mj-secondary)] bg-[var(--mj-secondary)]/12'
-                  : 'text-[var(--mj-text-muted)] hover:text-[var(--mj-text)] hover:bg-[var(--mj-elevated)]'
-              }`}
-            >
-              <Headphones className={`w-4 h-4 ${soundPlaying ? 'mj-icon-bob' : ''}`} />
-            </button>
-            <button
-              type="button"
-              onClick={() => void toggleTheme()}
-              title={theme === 'dark' ? 'কাগজবেলা থিম' : 'মেঘরাত থিম'}
-              aria-label="থিম পরিবর্তন করুন"
-              className="min-h-[36px] flex items-center justify-center rounded-xl text-[var(--mj-text-muted)] hover:text-[var(--mj-text)] hover:bg-[var(--mj-elevated)] transition cursor-pointer"
-            >
-              {theme === 'dark' ? (
-                <Sun className="w-4 h-4 mj-theme-icon" />
-              ) : (
-                <Moon className="w-4 h-4 mj-theme-icon" />
-              )}
-            </button>
-            <button
-              type="button"
-              onClick={() => setShortcutsOpen(true)}
-              title="কিবোর্ড শর্টকাট"
-              aria-label="কিবোর্ড শর্টকাট"
-              className="min-h-[36px] flex items-center justify-center rounded-xl text-[var(--mj-text-muted)] hover:text-[var(--mj-text)] hover:bg-[var(--mj-elevated)] transition cursor-pointer"
-            >
-              <Keyboard className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              onClick={() => handleNavigate('devices')}
-              title="আমার ডিভাইস"
-              aria-label="আমার ডিভাইস"
-              className={`min-h-[36px] flex items-center justify-center rounded-xl transition cursor-pointer ${
-                section === 'devices'
-                  ? 'bg-[var(--mj-elevated)] text-[var(--mj-primary)]'
-                  : 'text-[var(--mj-text-muted)] hover:text-[var(--mj-text)] hover:bg-[var(--mj-elevated)]'
-              }`}
-            >
-              <Smartphone className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              onClick={() => handleNavigate('settings')}
-              title="সেটিংস"
-              aria-label="সেটিংস"
-              className={`min-h-[36px] flex items-center justify-center rounded-xl transition cursor-pointer ${
-                section === 'settings'
-                  ? 'bg-[var(--mj-elevated)] text-[var(--mj-primary)]'
-                  : 'text-[var(--mj-text-muted)] hover:text-[var(--mj-text)] hover:bg-[var(--mj-elevated)]'
-              }`}
-            >
-              <Settings className="w-4 h-4" />
-            </button>
-          </div>
-
-          <div className="flex items-center justify-between gap-2 px-1.5 pt-1">
+          <div className="flex items-center justify-between gap-2 px-1 pt-0.5">
             <button
               type="button"
               onClick={() => handleNavigate('settings')}
@@ -1184,8 +1206,8 @@ const MeghjhanpiWorkspace: React.FC = () => {
                 <span className="block text-xs font-semibold truncate text-[var(--mj-text)]">
                   {ownerName}
                 </span>
-                <span className="block text-[10px] text-[var(--mj-text-muted)] truncate">
-                  ব্যক্তিগত ভল্ট
+                <span className="block text-[11px] text-[var(--mj-text-muted)] truncate">
+                  সেটিংস ও ডিভাইস
                 </span>
               </span>
             </button>
@@ -1197,7 +1219,7 @@ const MeghjhanpiWorkspace: React.FC = () => {
               }}
               aria-label="ভল্ট লক করুন"
               title="ভল্ট লক করুন (L)"
-              className="p-2 rounded-xl text-[var(--mj-text-muted)] hover:text-[var(--mj-danger)] hover:bg-[var(--mj-danger)]/10 transition cursor-pointer shrink-0"
+              className="p-2 rounded-[10px] text-[var(--mj-text-muted)] hover:text-[var(--mj-danger)] hover:bg-[var(--mj-danger)]/10 transition-colors cursor-pointer shrink-0"
             >
               <Lock className="w-3.5 h-3.5" />
             </button>
@@ -1207,23 +1229,26 @@ const MeghjhanpiWorkspace: React.FC = () => {
 
       {/* Main content area */}
       <div className="relative z-10 flex-1 flex flex-col min-w-0">
-        {/* Floating pill top bar */}
-        <div className="sticky top-0 z-30 px-3 pt-3 md:px-6 md:pt-3 mj-pt-safe pointer-events-none">
-          <header className="pointer-events-auto h-[58px] rounded-[20px] md:rounded-full flex items-center justify-between gap-3 px-3 md:px-5 border border-[var(--mj-border)] bg-[var(--mj-sidebar)]/80 backdrop-blur-xl shadow-[0_14px_40px_-24px_rgba(7,11,20,0.45)]">
-            <div className="flex items-center gap-2.5 min-w-0">
+        {/* Compact calm top bar */}
+        <div className="sticky top-0 z-30 px-3 pt-2.5 md:px-7 md:pt-3 mj-pt-safe pointer-events-none">
+          <header
+            className="pointer-events-auto h-[52px] md:h-[56px] rounded-[18px] flex items-center justify-between gap-3 px-3 md:px-4 border border-[var(--mj-border)] bg-[var(--mj-sidebar)]/84 backdrop-blur-xl"
+            style={{ boxShadow: 'var(--mj-elev-1)' }}
+          >
+            <div className="flex items-center gap-2 min-w-0">
               <button
                 type="button"
                 aria-label="মেনু খুলুন"
                 onClick={() => setMobileMenuOpen(true)}
-                className="md:hidden min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full hover:bg-[var(--mj-elevated)] cursor-pointer -ml-1"
+                className="md:hidden min-h-[40px] min-w-[40px] flex items-center justify-center rounded-[10px] hover:bg-[var(--mj-elevated)] cursor-pointer -ml-1"
               >
                 <Menu className="w-5 h-5" />
               </button>
               <span className="md:hidden shrink-0">
-                <MeghjhanpiLogo size={28} animated={ambientEnabled} />
+                <MeghjhanpiLogo size={26} animated={ambientEnabled} />
               </span>
               <div className="flex items-baseline gap-2 min-w-0">
-                <span className="mj-font-display text-base sm:text-lg font-bold truncate">
+                <span className="mj-font-display text-base sm:text-lg font-semibold truncate">
                   {PAGE_TITLES[section]}
                 </span>
                 {activeBreadcrumb && (
@@ -1234,54 +1259,196 @@ const MeghjhanpiWorkspace: React.FC = () => {
               </div>
             </div>
 
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
               <button
                 type="button"
                 onClick={() => setCommandOpen(true)}
                 aria-label="খুঁজুন"
-                className="min-h-[40px] min-w-[40px] sm:min-w-0 inline-flex items-center justify-center gap-2.5 px-2.5 sm:px-3.5 py-2 rounded-full border border-[var(--mj-border)] bg-[var(--mj-surface)]/75 text-xs text-[var(--mj-text-muted)] hover:border-[var(--mj-primary)]/50 hover:text-[var(--mj-text)] transition cursor-pointer whitespace-nowrap"
+                className="min-h-[38px] min-w-[38px] sm:min-w-0 inline-flex items-center justify-center gap-2 px-2.5 sm:px-3 rounded-[10px] border border-[var(--mj-border)] bg-[var(--mj-surface)] text-xs text-[var(--mj-text-muted)] hover:border-[var(--mj-primary)]/50 hover:text-[var(--mj-text)] transition-colors cursor-pointer whitespace-nowrap"
               >
                 <Search className="w-4 h-4 shrink-0" />
-                <span className="hidden sm:inline">খুঁজুন…</span>
+                <span className="hidden sm:inline">খুঁজুন</span>
                 <span className="hidden lg:inline font-mono text-[10px] opacity-75">
                   Ctrl+K
                 </span>
               </button>
 
-              <motion.button
+              <button
                 type="button"
-                whileHover={{ y: -1, scale: 1.02 }}
-                whileTap={{ scale: 0.97 }}
-                transition={{ type: 'spring', stiffness: 460, damping: 24 }}
                 onClick={() => fileInputRef.current?.click()}
-                className="hidden sm:inline-flex items-center gap-2 min-h-[40px] px-4 py-2 rounded-full bg-[var(--mj-primary)] text-[var(--mj-primary-fg)] text-xs sm:text-sm font-semibold cursor-pointer whitespace-nowrap hover:bg-[var(--mj-primary-hover)] transition-colors"
+                className="hidden sm:inline-flex items-center gap-1.5 min-h-[38px] px-3.5 rounded-[10px] bg-[var(--mj-primary)] text-[var(--mj-primary-fg)] text-xs sm:text-sm font-semibold cursor-pointer whitespace-nowrap hover:bg-[var(--mj-primary-hover)] transition-colors"
               >
                 <Upload className="w-4 h-4 shrink-0" />
                 <span>ফাইল যোগ করুন</span>
-              </motion.button>
-
-              <button
-                type="button"
-                onClick={() => setStudioOpen(true)}
-                aria-label="বর্ষা স্টুডিও"
-                title="বর্ষা স্টুডিও — শান্ত ধ্বনি ও মনোযোগ ঘড়ি"
-                className={`hidden sm:flex min-h-[40px] min-w-[40px] items-center justify-center rounded-full border transition cursor-pointer ${
-                  soundPlaying
-                    ? 'border-[var(--mj-secondary)]/55 bg-[var(--mj-secondary)]/14 text-[var(--mj-secondary)]'
-                    : 'border-[var(--mj-border)] bg-[var(--mj-surface)]/65 text-[var(--mj-text-muted)] hover:text-[var(--mj-secondary)]'
-                }`}
-              >
-                <Headphones className={`w-4 h-4 ${soundPlaying ? 'mj-icon-bob' : ''}`} />
               </button>
 
-              <button
-                type="button"
-                onClick={() => handleNavigate('settings')}
-                aria-label="প্রোফাইল ও সেটিংস"
-                className="w-9 h-9 rounded-full bg-[var(--mj-primary)]/18 border border-[var(--mj-primary)]/35 text-[var(--mj-primary)] text-xs font-bold flex items-center justify-center cursor-pointer shrink-0 hover:bg-[var(--mj-primary)]/28 transition"
-              >
-                {ownerInitial}
-              </button>
+              {/* Owner Profile Popover (Settings, Devices, Activity, Theme, 3-Font Picker, Lock) */}
+              <div ref={profileMenuRef} className="relative">
+                <button
+                  type="button"
+                  onClick={() => setProfileMenuOpen((v) => !v)}
+                  aria-label="প্রোফাইল ও মেনু"
+                  aria-expanded={profileMenuOpen}
+                  className="min-h-[38px] pl-1 pr-2 rounded-[10px] border border-[var(--mj-border)] bg-[var(--mj-surface)] flex items-center gap-1.5 cursor-pointer hover:border-[var(--mj-primary)]/45 transition-colors"
+                >
+                  <span className="w-7 h-7 rounded-full bg-[var(--mj-primary)]/18 border border-[var(--mj-primary)]/35 text-[var(--mj-primary)] text-xs font-bold flex items-center justify-center shrink-0">
+                    {ownerInitial}
+                  </span>
+                  <ChevronDown className="w-3.5 h-3.5 text-[var(--mj-text-muted)] hidden sm:block" />
+                </button>
+
+                <AnimatePresence>
+                  {profileMenuOpen && (
+                    <motion.div
+                      initial={{ opacity: 0, y: 6, scale: 0.98 }}
+                      animate={{ opacity: 1, y: 0, scale: 1 }}
+                      exit={{ opacity: 0, y: 4, scale: 0.98 }}
+                      transition={{ duration: 0.15, ease: [0.16, 1, 0.3, 1] }}
+                      className="absolute right-0 mt-2 w-64 rounded-[18px] border border-[var(--mj-border)] bg-[var(--mj-surface)] p-2 z-50"
+                      style={{ boxShadow: 'var(--mj-elev-3)' }}
+                    >
+                      <div className="px-3 py-2 border-b border-[var(--mj-border)]">
+                        <div className="text-sm font-semibold text-[var(--mj-text)] truncate">
+                          {ownerName}
+                        </div>
+                        <div className="text-xs text-[var(--mj-text-muted)]">
+                          ব্যক্তিগত ঝাঁপি
+                        </div>
+                      </div>
+
+                      <div className="py-1 space-y-0.5 border-b border-[var(--mj-border)]">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setProfileMenuOpen(false);
+                            handleNavigate('settings');
+                          }}
+                          className="w-full flex items-center gap-2.5 px-3 py-2 rounded-[10px] text-sm text-[var(--mj-text)] hover:bg-[var(--mj-elevated)] transition-colors cursor-pointer"
+                        >
+                          <Settings className="w-4 h-4 text-[var(--mj-primary)]" />
+                          <span>সেটিংস</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setProfileMenuOpen(false);
+                            handleNavigate('devices');
+                          }}
+                          className="w-full flex items-center gap-2.5 px-3 py-2 rounded-[10px] text-sm text-[var(--mj-text)] hover:bg-[var(--mj-elevated)] transition-colors cursor-pointer"
+                        >
+                          <Smartphone className="w-4 h-4 text-[var(--mj-secondary)]" />
+                          <span>আমার ডিভাইস</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setProfileMenuOpen(false);
+                            handleNavigate('activity');
+                          }}
+                          className="w-full flex items-center gap-2.5 px-3 py-2 rounded-[10px] text-sm text-[var(--mj-text)] hover:bg-[var(--mj-elevated)] transition-colors cursor-pointer"
+                        >
+                          <Activity className="w-4 h-4 text-[var(--mj-accent)]" />
+                          <span>কাজের ইতিহাস</span>
+                        </button>
+                      </div>
+
+                      <div className="py-2 px-3 space-y-2 border-b border-[var(--mj-border)]">
+                        <div className="flex items-center justify-between gap-2 text-xs text-[var(--mj-text-muted)]">
+                          <span className="inline-flex items-center gap-1.5">
+                            <Type className="w-3.5 h-3.5" />
+                            <span>ফন্ট</span>
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-3 gap-1">
+                          {FONT_QUICK_OPTIONS.map((opt) => {
+                            const selected = bnFont === opt.id;
+                            return (
+                              <button
+                                key={opt.id}
+                                type="button"
+                                onClick={() => setBnFont(opt.id)}
+                                className={`py-1.5 px-2 rounded-[8px] text-xs font-medium transition-colors cursor-pointer border ${
+                                  selected
+                                    ? 'bg-[var(--mj-primary)]/14 border-[var(--mj-primary)]/40 text-[var(--mj-primary)]'
+                                    : 'border-transparent text-[var(--mj-text-muted)] hover:bg-[var(--mj-elevated)] hover:text-[var(--mj-text)]'
+                                }`}
+                              >
+                                {opt.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      <div className="py-1 space-y-0.5 border-b border-[var(--mj-border)]">
+                        <button
+                          type="button"
+                          onClick={() => void toggleTheme()}
+                          className="w-full flex items-center justify-between gap-2.5 px-3 py-2 rounded-[10px] text-sm text-[var(--mj-text)] hover:bg-[var(--mj-elevated)] transition-colors cursor-pointer"
+                        >
+                          <span className="flex items-center gap-2.5">
+                            {theme === 'dark' ? (
+                              <Sun className="w-4 h-4 text-[var(--mj-accent)]" />
+                            ) : (
+                              <Moon className="w-4 h-4 text-[var(--mj-primary)]" />
+                            )}
+                            <span>{theme === 'dark' ? 'কাগজবেলা থিম' : 'রাতের আকাশ থিম'}</span>
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={toggleAmbient}
+                          className="w-full flex items-center justify-between gap-2.5 px-3 py-2 rounded-[10px] text-sm text-[var(--mj-text)] hover:bg-[var(--mj-elevated)] transition-colors cursor-pointer"
+                        >
+                          <span className="flex items-center gap-2.5">
+                            <CloudRain className="w-4 h-4 text-[var(--mj-secondary)]" />
+                            <span>{ambientEnabled ? 'বৃষ্টি বন্ধ করুন' : 'বৃষ্টি চালু করুন'}</span>
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setProfileMenuOpen(false);
+                            setStudioOpen(true);
+                          }}
+                          className="w-full flex items-center justify-between gap-2.5 px-3 py-2 rounded-[10px] text-sm text-[var(--mj-text)] hover:bg-[var(--mj-elevated)] transition-colors cursor-pointer"
+                        >
+                          <span className="flex items-center gap-2.5">
+                            <Headphones className="w-4 h-4 text-[var(--mj-secondary)]" />
+                            <span>বর্ষা স্টুডিও</span>
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setProfileMenuOpen(false);
+                            setShortcutsOpen(true);
+                          }}
+                          className="w-full flex items-center gap-2.5 px-3 py-2 rounded-[10px] text-sm text-[var(--mj-text)] hover:bg-[var(--mj-elevated)] transition-colors cursor-pointer"
+                        >
+                          <Keyboard className="w-4 h-4 text-[var(--mj-text-muted)]" />
+                          <span>কিবোর্ড শর্টকাট</span>
+                        </button>
+                      </div>
+
+                      <div className="pt-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setProfileMenuOpen(false);
+                            void lockOrLogout();
+                            pushToast('ভল্ট লক করা হয়েছে।', 'info');
+                          }}
+                          className="w-full flex items-center gap-2.5 px-3 py-2 rounded-[10px] text-sm text-[var(--mj-danger)] hover:bg-[var(--mj-danger)]/10 transition-colors cursor-pointer"
+                        >
+                          <Lock className="w-4 h-4" />
+                          <span>ভল্ট লক করুন</span>
+                        </button>
+                      </div>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              </div>
             </div>
           </header>
         </div>
@@ -1307,6 +1474,41 @@ const MeghjhanpiWorkspace: React.FC = () => {
                 exit={{ opacity: 0, y: -6 }}
                 transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
               >
+              {(showJhanpiSubTabs || showHisabSubTabs) && (
+                <div className="mb-6 flex items-center gap-1.5 overflow-x-auto pb-1 border-b border-[var(--mj-border)]">
+                  {(showJhanpiSubTabs ? JHANPI_SUB_TABS : HISAB_SUB_TABS).map((tab) => {
+                    const TabIcon = tab.icon;
+                    const isTabActive = section === tab.id;
+                    return (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => handleNavigate(tab.id)}
+                        className={`relative shrink-0 whitespace-nowrap inline-flex items-center gap-2 px-3.5 py-2.5 text-sm font-medium transition-colors cursor-pointer ${
+                          isTabActive
+                            ? 'text-[var(--mj-primary)]'
+                            : 'text-[var(--mj-text-muted)] hover:text-[var(--mj-text)]'
+                        }`}
+                      >
+                        <TabIcon className="w-4 h-4 shrink-0" />
+                        <span>{tab.label}</span>
+                        {tab.id === 'trash' && trashedCount > 0 && (
+                          <span className="text-xs tabular-nums text-[var(--mj-text-muted)]">
+                            {formatNumberBn(trashedCount)}
+                          </span>
+                        )}
+                        {isTabActive && (
+                          <span
+                            aria-hidden="true"
+                            className="absolute inset-x-2 bottom-0 h-0.5 rounded-full bg-[var(--mj-primary)]"
+                          />
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
               {section === 'dashboard' && (
                 <DashboardPage
                   files={files}
@@ -1314,9 +1516,11 @@ const MeghjhanpiWorkspace: React.FC = () => {
                   notes={notes}
                   activities={activities}
                   stats={stats}
+                  theme={theme}
                   ownerDisplayName={preferences?.ownerDisplayName || session.displayName || ''}
                   onUploadFiles={handleUploadFiles}
                   onTriggerFilePicker={() => fileInputRef.current?.click()}
+                  onOpenSearch={() => setCommandOpen(true)}
                   onNewFolder={() => {
                     setEditingFolder(null);
                     setFolderModalOpen(true);
@@ -1335,6 +1539,14 @@ const MeghjhanpiWorkspace: React.FC = () => {
                       handleApiError(err, 'হালনাগাদ করা যায়নি।');
                     }
                   }}
+                />
+              )}
+
+              {section === 'seasons' && (
+                <SeasonsPage
+                  files={files}
+                  onPreviewFile={(file) => setPreviewState({ file, list: files.filter((f) => !f.trashed) })}
+                  onTriggerUpload={() => fileInputRef.current?.click()}
                 />
               )}
 
@@ -1375,7 +1587,16 @@ const MeghjhanpiWorkspace: React.FC = () => {
                     try {
                       await updateVaultFolder(session.token, folder.id, { trashed: true });
                       await refreshVault(session.token);
-                      pushToast(`"${folder.name}" ফেলে রাখা হয়েছে।`, 'info');
+                      const token = session.token;
+                      pushToast(`"${folder.name}" ফেলে রাখা হয়েছে।`, 'info', {
+                        label: 'পূর্বাবস্থায় ফিরুন',
+                        onClick: () => {
+                          void updateVaultFolder(token, folder.id, { trashed: false })
+                            .then(() => refreshVault(token))
+                            .then(() => pushToast(`"${folder.name}" ফিরিয়ে আনা হয়েছে।`, 'success'))
+                            .catch((e) => handleApiError(e, 'পুনরুদ্ধার করা যায়নি।'));
+                        },
+                      });
                     } catch (err) {
                       handleApiError(err, 'খোপ ফেলে রাখা যায়নি।');
                     }
@@ -1402,9 +1623,36 @@ const MeghjhanpiWorkspace: React.FC = () => {
                   }}
                   onMoveFiles={async (ids, destId) => {
                     try {
+                      const prevGroups = new Map<string, string[]>();
+                      for (const id of ids) {
+                        const existing = files.find((f) => f.id === id);
+                        if (!existing) continue;
+                        const prevFolder = existing.folderId || '';
+                        if (prevFolder === destId) continue;
+                        const list = prevGroups.get(prevFolder) || [];
+                        list.push(id);
+                        prevGroups.set(prevFolder, list);
+                      }
                       await bulkMoveVaultFiles(session.token, ids, destId);
                       await refreshVault(session.token);
-                      pushToast('ফাইল স্থানান্তর সম্পন্ন হয়েছে।', 'success');
+                      const token = session.token;
+                      if (prevGroups.size > 0) {
+                        pushToast('ফাইল স্থানান্তর সম্পন্ন হয়েছে।', 'success', {
+                          label: 'পূর্বাবস্থায় ফিরুন',
+                          onClick: () => {
+                            void Promise.all(
+                              Array.from(prevGroups.entries()).map(([origFolderId, groupIds]) =>
+                                bulkMoveVaultFiles(token, groupIds, origFolderId)
+                              )
+                            )
+                              .then(() => refreshVault(token))
+                              .then(() => pushToast('ফাইলগুলো আগের খোপে ফেরত আনা হয়েছে।', 'success'))
+                              .catch((e) => handleApiError(e, 'আগের অবস্থায় ফেরানো যায়নি।'));
+                          },
+                        });
+                      } else {
+                        pushToast('ফাইল স্থানান্তর সম্পন্ন হয়েছে।', 'success');
+                      }
                     } catch (err) {
                       handleApiError(err, 'ফাইল স্থানান্তর করা যায়নি।');
                     }
@@ -1413,7 +1661,18 @@ const MeghjhanpiWorkspace: React.FC = () => {
                     try {
                       await bulkTrashVaultFiles(session.token, ids);
                       await refreshVault(session.token);
-                      pushToast('নির্বাচিত ফাইল ফেলে রাখা হয়েছে।', 'info');
+                      const token = session.token;
+                      pushToast('নির্বাচিত ফাইল ফেলে রাখা হয়েছে।', 'info', {
+                        label: 'পূর্বাবস্থায় ফিরুন',
+                        onClick: () => {
+                          void Promise.all(
+                            ids.map((id) => updateVaultFile(token, id, { trashed: false }))
+                          )
+                            .then(() => refreshVault(token))
+                            .then(() => pushToast('ফাইলগুলো ফিরিয়ে আনা হয়েছে।', 'success'))
+                            .catch((e) => handleApiError(e, 'পুনরুদ্ধার করা যায়নি।'));
+                        },
+                      });
                     } catch (err) {
                       handleApiError(err, 'ফাইল ফেলে রাখা যায়নি।');
                     }
@@ -1514,7 +1773,16 @@ const MeghjhanpiWorkspace: React.FC = () => {
                     try {
                       await updateVaultFile(session.token, file.id, { trashed: true });
                       await refreshVault(session.token);
-                      pushToast(`"${file.name}" ফেলে রাখা হয়েছে।`, 'info');
+                      const token = session.token;
+                      pushToast(`"${file.name}" ফেলে রাখা হয়েছে।`, 'info', {
+                        label: 'পূর্বাবস্থায় ফিরুন',
+                        onClick: () => {
+                          void updateVaultFile(token, file.id, { trashed: false })
+                            .then(() => refreshVault(token))
+                            .then(() => pushToast(`"${file.name}" ফিরিয়ে আনা হয়েছে।`, 'success'))
+                            .catch((e) => handleApiError(e, 'পুনরুদ্ধার করা যায়নি।'));
+                        },
+                      });
                     } catch (err) {
                       handleApiError(err, 'ফাইল ফেলে রাখা যায়নি।');
                     }
@@ -1523,7 +1791,16 @@ const MeghjhanpiWorkspace: React.FC = () => {
                     try {
                       await updateVaultFolder(session.token, folder.id, { trashed: true });
                       await refreshVault(session.token);
-                      pushToast(`"${folder.name}" ফেলে রাখা হয়েছে।`, 'info');
+                      const token = session.token;
+                      pushToast(`"${folder.name}" ফেলে রাখা হয়েছে।`, 'info', {
+                        label: 'পূর্বাবস্থায় ফিরুন',
+                        onClick: () => {
+                          void updateVaultFolder(token, folder.id, { trashed: false })
+                            .then(() => refreshVault(token))
+                            .then(() => pushToast(`"${folder.name}" ফিরিয়ে আনা হয়েছে।`, 'success'))
+                            .catch((e) => handleApiError(e, 'পুনরুদ্ধার করা যায়নি।'));
+                        },
+                      });
                     } catch (err) {
                       handleApiError(err, 'খোপ ফেলে রাখা যায়নি।');
                     }
@@ -1531,7 +1808,7 @@ const MeghjhanpiWorkspace: React.FC = () => {
                 />
               )}
 
-              {section === 'storage-pools' && (
+              {ENABLE_STORAGE_POOLS_UI && section === 'storage-pools' && (
                 <StorageHubPage
                   token={session.token}
                   stats={stats}
@@ -1628,20 +1905,21 @@ const MeghjhanpiWorkspace: React.FC = () => {
         </main>
       </div>
 
-      {/* Mobile Floating Bottom Dock with sliding indicator & raised center upload button */}
+      {/* Mobile Bottom Dock (আকাশ · ঝাঁপি · + · ঋতু · হিসাব) */}
       <nav
         aria-label="মোবাইল নেভিগেশন"
-        className="md:hidden fixed bottom-3 inset-x-3 z-30 rounded-[24px] border border-[var(--mj-border)] bg-[var(--mj-sidebar)]/88 backdrop-blur-xl shadow-[0_18px_46px_-18px_rgba(7,11,20,0.62)] grid grid-cols-5 items-center h-[64px] px-1 mj-pb-safe"
+        className="md:hidden fixed bottom-2.5 inset-x-3 z-30 rounded-[18px] border border-[var(--mj-border)] bg-[var(--mj-sidebar)]/92 backdrop-blur-xl grid grid-cols-5 items-center h-[60px] px-1 mj-pb-safe"
+        style={{ boxShadow: 'var(--mj-elev-3)' }}
       >
         {[MOBILE_TABS[0], MOBILE_TABS[1]].map((tab) => {
           const Icon = tab.icon;
-          const active = section === tab.id;
+          const active = activePrimaryNav === tab.id;
           return (
             <button
               key={tab.id}
               type="button"
               onClick={() => handleNavigate(tab.id)}
-              className={`relative min-h-[48px] flex flex-col items-center justify-center gap-0.5 text-[10px] cursor-pointer transition-colors ${
+              className={`relative min-h-[46px] flex flex-col items-center justify-center gap-0.5 text-[11px] cursor-pointer transition-colors ${
                 active ? 'text-[var(--mj-primary)] font-semibold' : 'text-[var(--mj-text-muted)]'
               }`}
             >
@@ -1649,7 +1927,7 @@ const MeghjhanpiWorkspace: React.FC = () => {
                 <motion.span
                   layoutId="mj-dock-pill"
                   transition={{ type: 'spring', stiffness: 460, damping: 32 }}
-                  className="absolute inset-x-1.5 inset-y-1.5 rounded-2xl bg-[var(--mj-primary)]/14"
+                  className="absolute inset-x-1.5 inset-y-1.5 rounded-[10px] bg-[var(--mj-primary)]/14"
                 />
               )}
               <Icon className="relative z-10 w-[19px] h-[19px]" />
@@ -1662,24 +1940,25 @@ const MeghjhanpiWorkspace: React.FC = () => {
         <div className="flex items-center justify-center">
           <motion.button
             type="button"
-            whileTap={{ scale: 0.9 }}
+            whileTap={{ scale: 0.92 }}
             onClick={() => fileInputRef.current?.click()}
             aria-label="ফাইল যোগ করুন"
-            className="-mt-7 w-14 h-14 rounded-full bg-[var(--mj-primary)] text-[var(--mj-primary-fg)] shadow-[0_12px_28px_-8px_rgba(142,162,255,0.65)] border-4 border-[var(--mj-bg)] flex items-center justify-center cursor-pointer"
+            className="-mt-6 w-12 h-12 rounded-full bg-[var(--mj-primary)] text-[var(--mj-primary-fg)] border-4 border-[var(--mj-bg)] flex items-center justify-center cursor-pointer"
+            style={{ boxShadow: 'var(--mj-elev-2)' }}
           >
-            <Plus className="w-6 h-6" />
+            <Plus className="w-5 h-5" />
           </motion.button>
         </div>
 
-        {[MOBILE_TABS[2], MOBILE_TABS[4]].map((tab) => {
+        {[MOBILE_TABS[2], MOBILE_TABS[3]].map((tab) => {
           const Icon = tab.icon;
-          const active = section === tab.id;
+          const active = activePrimaryNav === tab.id;
           return (
             <button
               key={tab.id}
               type="button"
               onClick={() => handleNavigate(tab.id)}
-              className={`relative min-h-[48px] flex flex-col items-center justify-center gap-0.5 text-[10px] cursor-pointer transition-colors ${
+              className={`relative min-h-[46px] flex flex-col items-center justify-center gap-0.5 text-[11px] cursor-pointer transition-colors ${
                 active ? 'text-[var(--mj-primary)] font-semibold' : 'text-[var(--mj-text-muted)]'
               }`}
             >
@@ -1687,7 +1966,7 @@ const MeghjhanpiWorkspace: React.FC = () => {
                 <motion.span
                   layoutId="mj-dock-pill"
                   transition={{ type: 'spring', stiffness: 460, damping: 32 }}
-                  className="absolute inset-x-1.5 inset-y-1.5 rounded-2xl bg-[var(--mj-primary)]/14"
+                  className="absolute inset-x-1.5 inset-y-1.5 rounded-[10px] bg-[var(--mj-primary)]/14"
                 />
               )}
               <Icon className="relative z-10 w-[19px] h-[19px]" />

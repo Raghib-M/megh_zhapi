@@ -89,45 +89,62 @@
 
 @layer base {
   :root {
-    --font-display: 'Noto Serif Bengali', 'Baloo Da 2', 'AlinurShishir', Georgia, serif;
+    --font-display: 'AlinurShishir', 'Noto Serif Bengali', 'Baloo Da 2', Georgia, serif;
     --font-sans: 'Hind Siliguri', 'Noto Sans Bengali', system-ui, -apple-system, sans-serif;
     --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
 
-    /* কাগজবেলা — Warm Paper Light Theme */
+    /* Design system radii & motion */
+    --mj-radius-sm: 10px;
+    --mj-radius-lg: 18px;
+    --mj-ease: cubic-bezier(0.16, 1, 0.3, 1);
+    --mj-t-fast: 150ms;
+    --mj-t-base: 250ms;
+    --mj-t-sig: 600ms;
+
+    /* কাগজবেলা — Warm Paper Day Theme */
     --mj-bg: #F4F1E8;
     --mj-sidebar: #ECE8DC;
+    --mj-panel: #EAE5D8;
     --mj-surface: #FFFEF9;
-    --mj-elevated: #F1EDE2;
-    --mj-border: rgba(29, 39, 57, 0.13);
-    --mj-text: #1D2739;
-    --mj-text-muted: #58657A;
-    --mj-primary: #5B74E8;
-    --mj-primary-hover: #4A62D6;
+    --mj-elevated: #EFEBE0;
+    --mj-border: rgba(26, 34, 51, 0.13);
+    --mj-text: #1A2233;
+    --mj-text-muted: #56637A;
+    --mj-primary: #4F65D8;
+    --mj-primary-hover: #3F54C4;
     --mj-primary-fg: #FFFFFF;
-    --mj-secondary: #129178;
-    --mj-accent: #C28A20;
-    --mj-danger: #C24B65;
+    --mj-secondary: #1F9B8B;
+    --mj-accent: #B88024;
+    --mj-danger: #BF435E;
+    --mj-elev-1: 0 2px 8px -4px rgba(26, 34, 51, 0.12);
+    --mj-elev-2: 0 10px 28px -12px rgba(26, 34, 51, 0.18);
+    --mj-elev-3: 0 22px 54px -20px rgba(26, 34, 51, 0.24);
   }
 
   .dark {
-    /* মেঘরাত 2.0 — Deep Ink Monsoon Night */
-    --mj-bg: #070B14;
-    --mj-sidebar: #0D1524;
-    --mj-surface: #121E33;
-    --mj-elevated: #182740;
-    --mj-border: rgba(148, 178, 255, 0.14);
-    --mj-text: #EEF2FF;
-    --mj-text-muted: #94A3C4;
-    --mj-primary: #8EA2FF;
-    --mj-primary-hover: #A4B4FF;
-    --mj-primary-fg: #070B14;
-    --mj-secondary: #7EF0D4;
-    --mj-accent: #F2C66D;
+    /* নিজের আকাশ — Calm Night Theme */
+    --mj-bg: #0A0F1C;
+    --mj-sidebar: #0E1526;
+    --mj-panel: #0F1627;
+    --mj-surface: #121A2B;
+    --mj-elevated: #1A243A;
+    --mj-border: rgba(140, 158, 255, 0.15);
+    --mj-text: #EDF0F7;
+    --mj-text-muted: #96A4C2;
+    --mj-primary: #8C9EFF;
+    --mj-primary-hover: #A4B3FF;
+    --mj-primary-fg: #0A0F1C;
+    --mj-secondary: #62D6C5;
+    --mj-accent: #EBC77C;
     --mj-danger: #F28B9C;
+    --mj-elev-1: 0 2px 10px -4px rgba(0, 0, 0, 0.35);
+    --mj-elev-2: 0 12px 32px -16px rgba(0, 0, 0, 0.52);
+    --mj-elev-3: 0 26px 64px -24px rgba(0, 0, 0, 0.68);
   }
 
   html {
     font-family: var(--font-sans);
+    font-size: 15px;
     background-color: var(--mj-bg);
     color: var(--mj-text);
     -webkit-font-smoothing: antialiased;
@@ -135,7 +152,7 @@
   }
 
   html[data-bn-font='shishir'] {
-    --font-display: 'Noto Serif Bengali', 'Baloo Da 2', 'AlinurShishir', Georgia, serif;
+    --font-display: 'AlinurShishir', 'Noto Serif Bengali', Georgia, serif;
     --font-sans: 'Hind Siliguri', 'Noto Sans Bengali', system-ui, -apple-system, sans-serif;
   }
 
@@ -268,6 +285,13 @@
 .mj-canvas-texture {
   background-image: radial-gradient(color-mix(in srgb, var(--mj-border) 34%, transparent) 1px, transparent 1px);
   background-size: 32px 32px;
+}
+
+/* Tactile woven bamboo/cane crosshatch accent for Direction B folder strips & vessels */
+.mj-weave-strip {
+  background-image:
+    repeating-linear-gradient(45deg, rgba(255, 255, 255, 0.08) 0 1px, transparent 1px 6px),
+    repeating-linear-gradient(-45deg, rgba(0, 0, 0, 0.14) 0 1px, transparent 1px 6px);
 }
 
 .tabular-nums {

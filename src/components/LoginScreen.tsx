@@ -1,10 +1,9 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
 import {
   ArrowRight,
   CloudRain,
   Delete,
-  KeyRound,
   Lock,
   Moon,
   ShieldCheck,
@@ -16,8 +15,8 @@ import {
   readStoredWordmarkStyle,
   type WordmarkStyle,
 } from './MeghjhanpiWordmark';
-import { MonsoonSkyAmbient } from './MonsoonSkyAmbient';
-import { JhanpiBox3D } from './JhanpiBox3D';
+import { JhanpiVessel } from './JhanpiVessel';
+import { getSkyPhase } from '../utils/skyTheme';
 import { toAsciiDigits, toBengaliDigits } from '../utils/phoneHelpers';
 import type { ThemeMode } from '../types/cloud';
 
@@ -53,7 +52,8 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
   const [shakeKey, setShakeKey] = useState(0);
   const [unlocking, setUnlocking] = useState(false);
   const [hasErrorFlash, setHasErrorFlash] = useState(false);
-  const [parallax, setParallax] = useState({ x: 0, y: 0 });
+
+  const skyPhase = useMemo(() => getSkyPhase(new Date().getHours()), []);
 
   const triggerError = useCallback((msg?: string) => {
     if (msg) setLocalError(msg);
@@ -151,56 +151,35 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
     void attemptLogin(pin);
   };
 
-  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.pointerType !== 'mouse') return;
-    const nx = (e.clientX / window.innerWidth - 0.5) * 2;
-    const ny = (e.clientY / window.innerHeight - 0.5) * 2;
-    setParallax({ x: Number((nx * -8).toFixed(1)), y: Number((ny * -6).toFixed(1)) });
-  };
-
   const displayError = localError || authError;
   const lidOpen = unlocking || signingIn;
+  const lidProgress = lidOpen ? 1 : pin.length / PIN_LENGTH;
+  const horizonGradient =
+    theme === 'dark' ? skyPhase.darkHorizonGradient : skyPhase.lightHorizonGradient;
 
   return (
     <motion.div
-      onPointerMove={handlePointerMove}
       initial={{ opacity: 0 }}
-      animate={{ opacity: 1, scale: unlocking ? 1.03 : 1 }}
-      transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
-      className="relative min-h-screen w-full overflow-hidden bg-[var(--mj-bg)] text-[var(--mj-text)] flex flex-col"
+      animate={{ opacity: 1 }}
+      transition={{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }}
+      className="relative h-dvh min-h-[560px] w-full overflow-y-auto overflow-x-hidden bg-[var(--mj-bg)] text-[var(--mj-text)] flex flex-col"
     >
-      {/* Subtle grain texture */}
+      {/* Subtle time-of-day sky wash */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-x-0 top-0 h-[55vh]"
+        style={{ background: horizonGradient }}
+      />
       <div className="mj-grain" aria-hidden="true" />
 
-      {/* Atmospheric aurora glow + faint canvas rain + clickable drifting clouds */}
-      <MonsoonSkyAmbient enabled={ambientEnabled} intensity="full" />
-
-      {/* Unlocking light burst overlay */}
-      {lidOpen && (
-        <div
-          aria-hidden="true"
-          className="pointer-events-none fixed inset-0 z-30 flex items-center justify-center"
-        >
-          <div
-            className="w-[460px] h-[460px] rounded-full mj-unlock-light"
-            style={{
-              background:
-                'radial-gradient(circle, rgba(126, 240, 212, 0.42) 0%, rgba(142, 162, 255, 0.16) 45%, transparent 72%)',
-            }}
-          />
-        </div>
-      )}
-
-      {/* Minimal floating top bar controls */}
-      <header className="relative z-10 flex items-center justify-between px-5 md:px-10 h-[72px] shrink-0 gap-3 mj-pt-safe">
-        <div className="flex items-center gap-2.5">
-          <MeghjhanpiLogo size={32} animated={ambientEnabled} lidOpen={lidOpen} />
-          <span className="text-sm font-medium text-[var(--mj-text-muted)] hidden sm:inline">
-            ব্যক্তিগত ক্লাউড লাইব্রেরি
-          </span>
+      {/* Minimal top header */}
+      <header className="relative z-10 flex items-center justify-between px-4 sm:px-8 h-14 sm:h-16 shrink-0 gap-3 mj-pt-safe">
+        <div className="flex items-center gap-2 min-w-0">
+          <MeghjhanpiLogo size={26} animated={ambientEnabled} lidOpen={lidOpen} />
+          <MeghjhanpiWordmark variant={activeWordmark} size="sm" animated={false} />
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5">
           {onToggleAmbient && (
             <button
               type="button"
@@ -210,232 +189,192 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                   ? 'বৃষ্টি ও মেঘের অ্যানিমেশন বন্ধ করুন'
                   : 'বৃষ্টি ও মেঘের অ্যানিমেশন চালু করুন'
               }
-              title={ambientEnabled ? 'বৃষ্টি ও মেঘ চালু' : 'বৃষ্টি ও মেঘ বন্ধ'}
-              className={`min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border text-xs backdrop-blur-md transition cursor-pointer whitespace-nowrap ${
+              title={ambientEnabled ? 'বৃষ্টি চালু' : 'বৃষ্টি বন্ধ'}
+              className={`min-h-[38px] min-w-[38px] sm:px-3 inline-flex items-center justify-center gap-1.5 rounded-[10px] border text-xs transition-colors cursor-pointer whitespace-nowrap ${
                 ambientEnabled
-                  ? 'border-[var(--mj-secondary)]/35 bg-[var(--mj-sidebar)]/72 text-[var(--mj-text)]'
-                  : 'border-[var(--mj-border)] bg-[var(--mj-sidebar)]/65 text-[var(--mj-text-muted)] hover:text-[var(--mj-text)]'
+                  ? 'border-[var(--mj-secondary)]/35 bg-[var(--mj-surface)] text-[var(--mj-secondary)]'
+                  : 'border-[var(--mj-border)] bg-[var(--mj-surface)] text-[var(--mj-text-muted)] hover:text-[var(--mj-text)]'
               }`}
             >
-              <CloudRain
-                className={`w-3.5 h-3.5 ${ambientEnabled ? 'text-[var(--mj-secondary)] mj-icon-bob' : ''}`}
-              />
-              <span className="hidden sm:inline">{ambientEnabled ? 'বৃষ্টি চালু' : 'বৃষ্টি বন্ধ'}</span>
+              <CloudRain className="w-3.5 h-3.5 shrink-0" />
+              <span className="hidden sm:inline">{ambientEnabled ? 'বৃষ্টি' : 'শান্ত'}</span>
             </button>
           )}
           <button
             type="button"
             onClick={onToggleTheme}
             aria-label={
-              theme === 'dark' ? 'কাগজবেলা হালকা থিম চালু করুন' : 'মেঘরাত গাঢ় থিম চালু করুন'
+              theme === 'dark' ? 'কাগজবেলা হালকা থিম চালু করুন' : 'নিজের আকাশ গাঢ় থিম চালু করুন'
             }
-            className="min-h-[40px] inline-flex items-center gap-2 px-3.5 py-2 rounded-full border border-[var(--mj-border)] bg-[var(--mj-sidebar)]/72 backdrop-blur-md text-xs text-[var(--mj-text)] hover:bg-[var(--mj-elevated)] transition cursor-pointer whitespace-nowrap"
+            className="min-h-[38px] inline-flex items-center gap-1.5 px-3 rounded-[10px] border border-[var(--mj-border)] bg-[var(--mj-surface)] text-xs text-[var(--mj-text)] hover:bg-[var(--mj-elevated)] transition-colors cursor-pointer whitespace-nowrap"
           >
             {theme === 'dark' ? (
-              <Sun className="w-3.5 h-3.5 text-[var(--mj-accent)] mj-theme-icon" />
+              <Sun className="w-3.5 h-3.5 text-[var(--mj-accent)] shrink-0" />
             ) : (
-              <Moon className="w-3.5 h-3.5 text-[var(--mj-primary)] mj-theme-icon" />
+              <Moon className="w-3.5 h-3.5 text-[var(--mj-primary)] shrink-0" />
             )}
-            <span>{theme === 'dark' ? 'কাগজবেলা' : 'মেঘরাত'}</span>
+            <span>{theme === 'dark' ? 'কাগজবেলা' : 'রাত'}</span>
           </button>
         </div>
       </header>
 
-      {/* Centered gallery opening-the-ঝাঁপি portal */}
-      <main className="relative z-10 flex-1 flex items-center justify-center px-5 md:px-10 pb-10 pt-2">
-        <div className="w-full max-w-5xl grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-center">
-          {/* Left: Interactive 3D ঝাঁপি Box + Huge Bangla Display Wordmark */}
-          <div
-            className="lg:col-span-7 flex flex-col items-center lg:items-start text-center lg:text-left space-y-5 order-1"
-            style={{
-              transform: `translate3d(${parallax.x * 0.4}px, ${parallax.y * 0.35}px, 0)`,
-              transition: 'transform 450ms cubic-bezier(0.16, 1, 0.3, 1)',
-            }}
-          >
-            <motion.div
-              initial={{ opacity: 0, y: 18, scale: 0.94 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              transition={{ type: 'spring', stiffness: 240, damping: 24 }}
-              className="flex justify-center lg:justify-start"
-            >
-              <JhanpiBox3D size="lg" lidOpen={lidOpen} draggable lightSpill floating />
-            </motion.div>
-
-            <motion.div
-              initial={{ opacity: 0, y: 14 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ type: 'spring', stiffness: 260, damping: 26, delay: 0.08 }}
-              className="space-y-3"
-            >
-              <div className="flex justify-center lg:justify-start">
-                <MeghjhanpiWordmark
-                  variant={activeWordmark}
-                  size="hero"
-                  animated={ambientEnabled}
-                />
-              </div>
-              <h1 className="mj-font-display text-2xl sm:text-3xl lg:text-[2.15rem] font-bold leading-[1.3] text-[var(--mj-text)] text-balance">
-                আমার ফাইল, <span className="text-[var(--mj-primary)]">আমার নিজের আকাশ।</span>
-              </h1>
-              <p className="text-xs sm:text-sm text-[var(--mj-text-muted)] max-w-md mx-auto lg:mx-0">
-                একক মালিক · পিন সুরক্ষিত · সব ডিভাইসে এক ঝাঁপি
-              </p>
-            </motion.div>
+      {/* Single-screen centered ঝাঁপি unlock portal */}
+      <main className="relative z-10 flex-1 flex flex-col items-center justify-center px-4 pb-5 pt-1 sm:py-6">
+        <div className="w-full max-w-[356px] flex flex-col items-center gap-3 sm:gap-5">
+          {/* Interactive woven ঝাঁপি whose lid lifts as each PIN digit is entered */}
+          <div className="flex flex-col items-center text-center">
+            <div className="relative flex items-center justify-center">
+              <JhanpiVessel
+                size={96}
+                lidProgress={lidProgress}
+                glow={pin.length > 0 || lidOpen}
+              />
+            </div>
+            <h1 className="mj-font-display text-2xl sm:text-[1.9rem] font-semibold leading-tight text-[var(--mj-text)] mt-1">
+              নিজের আকাশ
+            </h1>
+            <p className="text-xs sm:text-sm text-[var(--mj-text-muted)] mt-0.5">
+              {skyPhase.labelBn} · ব্যক্তিগত ঝাঁপি
+            </p>
           </div>
 
-          {/* Right: Calm frosted glass PIN gate card */}
-          <motion.div
-            initial={{ opacity: 0, y: 18 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ type: 'spring', stiffness: 260, damping: 26, delay: 0.14 }}
-            className="lg:col-span-5 w-full max-w-[390px] mx-auto order-2"
+          {/* Calm single-elevation PIN card */}
+          <form
+            key={shakeKey}
+            onSubmit={handleSubmit}
+            className={`w-full rounded-[18px] border bg-[var(--mj-surface)] p-4 sm:p-5 space-y-3 sm:space-y-3.5 transition-colors duration-200 ${
+              displayError || hasErrorFlash
+                ? 'mj-shake border-[var(--mj-danger)]/60'
+                : unlocking
+                  ? 'border-[var(--mj-secondary)]/65'
+                  : 'border-[var(--mj-border)]'
+            }`}
+            style={{ boxShadow: 'var(--mj-elev-2)' }}
           >
-            <form
-              key={shakeKey}
-              onSubmit={handleSubmit}
-              className={`rounded-[24px] border bg-[var(--mj-sidebar)]/82 backdrop-blur-xl p-6 sm:p-7 space-y-5 shadow-[0_24px_70px_-28px_rgba(7,11,20,0.45)] transition-colors duration-200 ${
-                displayError || hasErrorFlash
-                  ? 'mj-shake border-[var(--mj-danger)]/55'
-                  : unlocking
-                    ? 'border-[var(--mj-secondary)]/65'
-                    : 'border-[var(--mj-border)]'
-              }`}
-            >
-              <div className="flex items-center justify-between gap-3">
-                <div>
-                  <h2 className="mj-font-display text-xl font-bold leading-tight">
-                    ঝাঁপি খুলুন
-                  </h2>
-                  <p className="text-xs text-[var(--mj-text-muted)] mt-0.5">
-                    ৪ সংখ্যার সিকিউরিটি পিন দিন
-                  </p>
-                </div>
-                <span className="text-xs tabular-nums text-[var(--mj-text-muted)] inline-flex items-center gap-1">
-                  <KeyRound className="w-3.5 h-3.5 text-[var(--mj-primary)]" />
-                  {toBengaliDigits(pin.length)}/{toBengaliDigits(PIN_LENGTH)}
-                </span>
-              </div>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-sm font-medium text-[var(--mj-text)]">
+                ৪ সংখ্যার পিন দিন
+              </span>
+              <span className="text-xs tabular-nums text-[var(--mj-text-muted)]">
+                {toBengaliDigits(pin.length)}/{toBengaliDigits(PIN_LENGTH)}
+              </span>
+            </div>
 
-              {/* Raindrop PIN dots with spring pop */}
-              <div className="relative flex items-center justify-center gap-6 py-4 rounded-2xl border border-[var(--mj-border)] bg-[var(--mj-bg)]/55">
-                <input
-                  id="vault-pin"
-                  name="pin"
-                  type="password"
-                  inputMode="numeric"
-                  autoComplete="off"
-                  maxLength={PIN_LENGTH}
-                  value={pin}
-                  onChange={(e) => {
-                    const digits = toAsciiDigits(e.target.value)
-                      .replace(/\D/g, '')
-                      .slice(0, PIN_LENGTH);
-                    setPin(digits);
-                    if (localError) setLocalError(null);
-                    if (authError) onClearError();
-                    if (hasErrorFlash) setHasErrorFlash(false);
-                  }}
-                  aria-label="৪ সংখ্যার সিকিউরিটি পিন"
-                  className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
-                />
-                {Array.from({ length: PIN_LENGTH }).map((_, idx) => {
-                  const filled = idx < pin.length;
-                  const errorState = hasErrorFlash || Boolean(displayError && pin.length === 0);
-                  return (
-                    <motion.span
-                      key={idx}
-                      aria-hidden="true"
-                      style={{ borderRadius: '0 50% 50% 50%' }}
-                      animate={
-                        filled
-                          ? { rotate: 45, scale: [0.65, 1.24, 1], y: [3, -2, 0] }
-                          : { rotate: 45, scale: 1, y: 0 }
-                      }
-                      transition={{ type: 'spring', stiffness: 460, damping: 20 }}
-                      className={`w-4 h-4 border-2 transition-colors duration-200 ${
-                        errorState
-                          ? 'bg-[var(--mj-danger)]/20 border-[var(--mj-danger)]'
-                          : filled
-                            ? 'bg-[var(--mj-secondary)] border-[var(--mj-secondary)] shadow-[0_0_16px_rgba(126,240,212,0.55)]'
-                            : 'bg-transparent border-[var(--mj-border)]'
-                      }`}
-                    />
-                  );
-                })}
-              </div>
+            {/* Raindrop PIN indicator dots */}
+            <div className="relative flex items-center justify-center gap-5 py-3 rounded-[10px] border border-[var(--mj-border)] bg-[var(--mj-panel)]/70">
+              <input
+                id="vault-pin"
+                name="pin"
+                type="password"
+                inputMode="numeric"
+                autoComplete="off"
+                maxLength={PIN_LENGTH}
+                value={pin}
+                onChange={(e) => {
+                  const digits = toAsciiDigits(e.target.value)
+                    .replace(/\D/g, '')
+                    .slice(0, PIN_LENGTH);
+                  setPin(digits);
+                  if (localError) setLocalError(null);
+                  if (authError) onClearError();
+                  if (hasErrorFlash) setHasErrorFlash(false);
+                }}
+                aria-label="৪ সংখ্যার সিকিউরিটি পিন"
+                className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+              />
+              {Array.from({ length: PIN_LENGTH }).map((_, idx) => {
+                const filled = idx < pin.length;
+                const errorState = hasErrorFlash || Boolean(displayError && pin.length === 0);
+                return (
+                  <motion.span
+                    key={idx}
+                    aria-hidden="true"
+                    style={{ borderRadius: '0 50% 50% 50%' }}
+                    animate={
+                      filled
+                        ? { rotate: 45, scale: [0.7, 1.2, 1], y: [2, -1, 0] }
+                        : { rotate: 45, scale: 1, y: 0 }
+                    }
+                    transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+                    className={`w-3.5 h-3.5 border-2 transition-colors duration-150 ${
+                      errorState
+                        ? 'bg-[var(--mj-danger)]/20 border-[var(--mj-danger)]'
+                        : filled
+                          ? 'bg-[var(--mj-secondary)] border-[var(--mj-secondary)]'
+                          : 'bg-transparent border-[var(--mj-border)]'
+                    }`}
+                  />
+                );
+              })}
+            </div>
 
-              {displayError && (
-                <div
-                  role="alert"
-                  className="rounded-xl border border-[var(--mj-danger)]/40 bg-[var(--mj-danger)]/10 px-3.5 py-2.5 text-xs text-[var(--mj-danger)]"
-                >
-                  {displayError}
-                </div>
-              )}
-
-              {/* Tactile Numeric Keypad (min 48px touch target) */}
-              <div className="grid grid-cols-3 gap-2" aria-label="পিন কিপ্যাড">
-                {KEYPAD_KEYS.map((key) => {
-                  const isClear = key === 'C';
-                  const isDel = key === 'DEL';
-                  return (
-                    <motion.button
-                      key={key}
-                      type="button"
-                      whileTap={{ scale: 0.93 }}
-                      transition={{ type: 'spring', stiffness: 520, damping: 28 }}
-                      onClick={() => handleDigit(key)}
-                      aria-label={
-                        isClear
-                          ? 'পিন মুছে ফেলুন'
-                          : isDel
-                            ? 'একটি সংখ্যা মুছুন'
-                            : `সংখ্যা ${toBengaliDigits(key)}`
-                      }
-                      className={`min-h-[48px] rounded-xl border transition-colors duration-150 cursor-pointer flex items-center justify-center ${
-                        isClear || isDel
-                          ? 'text-xs font-medium border-[var(--mj-border)] bg-[var(--mj-surface)]/55 text-[var(--mj-text-muted)] hover:text-[var(--mj-text)] hover:border-[var(--mj-primary)]/40'
-                          : 'text-lg font-semibold border-[var(--mj-border)] bg-[var(--mj-surface)]/85 text-[var(--mj-text)] tabular-nums hover:border-[var(--mj-secondary)]/55 hover:bg-[var(--mj-elevated)]'
-                      }`}
-                    >
-                      {isDel ? (
-                        <Delete className="w-4 h-4" />
-                      ) : isClear ? (
-                        <span>মুছুন</span>
-                      ) : (
-                        <span>{toBengaliDigits(key)}</span>
-                      )}
-                    </motion.button>
-                  );
-                })}
-              </div>
-
-              <motion.button
-                type="submit"
-                whileHover={{ y: -1 }}
-                whileTap={{ scale: 0.98 }}
-                disabled={signingIn || unlocking}
-                className="group min-h-[48px] w-full inline-flex items-center justify-center gap-2.5 px-4 py-3 rounded-xl bg-[var(--mj-primary)] text-[var(--mj-primary-fg)] font-semibold text-sm disabled:opacity-70 cursor-pointer transition-colors hover:bg-[var(--mj-primary-hover)]"
+            {displayError && (
+              <div
+                role="alert"
+                className="rounded-[10px] border border-[var(--mj-danger)]/40 bg-[var(--mj-danger)]/10 px-3 py-2 text-xs text-[var(--mj-danger)]"
               >
-                <Lock className="w-4 h-4 shrink-0" />
-                <span>
-                  {unlocking
-                    ? 'ঝাঁপি খোলা হচ্ছে…'
-                    : signingIn
-                      ? 'যাচাই করা হচ্ছে…'
-                      : 'ঝাঁপি খুলুন'}
-                </span>
-                <ArrowRight className="w-4 h-4 shrink-0 transition-transform duration-200 group-hover:translate-x-1" />
-              </motion.button>
-
-              <div className="pt-2 border-t border-[var(--mj-border)] flex items-center justify-between gap-2 text-[11px] text-[var(--mj-text-muted)]">
-                <span className="inline-flex items-center gap-1.5">
-                  <ShieldCheck className="w-3.5 h-3.5 shrink-0 text-[var(--mj-secondary)]" />
-                  <span>পিন সার্ভারে নিরাপদে যাচাই হয়</span>
-                </span>
+                {displayError}
               </div>
-            </form>
-          </motion.div>
+            )}
+
+            {/* Compact tactile numeric keypad (fits single 390×844 screen cleanly) */}
+            <div className="grid grid-cols-3 gap-2" aria-label="পিন কিপ্যাড">
+              {KEYPAD_KEYS.map((key) => {
+                const isClear = key === 'C';
+                const isDel = key === 'DEL';
+                return (
+                  <motion.button
+                    key={key}
+                    type="button"
+                    whileTap={{ scale: 0.94 }}
+                    transition={{ duration: 0.12 }}
+                    onClick={() => handleDigit(key)}
+                    aria-label={
+                      isClear
+                        ? 'পিন মুছে ফেলুন'
+                        : isDel
+                          ? 'একটি সংখ্যা মুছুন'
+                          : `সংখ্যা ${toBengaliDigits(key)}`
+                    }
+                    className={`min-h-[44px] sm:min-h-[48px] rounded-[10px] border transition-colors duration-150 cursor-pointer flex items-center justify-center ${
+                      isClear || isDel
+                        ? 'text-xs font-medium border-[var(--mj-border)] bg-[var(--mj-panel)]/55 text-[var(--mj-text-muted)] hover:text-[var(--mj-text)] hover:border-[var(--mj-primary)]/40'
+                        : 'text-lg font-semibold border-[var(--mj-border)] bg-[var(--mj-panel)]/85 text-[var(--mj-text)] tabular-nums hover:border-[var(--mj-secondary)]/55 hover:bg-[var(--mj-elevated)]'
+                    }`}
+                  >
+                    {isDel ? (
+                      <Delete className="w-4 h-4" />
+                    ) : isClear ? (
+                      <span>মুছুন</span>
+                    ) : (
+                      <span>{toBengaliDigits(key)}</span>
+                    )}
+                  </motion.button>
+                );
+              })}
+            </div>
+
+            <button
+              type="submit"
+              disabled={signingIn || unlocking}
+              className="group min-h-[46px] w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-[10px] bg-[var(--mj-primary)] text-[var(--mj-primary-fg)] font-semibold text-sm disabled:opacity-70 cursor-pointer transition-colors duration-150 hover:bg-[var(--mj-primary-hover)]"
+            >
+              <Lock className="w-4 h-4 shrink-0" />
+              <span>
+                {unlocking
+                  ? 'ঝাঁপি খোলা হচ্ছে…'
+                  : signingIn
+                    ? 'যাচাই করা হচ্ছে…'
+                    : 'ঝাঁপি খুলুন'}
+              </span>
+              <ArrowRight className="w-4 h-4 shrink-0 transition-transform duration-150 group-hover:translate-x-0.5" />
+            </button>
+
+            <div className="pt-2 border-t border-[var(--mj-border)] flex items-center justify-center gap-1.5 text-[11px] text-[var(--mj-text-muted)]">
+              <ShieldCheck className="w-3.5 h-3.5 shrink-0 text-[var(--mj-secondary)]" />
+              <span>পিন সার্ভারে নিরাপদে যাচাই হয়</span>
+            </div>
+          </form>
         </div>
       </main>
     </motion.div>
