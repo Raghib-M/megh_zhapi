@@ -1,21 +1,13 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useState } from 'react';
 import type { AuthSession } from '../types/cloud';
-import {
-  changePin as apiChangePin,
-  fetchPublicConfig,
-  logoutSession,
-  openAutoSession,
-  pinLogin,
-} from '../services/vaultApi';
+import { changePin as apiChangePin, logoutSession, pinLogin } from '../services/vaultApi';
 
 interface AuthContextValue {
   session: AuthSession | null;
   authReady: boolean;
-  pinLockEnabled: boolean;
   authError: string | null;
   signingIn: boolean;
   signInWithPin: (pin: string) => Promise<boolean>;
-  retryAutoSession: () => Promise<void>;
   lockOrLogout: () => Promise<void>;
   changePin: (currentPin: string, newPin: string) => Promise<void>;
   updateDisplayNameLocally: (name: string) => void;
@@ -28,35 +20,8 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   // Session Bearer token lives STRICTLY in React memory (never localStorage/sessionStorage)
   const [session, setSession] = useState<AuthSession | null>(null);
-  const [authReady, setAuthReady] = useState(false);
-  const [pinLockEnabled, setPinLockEnabled] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [signingIn, setSigningIn] = useState(false);
-
-  const bootstrapSession = useCallback(async () => {
-    setAuthError(null);
-    setSigningIn(true);
-    try {
-      const cfg = await fetchPublicConfig();
-      const lockOn = cfg.pinLockEnabled === true || cfg.authMode === 'pin';
-      setPinLockEnabled(lockOn);
-      if (!lockOn) {
-        const nextSession = await openAutoSession();
-        setSession(nextSession);
-      }
-    } catch (error) {
-      setAuthError(
-        error instanceof Error ? error.message : 'সার্ভারের সাথে সংযোগ করা যায়নি। আবার চেষ্টা করুন।'
-      );
-    } finally {
-      setSigningIn(false);
-      setAuthReady(true);
-    }
-  }, []);
-
-  useEffect(() => {
-    void bootstrapSession();
-  }, [bootstrapSession]);
 
   const signInWithPin = useCallback(async (pin: string): Promise<boolean> => {
     setAuthError(null);
@@ -82,10 +47,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (token) {
       await logoutSession(token);
     }
-    if (!pinLockEnabled) {
-      await bootstrapSession();
-    }
-  }, [bootstrapSession, pinLockEnabled, session?.token]);
+  }, [session?.token]);
 
   const changePin = useCallback(
     async (currentPin: string, newPin: string): Promise<void> => {
@@ -109,12 +71,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     <AuthContext.Provider
       value={{
         session,
-        authReady,
-        pinLockEnabled,
+        authReady: true,
         authError,
         signingIn,
         signInWithPin,
-        retryAutoSession: bootstrapSession,
         lockOrLogout,
         changePin,
         updateDisplayNameLocally,

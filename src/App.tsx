@@ -190,12 +190,9 @@ function applyThemeClass(theme: ThemeMode): void {
 const MeghjhanpiWorkspace: React.FC = () => {
   const {
     session,
-    authReady,
-    pinLockEnabled,
     authError,
     signingIn,
     signInWithPin,
-    retryAutoSession,
     lockOrLogout,
     changePin,
     updateDisplayNameLocally,
@@ -458,9 +455,9 @@ const MeghjhanpiWorkspace: React.FC = () => {
     }
   }, [session, files]);
 
-  // Auto-lock idle timer when PIN lock and autoLockMinutes > 0 are enabled
+  // Auto-lock idle timer when user enables autoLockMinutes > 0
   useEffect(() => {
-    if (!session || !pinLockEnabled) return;
+    if (!session) return;
     const lockMins = preferences?.autoLockMinutes ?? 15;
     if (lockMins <= 0) return;
 
@@ -485,7 +482,7 @@ const MeghjhanpiWorkspace: React.FC = () => {
       window.removeEventListener('scroll', markActive);
       window.clearInterval(interval);
     };
-  }, [session, pinLockEnabled, preferences?.autoLockMinutes, lockOrLogout, pushToast]);
+  }, [session, preferences?.autoLockMinutes, lockOrLogout, pushToast]);
 
   // Global keyboard shortcuts
   useEffect(() => {
@@ -516,7 +513,7 @@ const MeghjhanpiWorkspace: React.FC = () => {
       } else if (e.key.toLowerCase() === 'u') {
         e.preventDefault();
         fileInputRef.current?.click();
-      } else if (e.key.toLowerCase() === 'l' && pinLockEnabled) {
+      } else if (e.key.toLowerCase() === 'l') {
         e.preventDefault();
         void lockOrLogout();
         pushToast('ভল্ট লক করা হয়েছে।', 'info');
@@ -524,7 +521,7 @@ const MeghjhanpiWorkspace: React.FC = () => {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [commandOpen, folderModalOpen, lockOrLogout, pinLockEnabled, previewState, pushToast, session, textFileModalOpen]);
+  }, [commandOpen, folderModalOpen, lockOrLogout, previewState, pushToast, session, textFileModalOpen]);
 
   const stats = useMemo(
     () =>
@@ -832,37 +829,8 @@ const MeghjhanpiWorkspace: React.FC = () => {
     }
   };
 
-  // Bootstrapping open auto-session or checking PIN lock mode
-  if (!authReady) {
-    return (
-      <div className="min-h-screen flex flex-col items-center justify-center gap-4 bg-[var(--mj-bg)] text-[var(--mj-text)] px-6">
-        <MeghjhanpiLogo size={48} animated={ambientEnabled} />
-        <p className="text-sm text-[var(--mj-text-muted)]">আমার আকাশ খুলছে…</p>
-      </div>
-    );
-  }
-
-  // Unauthenticated gate -> PIN vault login screen (only when PIN lock is enabled)
+  // Unauthenticated gate -> Number + PIN vault login screen
   if (!session) {
-    if (!pinLockEnabled) {
-      return (
-        <div className="min-h-screen flex flex-col items-center justify-center gap-4 bg-[var(--mj-bg)] text-[var(--mj-text)] px-6 text-center">
-          <MeghjhanpiLogo size={48} animated={ambientEnabled} />
-          <p className="text-sm text-[var(--mj-text-muted)] max-w-sm">
-            {authError || 'সার্ভারের সাথে সংযোগ স্থাপন করা যায়নি।'}
-          </p>
-          <button
-            type="button"
-            disabled={signingIn}
-            onClick={() => void retryAutoSession()}
-            className="px-5 py-2.5 rounded-full bg-[var(--mj-primary)] text-[var(--mj-primary-fg)] text-sm font-semibold hover:bg-[var(--mj-primary-hover)] disabled:opacity-60 cursor-pointer"
-          >
-            {signingIn ? 'খোলা হচ্ছে…' : 'আবার চেষ্টা করুন'}
-          </button>
-          <ToastStack toasts={toasts} onDismiss={(id) => setToasts((prev) => prev.filter((t) => t.id !== id))} />
-        </div>
-      );
-    }
     return (
       <>
         <LoginScreen
@@ -1221,20 +1189,18 @@ const MeghjhanpiWorkspace: React.FC = () => {
                 </span>
               </span>
             </button>
-            {pinLockEnabled && (
-              <button
-                type="button"
-                onClick={() => {
-                  void lockOrLogout();
-                  pushToast('ভল্ট লক করা হয়েছে।', 'info');
-                }}
-                aria-label="ভল্ট লক করুন"
-                title="ভল্ট লক করুন (L)"
-                className="p-2 rounded-xl text-[var(--mj-text-muted)] hover:text-[var(--mj-danger)] hover:bg-[var(--mj-danger)]/10 transition cursor-pointer shrink-0"
-              >
-                <Lock className="w-3.5 h-3.5" />
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={() => {
+                void lockOrLogout();
+                pushToast('ভল্ট লক করা হয়েছে।', 'info');
+              }}
+              aria-label="ভল্ট লক করুন"
+              title="ভল্ট লক করুন (L)"
+              className="p-2 rounded-xl text-[var(--mj-text-muted)] hover:text-[var(--mj-danger)] hover:bg-[var(--mj-danger)]/10 transition cursor-pointer shrink-0"
+            >
+              <Lock className="w-3.5 h-3.5" />
+            </button>
           </div>
         </div>
       </aside>
@@ -1650,7 +1616,6 @@ const MeghjhanpiWorkspace: React.FC = () => {
                   onUpdateAiConsent={handleUpdateAiConsent}
                   onUpdateAutoLock={handleUpdateAutoLock}
                   onChangePin={changePin}
-                  pinLockEnabled={pinLockEnabled}
                   onLockVault={async () => {
                     await lockOrLogout();
                     pushToast('ভল্ট লক করা হয়েছে।', 'info');

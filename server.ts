@@ -33,7 +33,6 @@ const DEFAULT_QUOTA = Number(process.env.STORAGE_QUOTA_BYTES) || DEFAULT_QUOTA_B
 const MAX_UPLOAD_BYTES = 100 * 1024 * 1024; // 100 MB per file upload
 const SESSION_TTL_MS = 1000 * 60 * 60 * 12; // 12 hours
 const B2_CONFIG = readB2Config(process.env);
-const PIN_LOCK_ENABLED = process.env.PIN_LOCK_ENABLED === 'true';
 
 // Ephemeral signing secret fallback when SESSION_SECRET isn't configured in env
 const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
@@ -519,69 +518,8 @@ app.get('/api/config/public', (_req: Request, res: Response) => {
   res.json({
     defaultQuotaBytes: DEFAULT_QUOTA,
     aiSearchAvailable: Boolean(process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY !== 'MY_GEMINI_API_KEY'),
-    authMode: PIN_LOCK_ENABLED ? 'pin' : 'open',
-    pinLockEnabled: PIN_LOCK_ENABLED,
+    authMode: 'pin',
     storageBackend: B2_CONFIG ? 'b2' : 'local',
-  });
-});
-
-// Auto-session endpoint (only active when PIN_LOCK_ENABLED is false for testing)
-app.post('/api/auth/auto-session', rateLimit(30), (req: Request, res: Response) => {
-  if (PIN_LOCK_ENABLED) {
-    res.status(403).json({ error: 'পিন লক চালু আছে। অনুগ্রহ করে সিকিউরিটি পিন দিয়ে প্রবেশ করুন।' });
-    return;
-  }
-
-  const { deviceLabel, deviceType, browser, os, deviceId } = (req.body || {}) as {
-    deviceLabel?: unknown;
-    deviceType?: unknown;
-    browser?: unknown;
-    os?: unknown;
-    deviceId?: unknown;
-  };
-
-  const now = new Date().toISOString();
-  const safeDevId = typeof deviceId === 'string' && sanitizeId(deviceId) ? deviceId : generateId('dev');
-  const existingDevice = vaultDb.devices.find((d) => d.id === safeDevId);
-  const devType: 'desktop' | 'mobile' | 'tablet' =
-    deviceType === 'mobile' || deviceType === 'tablet' ? deviceType : 'desktop';
-
-  if (existingDevice) {
-    existingDevice.deviceLabel = String(deviceLabel || existingDevice.deviceLabel).slice(0, 120);
-    existingDevice.browser = String(browser || existingDevice.browser).slice(0, 80);
-    existingDevice.os = String(os || existingDevice.os).slice(0, 80);
-    existingDevice.revoked = false;
-    existingDevice.lastSeenAt = now;
-  } else {
-    vaultDb.devices.unshift({
-      id: safeDevId,
-      ownerId: 'owner',
-      deviceLabel: String(deviceLabel || 'ব্যক্তিগত ডিভাইস').slice(0, 120),
-      deviceType: devType,
-      browser: String(browser || 'Browser').slice(0, 80),
-      os: String(os || 'OS').slice(0, 80),
-      revoked: false,
-      lastSeenAt: now,
-      createdAt: now,
-    });
-    if (vaultDb.devices.length > 30) vaultDb.devices = vaultDb.devices.slice(0, 30);
-  }
-
-  persistDb();
-
-  const expiresAt = Date.now() + SESSION_TTL_MS;
-  const token = signSessionToken({
-    sub: 'owner',
-    devId: safeDevId,
-    exp: expiresAt,
-    nonce: crypto.randomBytes(12).toString('hex'),
-  });
-
-  res.json({
-    token,
-    displayName: vaultDb.preferences.ownerDisplayName || 'মালিক',
-    deviceId: safeDevId,
-    expiresAt,
   });
 });
 
