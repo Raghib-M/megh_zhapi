@@ -1,6 +1,9 @@
 import React, { useState } from 'react';
 import {
+  Check,
+  ChevronDown,
   CloudRain,
+  Copy,
   HardDrive,
   Keyboard,
   KeyRound,
@@ -41,6 +44,7 @@ interface SettingsPageProps {
   onUpdateAutoLock: (minutes: AutoLockMinutes) => Promise<void>;
   onChangePin: (currentPin: string, newPin: string) => Promise<void>;
   onLockVault: () => Promise<void>;
+  onFetchCorsConfig?: () => Promise<{ rules: Array<Record<string, unknown>>; bucket: string | null; configured: boolean }>;
 }
 
 const FONT_GROUPS: Array<{
@@ -107,6 +111,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   onUpdateAutoLock,
   onChangePin,
   onLockVault,
+  onFetchCorsConfig,
 }) => {
   const [nameDraft, setNameDraft] = useState(preferences.ownerDisplayName || '');
   const [savingName, setSavingName] = useState(false);
@@ -116,6 +121,61 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   const [confirmPin, setConfirmPin] = useState('');
   const [pinBusy, setPinBusy] = useState(false);
   const [pinFeedback, setPinFeedback] = useState<{ tone: 'ok' | 'err'; text: string } | null>(null);
+
+  const [corsOpen, setCorsOpen] = useState(false);
+  const [corsJson, setCorsJson] = useState('');
+  const [corsCopied, setCorsCopied] = useState(false);
+  const [corsLoading, setCorsLoading] = useState(false);
+
+  const buildFallbackCorsJson = () => {
+    const origin = typeof window !== 'undefined' ? window.location.origin : 'https://megh-zhapi.pages.dev';
+    const origins = Array.from(new Set([origin, 'https://megh-zhapi.pages.dev', 'http://localhost:3000']));
+    return JSON.stringify(
+      [
+        {
+          corsRuleName: 'meghjhanpi-direct-multipart-upload',
+          allowedOrigins: origins,
+          allowedOperations: ['s3_put', 's3_get', 's3_head'],
+          allowedHeaders: ['content-type', 'x-amz-*'],
+          exposeHeaders: ['ETag', 'x-amz-request-id'],
+          maxAgeSeconds: 3600,
+        },
+      ],
+      null,
+      2
+    );
+  };
+
+  const handleToggleCorsPanel = async () => {
+    const nextOpen = !corsOpen;
+    setCorsOpen(nextOpen);
+    if (nextOpen && !corsJson) {
+      if (onFetchCorsConfig) {
+        setCorsLoading(true);
+        try {
+          const data = await onFetchCorsConfig();
+          setCorsJson(JSON.stringify(data.rules, null, 2));
+        } catch {
+          setCorsJson(buildFallbackCorsJson());
+        } finally {
+          setCorsLoading(false);
+        }
+      } else {
+        setCorsJson(buildFallbackCorsJson());
+      }
+    }
+  };
+
+  const handleCopyCors = async () => {
+    const text = corsJson || buildFallbackCorsJson();
+    try {
+      await navigator.clipboard.writeText(text);
+      setCorsCopied(true);
+      window.setTimeout(() => setCorsCopied(false), 1800);
+    } catch {
+      // ignore clipboard errors
+    }
+  };
 
   const handleSaveName = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -397,25 +457,22 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           </div>
         )}
 
-        {/* Bengali Font Mood Selector — 12 unique Lipighor free fonts */}
+        {/* Bengali Font Mood Selector — 3 curated fonts */}
         {onChangeBnFont && (
           <div className="pt-3 border-t border-[var(--mj-border)]/70 space-y-4">
             <div className="flex items-center justify-between gap-2 flex-wrap">
               <div className="flex items-center gap-2 text-xs font-semibold text-[var(--mj-text)]">
                 <Type className="w-4 h-4 text-[var(--mj-secondary)]" />
-                <span>বাংলা ফন্টের শৈলী (১২টি লিপিঘর ফ্রি ফন্ট)</span>
+                <span>বাংলা ফন্টের শৈলী (৩টি বাছাই করা ফন্ট)</span>
               </div>
               <span className="text-[11px] text-[var(--mj-text-muted)]">
-                সৌজন্যে: লিপিঘর (lipighor.com)
+                সৌজন্যে: লিপিঘর ও গুগল ফন্টস
               </span>
             </div>
 
             {FONT_GROUPS.map((group) => (
               <div key={group.title} className="space-y-2">
-                <div className="text-[11px] font-medium text-[var(--mj-text-muted)] tracking-wide">
-                  {group.title}
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                   {group.options.map((opt) => {
                     const active = bnFont === opt.value;
                     return (
@@ -423,9 +480,9 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                         key={opt.value}
                         type="button"
                         onClick={() => onChangeBnFont(opt.value)}
-                        className={`p-3.5 rounded-xl border text-left transition cursor-pointer space-y-1.5 ${
+                        className={`p-3.5 rounded-[10px] border text-left transition cursor-pointer space-y-1.5 ${
                           active
-                            ? 'border-[var(--mj-secondary)] bg-[var(--mj-secondary)]/12 ring-1 ring-[var(--mj-secondary)]/40'
+                            ? 'border-[var(--mj-primary)] bg-[var(--mj-primary)]/12 ring-1 ring-[var(--mj-primary)]/35'
                             : 'border-[var(--mj-border)] hover:bg-[var(--mj-elevated)]'
                         }`}
                       >
@@ -436,7 +493,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                         >
                           {opt.sample}
                         </div>
-                        <div className="text-[11px] text-[var(--mj-text-muted)] leading-snug line-clamp-1">{opt.note}</div>
+                        <div className="text-[11px] text-[var(--mj-text-muted)] leading-snug line-clamp-2">{opt.note}</div>
                       </button>
                     );
                   })}
@@ -571,6 +628,48 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
             className="h-full rounded-full bg-[var(--mj-primary)] mj-progress-shimmer transition-all"
             style={{ width: `${Math.min(100, stats.usagePercent)}%` }}
           />
+        </div>
+
+        {/* Collapsible Backblaze B2 Direct Multipart CORS setup helper */}
+        <div className="pt-3 mt-2 border-t border-[var(--mj-border)]/60">
+          <button
+            type="button"
+            onClick={() => void handleToggleCorsPanel()}
+            aria-expanded={corsOpen}
+            className="w-full flex items-center justify-between gap-2 text-left text-xs font-medium text-[var(--mj-text)] hover:text-[var(--mj-primary)] transition cursor-pointer py-1"
+          >
+            <span>সরাসরি Backblaze B2 আপলোড ও CORS সেটআপ</span>
+            <ChevronDown
+              className={`w-4 h-4 text-[var(--mj-text-muted)] transition-transform ${corsOpen ? 'rotate-180' : ''}`}
+            />
+          </button>
+          {corsOpen && (
+            <div className="mt-2.5 space-y-2.5">
+              <p className="text-xs text-[var(--mj-text-muted)] leading-relaxed">
+                ৫ এমবি বা তার বড় ফাইলগুলো ব্রাউজার থেকে সরাসরি B2-তে খণ্ড খণ্ড করে ও বিরতির পর আবার চালু করার সুবিধা নিয়ে আপলোড হয়। সিক্রেট B2 কী কখনোই ব্রাউজারে পাঠানো হয় না।
+              </p>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-mono text-[var(--mj-text-muted)]">
+                  b2-cors.json (ETag expose সহ)
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void handleCopyCors()}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[10px] border border-[var(--mj-border)] bg-[var(--mj-bg)] text-xs hover:border-[var(--mj-secondary)] cursor-pointer"
+                >
+                  {corsCopied ? (
+                    <Check className="w-3.5 h-3.5 text-[var(--mj-secondary)]" />
+                  ) : (
+                    <Copy className="w-3.5 h-3.5 text-[var(--mj-text-muted)]" />
+                  )}
+                  <span>{corsCopied ? 'কপি হয়েছে' : 'JSON কপি করুন'}</span>
+                </button>
+              </div>
+              <pre className="max-h-56 overflow-auto rounded-[10px] border border-[var(--mj-border)] bg-[var(--mj-bg)] p-3 text-[11px] font-mono leading-relaxed text-[var(--mj-text)]">
+                {corsLoading ? 'CORS নিয়ম প্রস্তুত হচ্ছে…' : corsJson || buildFallbackCorsJson()}
+              </pre>
+            </div>
+          )}
         </div>
       </section>
 

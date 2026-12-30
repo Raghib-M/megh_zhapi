@@ -18,8 +18,12 @@ import type {
   ViewMode,
 } from '../types/cloud';
 import { detectDeviceMeta, generateEntityId } from '../utils/fileHelpers';
+import { getOfflineCachedBlob } from '../utils/offlineCache';
+import { buildZipArchive, type ZipEntryInput } from '../utils/zipBuilder';
 
 const DEVICE_STORAGE_KEY = 'meghjhanpi_device_id';
+const MULTIPART_RESUME_KEY = 'meghjhanpi_multipart_resume_v1';
+const MULTIPART_THRESHOLD_BYTES = 5 * 1024 * 1024; // 5 MiB
 
 export class UnauthorizedError extends Error {
   constructor(message = 'সেশনের মেয়াদ শেষ হয়েছে। আবার সিকিউরিটি পিন দিয়ে প্রবেশ করুন।') {
@@ -357,70 +361,345 @@ export interface UploadProgressInfo {
   totalBytes: number;
 }
 
+export interface UploadVaultOptions {
+  useMultipart?: boolean;
+}
+
+interface MultipartResumeRecord {
+  fileId: string;
+  uploadId: string;
+  storagePath: string;
+  partSize: number;
+  totalParts: number;
+  name: string;
+  size: number;
+  lastModified: number;
+  folderId: string;
+  updatedAt: number;
+}
+
+function readMultipartResumeMap(): Record<string, MultipartResumeRecord> {
+  try {
+    const raw = localStorage.getItem(MULTIPART_RESUME_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, MultipartResumeRecord>;
+    const cutoff = Date.now() - 48 * 60 * 60 * 1000;
+    const fresh: Record<string, MultipartResumeRecord> = {};
+    for (const [k, v] of Object.entries(parsed)) {
+      if (v && typeof v.uploadId === 'string' && v.updatedAt > cutoff) {
+        fresh[k] = v;
+      }
+    }
+    return fresh;
+  } catch {
+    return {};
+  }
+}
+
+function saveMultipartResumeRecord(key: string, rec: MultipartResumeRecord | null): void {
+  try {
+    const map = readMultipartResumeMap();
+    if (rec) map[key] = rec;
+    else delete map[key];
+    localStorage.setItem(MULTIPART_RESUME_KEY, JSON.stringify(map));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function uploadBlobToPresignedUrl(
+  url: string,
+  chunk: Blob,
+  mimeType: string,
+  onProgress: (loaded: number) => void,
+  registerXhr: (xhr: XMLHttpRequest | null) => void
+): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    registerXhr(xhr);
+    xhr.open('PUT', url, true);
+    if (mimeType) {
+      xhr.setRequestHeader('Content-Type', mimeType);
+    }
+    xhr.upload.onprogress = (evt) => {
+      if (evt.lengthComputable) onProgress(evt.loaded);
+    };
+    xhr.onload = () => {
+      registerXhr(null);
+      if (xhr.status >= 200 && xhr.status < 300) {
+        const etag = (xhr.getResponseHeader('ETag') || xhr.getResponseHeader('etag') || '').replace(/^"|"$/g, '');
+        if (!etag) {
+          reject(new Error('B2 CORS সেটিংসে ETag expose করা হয়নি। সেটিংস থেকে CORS নিয়মটি যোগ করুন।'));
+          return;
+        }
+        resolve(etag);
+      } else {
+        reject(new Error(`পার্ট আপলোড ব্যর্থ হয়েছে (HTTP ${xhr.status})।`));
+      }
+    };
+    xhr.onerror = () => {
+      registerXhr(null);
+      reject(new Error('সরাসরি B2 আপলোডে নেটওয়ার্ক/CORS ত্রুটি হয়েছে।'));
+    };
+    xhr.onabort = () => {
+      registerXhr(null);
+      const err = new Error('আপলোড বাতিল করা হয়েছে।') as Error & { code?: string };
+      err.code = 'upload/canceled';
+      reject(err);
+    };
+    xhr.send(chunk);
+  });
+}
+
+function uploadVaultFileDirect(
+  token: string,
+  file: File,
+  resolvedName: string,
+  targetFolderId: string,
+  dims: { width?: number; height?: number },
+  onProgress: (info: UploadProgressInfo) => void,
+  registerXhr: (xhr: XMLHttpRequest | null) => void
+): Promise<FileItem> {
+  return new Promise<FileItem>((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    registerXhr(xhr);
+    xhr.open('POST', '/api/vault/files/upload', true);
+    xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+    xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+    xhr.setRequestHeader('x-file-name', encodeURIComponent(resolvedName));
+    xhr.setRequestHeader('x-original-name', encodeURIComponent(file.name));
+    xhr.setRequestHeader('x-folder-id', targetFolderId || '');
+    xhr.setRequestHeader('x-mime-type', file.type || 'application/octet-stream');
+    if (dims.width) xhr.setRequestHeader('x-image-width', String(dims.width));
+    if (dims.height) xhr.setRequestHeader('x-image-height', String(dims.height));
+
+    xhr.upload.onprogress = (evt) => {
+      const total = evt.lengthComputable && evt.total > 0 ? evt.total : file.size || 1;
+      const pct = Math.min(99, Math.round((evt.loaded / total) * 100));
+      onProgress({ progress: pct, bytesTransferred: evt.loaded, totalBytes: total });
+    };
+
+    xhr.onload = () => {
+      registerXhr(null);
+      if (xhr.status === 401) {
+        reject(new UnauthorizedError());
+        return;
+      }
+      try {
+        const parsed = JSON.parse(xhr.responseText || '{}') as { file?: Record<string, unknown>; error?: string };
+        if (xhr.status >= 200 && xhr.status < 300 && parsed.file) {
+          onProgress({ progress: 100, bytesTransferred: file.size, totalBytes: file.size });
+          resolve(mapFile(parsed.file));
+        } else {
+          reject(new Error(parsed.error || 'ফাইল আপলোড সম্পন্ন করা যায়নি।'));
+        }
+      } catch {
+        reject(new Error('সার্ভারের উত্তর পড়া যায়নি।'));
+      }
+    };
+
+    xhr.onerror = () => {
+      registerXhr(null);
+      reject(new Error('নেটওয়ার্ক ত্রুটির কারণে আপলোড ব্যর্থ হয়েছে।'));
+    };
+
+    xhr.onabort = () => {
+      registerXhr(null);
+      const err = new Error('আপলোড বাতিল করা হয়েছে।') as Error & { code?: string };
+      err.code = 'upload/canceled';
+      reject(err);
+    };
+
+    xhr.send(file);
+  });
+}
+
 export function uploadVaultFile(
   token: string,
   file: File,
   resolvedName: string,
   targetFolderId: string,
-  onProgress: (info: UploadProgressInfo) => void
+  onProgress: (info: UploadProgressInfo) => void,
+  options: UploadVaultOptions = {}
 ): { promise: Promise<FileItem>; cancel: () => void } {
-  const xhr = new XMLHttpRequest();
+  let activeXhr: XMLHttpRequest | null = null;
   let cancelled = false;
+  let activeMultipart: { storagePath: string; uploadId: string; resumeKey: string } | null = null;
+
+  const makeCanceledError = () => {
+    const err = new Error('আপলোড বাতিল করা হয়েছে।') as Error & { code?: string };
+    err.code = 'upload/canceled';
+    return err;
+  };
 
   const promise = (async () => {
     const dims = await readImageDimensions(file);
-    if (cancelled) {
-      const err = new Error('আপলোড বাতিল করা হয়েছে।') as Error & { code?: string };
-      err.code = 'upload/canceled';
-      throw err;
+    if (cancelled) throw makeCanceledError();
+
+    const shouldTryMultipart = options.useMultipart !== false && file.size >= MULTIPART_THRESHOLD_BYTES;
+    if (shouldTryMultipart) {
+      const resumeKey = `${file.name}|${file.size}|${file.lastModified}|${targetFolderId || ''}`;
+      let session: MultipartResumeRecord | null = readMultipartResumeMap()[resumeKey] || null;
+      let existingParts: Array<{ partNumber: number; etag: string }> = [];
+
+      if (session) {
+        try {
+          const listed = await apiJson<{ parts: Array<{ partNumber: number; etag: string }> }>(
+            '/api/vault/files/multipart/list-parts',
+            {
+              method: 'POST',
+              token,
+              body: { storagePath: session.storagePath, uploadId: session.uploadId },
+            }
+          );
+          existingParts = Array.isArray(listed.parts) ? listed.parts : [];
+        } catch {
+          session = null;
+          saveMultipartResumeRecord(resumeKey, null);
+        }
+      }
+
+      if (!session) {
+        const initRes = await apiJson<{
+          mode: 'direct-fallback' | 'b2-multipart';
+          fileId?: string;
+          uploadId?: string;
+          storagePath?: string;
+          partSize?: number;
+          totalParts?: number;
+        }>('/api/vault/files/multipart/init', {
+          method: 'POST',
+          token,
+          body: {
+            name: resolvedName,
+            size: file.size,
+            mimeType: file.type || 'application/octet-stream',
+          },
+        });
+
+        if (initRes.mode === 'direct-fallback' || !initRes.fileId || !initRes.uploadId || !initRes.storagePath) {
+          if (cancelled) throw makeCanceledError();
+          return uploadVaultFileDirect(token, file, resolvedName, targetFolderId, dims, onProgress, (x) => {
+            activeXhr = x;
+          });
+        }
+
+        session = {
+          fileId: initRes.fileId,
+          uploadId: initRes.uploadId,
+          storagePath: initRes.storagePath,
+          partSize: initRes.partSize || MULTIPART_THRESHOLD_BYTES,
+          totalParts: initRes.totalParts || Math.max(1, Math.ceil(file.size / MULTIPART_THRESHOLD_BYTES)),
+          name: resolvedName,
+          size: file.size,
+          lastModified: file.lastModified,
+          folderId: targetFolderId || '',
+          updatedAt: Date.now(),
+        };
+        saveMultipartResumeRecord(resumeKey, session);
+      }
+
+      activeMultipart = {
+        storagePath: session.storagePath,
+        uploadId: session.uploadId,
+        resumeKey,
+      };
+
+      const completedMap = new Map<number, string>();
+      for (const p of existingParts) {
+        if (p.partNumber >= 1 && p.etag) completedMap.set(p.partNumber, p.etag.replace(/^"|"$/g, ''));
+      }
+
+      const partSize = session.partSize;
+      const totalParts = session.totalParts;
+      let uploadedBeforeCurrent = 0;
+      for (let i = 1; i <= totalParts; i++) {
+        if (completedMap.has(i)) {
+          const start = (i - 1) * partSize;
+          uploadedBeforeCurrent += Math.min(partSize, Math.max(0, file.size - start));
+        }
+      }
+      if (uploadedBeforeCurrent > 0) {
+        onProgress({
+          progress: Math.min(99, Math.round((uploadedBeforeCurrent / Math.max(1, file.size)) * 100)),
+          bytesTransferred: uploadedBeforeCurrent,
+          totalBytes: file.size,
+        });
+      }
+
+      for (let partNumber = 1; partNumber <= totalParts; partNumber++) {
+        if (cancelled) throw makeCanceledError();
+        if (completedMap.has(partNumber)) continue;
+
+        const start = (partNumber - 1) * partSize;
+        const end = Math.min(file.size, start + partSize);
+        const chunk = file.slice(start, end);
+
+        const signed = await apiJson<{ url: string }>('/api/vault/files/multipart/sign-part', {
+          method: 'POST',
+          token,
+          body: {
+            storagePath: session.storagePath,
+            uploadId: session.uploadId,
+            partNumber,
+          },
+        });
+
+        const etag = await uploadBlobToPresignedUrl(
+          signed.url,
+          chunk,
+          '',
+          (loaded) => {
+            const totalLoaded = uploadedBeforeCurrent + loaded;
+            onProgress({
+              progress: Math.min(99, Math.round((totalLoaded / Math.max(1, file.size)) * 100)),
+              bytesTransferred: totalLoaded,
+              totalBytes: file.size,
+            });
+          },
+          (x) => {
+            activeXhr = x;
+          }
+        );
+
+        completedMap.set(partNumber, etag);
+        uploadedBeforeCurrent += chunk.size;
+        session.updatedAt = Date.now();
+        saveMultipartResumeRecord(resumeKey, session);
+      }
+
+      if (cancelled) throw makeCanceledError();
+
+      const partsPayload = Array.from(completedMap.entries())
+        .sort((a, b) => a[0] - b[0])
+        .map(([partNumber, etag]) => ({ partNumber, etag }));
+
+      const done = await apiJson<{ file: Record<string, unknown> }>('/api/vault/files/multipart/complete', {
+        method: 'POST',
+        token,
+        body: {
+          fileId: session.fileId,
+          uploadId: session.uploadId,
+          storagePath: session.storagePath,
+          name: resolvedName,
+          originalName: file.name,
+          folderId: targetFolderId || '',
+          mimeType: file.type || 'application/octet-stream',
+          size: file.size,
+          width: dims.width,
+          height: dims.height,
+          parts: partsPayload,
+        },
+      });
+
+      saveMultipartResumeRecord(resumeKey, null);
+      activeMultipart = null;
+      onProgress({ progress: 100, bytesTransferred: file.size, totalBytes: file.size });
+      return mapFile(done.file);
     }
 
-    return new Promise<FileItem>((resolve, reject) => {
-      xhr.open('POST', '/api/vault/files/upload', true);
-      xhr.setRequestHeader('Authorization', `Bearer ${token}`);
-      xhr.setRequestHeader('Content-Type', 'application/octet-stream');
-      xhr.setRequestHeader('x-file-name', encodeURIComponent(resolvedName));
-      xhr.setRequestHeader('x-original-name', encodeURIComponent(file.name));
-      xhr.setRequestHeader('x-folder-id', targetFolderId || '');
-      xhr.setRequestHeader('x-mime-type', file.type || 'application/octet-stream');
-      if (dims.width) xhr.setRequestHeader('x-image-width', String(dims.width));
-      if (dims.height) xhr.setRequestHeader('x-image-height', String(dims.height));
-
-      xhr.upload.onprogress = (evt) => {
-        const total = evt.lengthComputable && evt.total > 0 ? evt.total : file.size || 1;
-        const pct = Math.min(99, Math.round((evt.loaded / total) * 100));
-        onProgress({ progress: pct, bytesTransferred: evt.loaded, totalBytes: total });
-      };
-
-      xhr.onload = () => {
-        if (xhr.status === 401) {
-          reject(new UnauthorizedError());
-          return;
-        }
-        try {
-          const parsed = JSON.parse(xhr.responseText || '{}') as { file?: Record<string, unknown>; error?: string };
-          if (xhr.status >= 200 && xhr.status < 300 && parsed.file) {
-            onProgress({ progress: 100, bytesTransferred: file.size, totalBytes: file.size });
-            resolve(mapFile(parsed.file));
-          } else {
-            reject(new Error(parsed.error || 'ফাইল আপলোড সম্পন্ন করা যায়নি।'));
-          }
-        } catch {
-          reject(new Error('সার্ভারের উত্তর পড়া যায়নি।'));
-        }
-      };
-
-      xhr.onerror = () => {
-        reject(new Error('নেটওয়ার্ক ত্রুটির কারণে আপলোড ব্যর্থ হয়েছে।'));
-      };
-
-      xhr.onabort = () => {
-        const err = new Error('আপলোড বাতিল করা হয়েছে।') as Error & { code?: string };
-        err.code = 'upload/canceled';
-        reject(err);
-      };
-
-      xhr.send(file);
+    return uploadVaultFileDirect(token, file, resolvedName, targetFolderId, dims, onProgress, (x) => {
+      activeXhr = x;
     });
   })();
 
@@ -428,9 +707,34 @@ export function uploadVaultFile(
     promise,
     cancel: () => {
       cancelled = true;
-      xhr.abort();
+      if (activeXhr) {
+        activeXhr.abort();
+      }
+      if (activeMultipart) {
+        const toAbort = activeMultipart;
+        activeMultipart = null;
+        saveMultipartResumeRecord(toAbort.resumeKey, null);
+        apiJson('/api/vault/files/multipart/abort', {
+          method: 'POST',
+          token,
+          body: { storagePath: toAbort.storagePath, uploadId: toAbort.uploadId },
+        }).catch(() => {
+          // ignore best-effort abort errors
+        });
+      }
     },
   };
+}
+
+export interface B2CorsConfigResponse {
+  configured: boolean;
+  bucket: string | null;
+  endpoint: string | null;
+  rules: Array<Record<string, unknown>>;
+}
+
+export async function fetchB2CorsConfig(token: string): Promise<B2CorsConfigResponse> {
+  return apiJson<B2CorsConfigResponse>('/api/vault/storage/cors-config', { token });
 }
 
 export async function createTextFile(
@@ -445,32 +749,45 @@ export async function createTextFile(
   return mapFile(data.file);
 }
 
-export async function fetchFileBlobUrl(token: string, fileId: string): Promise<string> {
-  const res = await fetch(`/api/vault/files/${encodeURIComponent(fileId)}/content`, {
-    headers: { Authorization: `Bearer ${token}` },
-  });
-  if (res.status === 401) throw new UnauthorizedError();
-  if (!res.ok) {
-    let msg = 'ফাইলটি খোলা যায়নি।';
-    try {
-      const errBody = (await res.json()) as { error?: string };
-      if (errBody.error) msg = errBody.error;
-    } catch {
-      // ignore
-    }
-    throw new Error(msg);
+export async function fetchFileBlob(token: string, fileId: string, download = false): Promise<Blob> {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    const cachedOffline = await getOfflineCachedBlob(fileId);
+    if (cachedOffline) return cachedOffline;
+    throw new Error('অফলাইন মোডে আছেন — এই ফাইলটি অফলাইনের জন্য সংরক্ষিত নেই।');
   }
-  const blob = await res.blob();
+
+  try {
+    const res = await fetch(
+      `/api/vault/files/${encodeURIComponent(fileId)}/content${download ? '?download=1' : ''}`,
+      { headers: { Authorization: `Bearer ${token}` } }
+    );
+    if (res.status === 401) throw new UnauthorizedError();
+    if (!res.ok) {
+      let msg = download ? 'ফাইলটি নামিয়ে নেওয়া যায়নি।' : 'ফাইলটি খোলা যায়নি।';
+      try {
+        const errBody = (await res.json()) as { error?: string };
+        if (errBody.error) msg = errBody.error;
+      } catch {
+        // ignore
+      }
+      throw new Error(msg);
+    }
+    return await res.blob();
+  } catch (err) {
+    if (err instanceof UnauthorizedError) throw err;
+    const cachedFallback = await getOfflineCachedBlob(fileId);
+    if (cachedFallback) return cachedFallback;
+    throw err instanceof Error ? err : new Error('ফাইলটি আনা যায়নি।');
+  }
+}
+
+export async function fetchFileBlobUrl(token: string, fileId: string): Promise<string> {
+  const blob = await fetchFileBlob(token, fileId, false);
   return URL.createObjectURL(blob);
 }
 
 export async function downloadVaultFile(token: string, file: FileItem): Promise<void> {
-  const res = await fetch(`/api/vault/files/${encodeURIComponent(file.id)}/content?download=1`, {
-    headers: { Authorization: `Bearer ${token}` },
-  });
-  if (res.status === 401) throw new UnauthorizedError();
-  if (!res.ok) throw new Error('ফাইলটি নামিয়ে নেওয়া যায়নি।');
-  const blob = await res.blob();
+  const blob = await fetchFileBlob(token, file.id, true);
   const objUrl = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = objUrl;
@@ -479,6 +796,38 @@ export async function downloadVaultFile(token: string, file: FileItem): Promise<
   a.click();
   document.body.removeChild(a);
   window.setTimeout(() => URL.revokeObjectURL(objUrl), 2500);
+}
+
+export async function downloadFilesAsZip(
+  token: string,
+  files: FileItem[],
+  zipName: string,
+  onProgress?: (current: number, total: number) => void
+): Promise<void> {
+  if (files.length === 0) return;
+  const entries: ZipEntryInput[] = [];
+  for (let i = 0; i < files.length; i++) {
+    const file = files[i];
+    onProgress?.(i + 1, files.length);
+    const blob = await fetchFileBlob(token, file.id, true);
+    const buf = await blob.arrayBuffer();
+    entries.push({
+      name: file.name,
+      data: new Uint8Array(buf),
+      lastModified: file.updatedAt instanceof Date ? file.updatedAt : new Date(file.updatedAt),
+    });
+  }
+  const zipBytes = buildZipArchive(entries);
+  const zipBlob = new Blob([zipBytes as BlobPart], { type: 'application/zip' });
+  const finalName = zipName.toLowerCase().endsWith('.zip') ? zipName : `${zipName}.zip`;
+  const objUrl = URL.createObjectURL(zipBlob);
+  const a = document.createElement('a');
+  a.href = objUrl;
+  a.download = finalName;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  window.setTimeout(() => URL.revokeObjectURL(objUrl), 3000);
 }
 
 export async function updateVaultFile(

@@ -13,6 +13,7 @@ import {
 import type { UploadTask } from '../types/cloud';
 import { formatBytesBn, formatNumberBn } from '../utils/formatBn';
 import { computeBandwidthSnapshot, formatSpeedBn } from '../utils/spatialHelpers';
+import { RaindropUploadStage } from './RaindropUploadStage';
 
 interface UploadQueueDrawerProps {
   tasks: UploadTask[];
@@ -78,7 +79,7 @@ export const UploadQueueDrawer: React.FC<UploadQueueDrawerProps> = ({
   return (
     <aside
       aria-label="আপলোডের তালিকা"
-      className="fixed bottom-24 md:bottom-5 right-3 md:right-6 z-40 w-[calc(100vw-1.5rem)] max-w-sm rounded-[22px] border border-[var(--mj-border)] bg-[var(--mj-sidebar)]/92 backdrop-blur-xl shadow-[0_24px_60px_-18px_rgba(0,0,0,0.65)] overflow-hidden mj-slide-up"
+      className="fixed bottom-24 md:bottom-5 right-3 md:right-6 z-40 w-[calc(100vw-1.5rem)] max-w-sm rounded-[18px] border border-[var(--mj-border)] bg-[var(--mj-sidebar)]/94 backdrop-blur-xl shadow-[0_24px_60px_-18px_rgba(0,0,0,0.65)] overflow-hidden mj-slide-up"
     >
       {/* Header */}
       <div className="flex items-center justify-between gap-2 px-4 py-3 border-b border-[var(--mj-border)] bg-[var(--mj-panel)]/70">
@@ -129,6 +130,9 @@ export const UploadQueueDrawer: React.FC<UploadQueueDrawerProps> = ({
           )}
         </div>
       </div>
+
+      {/* Signature moment: thumbnail raindrops falling into rising-water ঝাঁপি */}
+      {!minimized && activeCount > 0 && <RaindropUploadStage tasks={tasks} />}
 
       {/* Real-time bandwidth & velocity visualizer (only shown when uploading) */}
       {!minimized && activeCount > 0 && (

@@ -1,0 +1,23 @@
+[
+  {
+    "corsRuleName": "meghjhanpi-direct-multipart-upload",
+    "allowedOrigins": [
+      "https://megh-zhapi.pages.dev",
+      "http://localhost:3000"
+    ],
+    "allowedOperations": [
+      "s3_put",
+      "s3_get",
+      "s3_head"
+    ],
+    "allowedHeaders": [
+      "content-type",
+      "x-amz-*"
+    ],
+    "exposeHeaders": [
+      "ETag",
+      "x-amz-request-id"
+    ],
+    "maxAgeSeconds": 3600
+  }
+]

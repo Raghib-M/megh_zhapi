@@ -30,7 +30,7 @@ export const StorageTreemap: React.FC<StorageTreemapProps> = ({
         ? buildCategoryFileTreemap(
             files,
             drillCategory,
-            CATEGORY_ACCENTS[drillCategory]?.hex || '#7FA5F8'
+            CATEGORY_ACCENTS[drillCategory]?.hex || '#8C9EFF'
           )
         : [],
     [files, drillCategory]
@@ -47,7 +47,7 @@ export const StorageTreemap: React.FC<StorageTreemapProps> = ({
   );
 
   return (
-    <section className="rounded-3xl border border-[var(--mj-border)]/75 bg-[var(--mj-surface)]/95 p-5 sm:p-6 space-y-4">
+    <section className="rounded-[18px] border border-[var(--mj-border)] bg-[var(--mj-surface)] p-5 sm:p-6 space-y-4">
       <div className="flex items-start justify-between gap-3 flex-wrap">
         <div className="space-y-0.5">
           <div className="flex items-center gap-2 flex-wrap">
@@ -104,13 +104,13 @@ export const StorageTreemap: React.FC<StorageTreemapProps> = ({
       </div>
 
       {rects.length === 0 ? (
-        <div className="h-[260px] rounded-2xl border border-dashed border-[var(--mj-border)] bg-[var(--mj-bg)]/50 flex flex-col items-center justify-center gap-2 text-sm text-[var(--mj-text-muted)]">
+        <div className="h-[260px] rounded-[10px] border border-dashed border-[var(--mj-border)] bg-[var(--mj-bg)]/50 flex flex-col items-center justify-center gap-2 text-sm text-[var(--mj-text-muted)]">
           <LayoutGrid className="w-7 h-7 opacity-40" />
           <span>ট্রি-ম্যাপ দেখার জন্য ফাইল যোগ করুন অথবা ডেমো প্রিভিউ চালু করুন।</span>
         </div>
       ) : (
         <div className="space-y-3">
-          <div className="relative w-full h-[280px] sm:h-[320px] rounded-2xl overflow-hidden bg-[var(--mj-bg)] p-1.5 border border-[var(--mj-border)]/50">
+          <div className="relative w-full h-[280px] sm:h-[320px] rounded-[10px] overflow-hidden bg-[var(--mj-bg)] p-1.5 border border-[var(--mj-border)]/60">
             <AnimatePresence mode="wait">
               {drillCategory ? (
                 <motion.div

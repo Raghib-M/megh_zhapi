@@ -63,10 +63,8 @@ export const MonsoonSkyAmbient: React.FC<MonsoonSkyAmbientProps> = ({
     window.addEventListener('resize', handleResize);
 
     const draw = () => {
-      if (document.hidden) {
-        rafId = requestAnimationFrame(draw);
-        return;
-      }
+      rafId = 0;
+      if (document.hidden) return;
       ctx.clearRect(0, 0, width, height);
       const isDark = document.documentElement.classList.contains('dark');
       ctx.strokeStyle = isDark ? 'rgba(142, 162, 255, 1)' : 'rgba(91, 116, 232, 1)';
@@ -92,11 +90,26 @@ export const MonsoonSkyAmbient: React.FC<MonsoonSkyAmbientProps> = ({
       rafId = requestAnimationFrame(draw);
     };
 
-    rafId = requestAnimationFrame(draw);
+    const handleVisibility = () => {
+      if (document.hidden) {
+        if (rafId) {
+          cancelAnimationFrame(rafId);
+          rafId = 0;
+        }
+      } else if (!rafId) {
+        rafId = requestAnimationFrame(draw);
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    if (!document.hidden) {
+      rafId = requestAnimationFrame(draw);
+    }
 
     return () => {
-      cancelAnimationFrame(rafId);
+      if (rafId) cancelAnimationFrame(rafId);
       window.removeEventListener('resize', handleResize);
+      document.removeEventListener('visibilitychange', handleVisibility);
     };
   }, [enabled, isFull]);
 

@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
+  Archive,
   Check,
   ChevronRight,
   Copy,
@@ -11,7 +12,9 @@ import {
   FilePlus2,
   FolderInput,
   FolderPlus,
+  FolderUp,
   Grid,
+  HardDriveDownload,
   Home,
   Info,
   LayoutDashboard,
@@ -60,6 +63,7 @@ interface FileManagerPageProps {
   onSelectFolder: (folderId: string) => void;
   onUploadFiles: (fileList: FileList | File[], targetFolderId?: string) => void;
   onTriggerFilePicker: () => void;
+  onTriggerFolderPicker?: () => void;
   onNewFolder: () => void;
   onNewTextFile?: () => void;
   onCreateStarterFolders?: () => Promise<void>;
@@ -69,8 +73,12 @@ interface FileManagerPageProps {
   onTrashFolder: (folder: Folder) => Promise<void>;
   onPreviewFile: (file: FileItem, contextList: FileItem[]) => void;
   onDownloadFile: (file: FileItem) => Promise<void>;
+  onDownloadZip?: (files: FileItem[], zipName: string) => Promise<void>;
+  onDownloadFolderZip?: (folder: Folder) => Promise<void>;
   onRenameFile: (file: FileItem, newName: string) => Promise<void>;
   onToggleFileStar: (file: FileItem) => Promise<void>;
+  onToggleOfflinePin?: (file: FileItem) => Promise<void>;
+  onPinAllFavouritesOffline?: () => Promise<void>;
   onMoveFiles: (fileIds: string[], targetFolderId: string) => Promise<void>;
   onTrashFiles: (fileIds: string[]) => Promise<void>;
   onCopyLink: (file: FileItem) => Promise<void>;
@@ -112,6 +120,7 @@ export const FileManagerPage: React.FC<FileManagerPageProps> = ({
   onSelectFolder,
   onUploadFiles,
   onTriggerFilePicker,
+  onTriggerFolderPicker,
   onNewFolder,
   onNewTextFile,
   onCreateStarterFolders,
@@ -121,8 +130,12 @@ export const FileManagerPage: React.FC<FileManagerPageProps> = ({
   onTrashFolder,
   onPreviewFile,
   onDownloadFile,
+  onDownloadZip,
+  onDownloadFolderZip,
   onRenameFile,
   onToggleFileStar,
+  onToggleOfflinePin,
+  onPinAllFavouritesOffline,
   onMoveFiles,
   onTrashFiles,
   onCopyLink,
@@ -379,6 +392,21 @@ export const FileManagerPage: React.FC<FileManagerPageProps> = ({
         <Star className={`w-3.5 h-3.5 text-[var(--mj-accent)] ${file.starred ? 'fill-[var(--mj-accent)]' : ''}`} />
         <span>{file.starred ? 'প্রিয় থেকে সরান' : 'প্রিয় করুন'}</span>
       </button>
+      {onToggleOfflinePin && (
+        <button
+          type="button"
+          onClick={() => {
+            setOpenMenuId(null);
+            void onToggleOfflinePin(file);
+          }}
+          className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl hover:bg-[var(--mj-elevated)] cursor-pointer"
+        >
+          <HardDriveDownload
+            className={`w-3.5 h-3.5 ${file.offlinePinned ? 'text-[var(--mj-secondary)]' : ''}`}
+          />
+          <span>{file.offlinePinned ? 'অফলাইনে সংরক্ষিত' : 'অফলাইনে রাখুন'}</span>
+        </button>
+      )}
       <button
         type="button"
         onClick={() => {
@@ -506,6 +534,18 @@ export const FileManagerPage: React.FC<FileManagerPageProps> = ({
         </div>
 
         <div className="flex items-center gap-2 shrink-0 flex-wrap">
+          {mode === 'favourites' &&
+            onPinAllFavouritesOffline &&
+            activeFiles.some((f) => f.starred && !f.offlinePinned) && (
+              <button
+                type="button"
+                onClick={() => void onPinAllFavouritesOffline()}
+                className="min-h-[42px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[10px] border border-[var(--mj-secondary)]/40 bg-[var(--mj-secondary)]/10 text-[var(--mj-secondary)] text-xs sm:text-sm font-medium hover:bg-[var(--mj-secondary)]/18 transition cursor-pointer whitespace-nowrap"
+              >
+                <HardDriveDownload className="w-4 h-4" />
+                <span>সব প্রিয় অফলাইনে রাখুন</span>
+              </button>
+            )}
           {onNewTextFile && mode !== 'folders' && (
             <button
               type="button"
@@ -524,6 +564,16 @@ export const FileManagerPage: React.FC<FileManagerPageProps> = ({
             <FolderPlus className="w-4 h-4 text-[var(--mj-secondary)]" />
             <span>নতুন খোপ</span>
           </button>
+          {onTriggerFolderPicker && mode !== 'folders' && mode !== 'favourites' && (
+            <button
+              type="button"
+              onClick={onTriggerFolderPicker}
+              className="min-h-[42px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[10px] border border-[var(--mj-border)] bg-[var(--mj-surface)] text-xs sm:text-sm hover:border-[var(--mj-primary)]/50 transition cursor-pointer whitespace-nowrap"
+            >
+              <FolderUp className="w-4 h-4 text-[var(--mj-primary)]" />
+              <span>ফোল্ডার আপলোড</span>
+            </button>
+          )}
           {mode !== 'folders' && (
             <button
               type="button"
@@ -754,6 +804,17 @@ export const FileManagerPage: React.FC<FileManagerPageProps> = ({
                   </button>
 
                   <div className="flex items-center justify-end gap-0.5 px-4 py-2 border-t border-[var(--mj-border)]/45">
+                    {onDownloadFolderZip && count > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => void onDownloadFolderZip(folder)}
+                        aria-label={`${folder.name} ZIP নামিয়ে নিন`}
+                        title="ZIP নামিয়ে নিন"
+                        className="p-1.5 rounded-[10px] hover:bg-[var(--mj-elevated)] text-[var(--mj-text-muted)] hover:text-[var(--mj-secondary)] cursor-pointer"
+                      >
+                        <Archive className="w-3.5 h-3.5" />
+                      </button>
+                    )}
                     <LivelyStarButton
                       starred={folder.starred}
                       size="sm"
@@ -966,10 +1027,19 @@ export const FileManagerPage: React.FC<FileManagerPageProps> = ({
                         <div className="text-sm font-semibold truncate" title={file.name}>
                           {file.name}
                         </div>
-                        <div className="text-[11px] text-[var(--mj-text-muted)] tabular-nums truncate">
-                          {formatBytesBn(file.size)}
-                          <span className="mx-1.5" aria-hidden="true">·</span>
-                          {formatDateBn(file.capturedAt || file.createdAt)}
+                        <div className="text-[11px] text-[var(--mj-text-muted)] tabular-nums truncate flex items-center gap-1.5">
+                          {file.offlinePinned && (
+                            <span
+                              title="অফলাইনে সংরক্ষিত"
+                              aria-label="অফলাইনে সংরক্ষিত"
+                              className="inline-block w-1.5 h-1.5 rounded-full bg-[var(--mj-secondary)] shrink-0"
+                            />
+                          )}
+                          <span className="truncate">
+                            {formatBytesBn(file.size)}
+                            <span className="mx-1.5" aria-hidden="true">·</span>
+                            {formatDateBn(file.capturedAt || file.createdAt)}
+                          </span>
                         </div>
                       </button>
 
@@ -1205,7 +1275,15 @@ export const FileManagerPage: React.FC<FileManagerPageProps> = ({
                               );
                             })()}
                             <div className="min-w-0">
-                              <div className="font-medium truncate">{file.name}</div>
+                              <div className="font-medium truncate flex items-center gap-1.5">
+                                {file.offlinePinned && (
+                                  <span
+                                    title="অফলাইনে সংরক্ষিত"
+                                    className="inline-block w-1.5 h-1.5 rounded-full bg-[var(--mj-secondary)] shrink-0"
+                                  />
+                                )}
+                                <span className="truncate">{file.name}</span>
+                              </div>
                               {file.tags.length > 0 && (
                                 <div className="text-[11px] text-[var(--mj-secondary)] truncate">
                                   {file.tags.slice(0, 3).map((t) => `#${t}`).join(' · ')}
@@ -1303,6 +1381,19 @@ export const FileManagerPage: React.FC<FileManagerPageProps> = ({
               </button>
             </div>
             <div className="flex items-center gap-1.5 flex-wrap">
+              {onDownloadZip && selectedIds.size >= 2 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const targets = visibleFiles.filter((f) => selectedIds.has(f.id));
+                    void onDownloadZip(targets, 'meghjhanpi-files.zip');
+                  }}
+                  className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[10px] border border-[var(--mj-secondary)]/45 bg-[var(--mj-secondary)]/12 text-[var(--mj-secondary)] text-xs font-medium hover:bg-[var(--mj-secondary)]/20 cursor-pointer"
+                >
+                  <Archive className="w-3.5 h-3.5" />
+                  <span>ZIP নামিয়ে নিন</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => void handleBulkDownload()}
@@ -1386,6 +1477,16 @@ export const FileManagerPage: React.FC<FileManagerPageProps> = ({
                 { label: 'তথ্য দেখুন', icon: Info, color: 'text-[var(--mj-accent)]', action: () => setDetailsFileId(sheetFile.id) },
                 { label: 'নামিয়ে নিন', icon: Download, color: 'text-[var(--mj-secondary)]', action: () => void onDownloadFile(sheetFile) },
                 { label: sheetFile.starred ? 'প্রিয় থেকে সরান' : 'প্রিয় করুন', icon: Star, color: 'text-[var(--mj-accent)]', action: () => void onToggleFileStar(sheetFile) },
+                ...(onToggleOfflinePin
+                  ? [
+                      {
+                        label: sheetFile.offlinePinned ? 'অফলাইনে সংরক্ষিত' : 'অফলাইনে রাখুন',
+                        icon: HardDriveDownload,
+                        color: sheetFile.offlinePinned ? 'text-[var(--mj-secondary)]' : '',
+                        action: () => void onToggleOfflinePin(sheetFile),
+                      },
+                    ]
+                  : []),
                 { label: 'নাম বদলান', icon: Edit3, color: '', action: () => { setRenameTarget(sheetFile); setRenameDraft(sheetFile.name); } },
                 { label: 'অন্য খোপে নিন', icon: FolderInput, color: '', action: () => { setMoveTargets([sheetFile.id]); setMoveDestFolder(sheetFile.folderId); } },
                 { label: 'লিংক কপি করুন', icon: Copy, color: '', action: () => void onCopyLink(sheetFile) },
@@ -1522,7 +1623,7 @@ export const FileManagerPage: React.FC<FileManagerPageProps> = ({
                 </button>
               </div>
 
-              <div className="aspect-[4/3] w-full rounded-[10px] overflow-hidden border border-[var(--mj-border)] bg-[var(--mj-panel)] flex items-center justify-center">
+              <div className="aspect-[16/9] max-h-44 sm:aspect-[4/3] sm:max-h-none w-full rounded-[10px] overflow-hidden border border-[var(--mj-border)] bg-[var(--mj-panel)] flex items-center justify-center">
                 {getThumbSrc(detailsFile) ? (
                   <img
                     src={getThumbSrc(detailsFile)!}
@@ -1662,6 +1763,20 @@ export const FileManagerPage: React.FC<FileManagerPageProps> = ({
                   <Trash2 className="w-3.5 h-3.5" />
                   <span>ফেলে রাখুন</span>
                 </button>
+                {onToggleOfflinePin && (
+                  <button
+                    type="button"
+                    onClick={() => void onToggleOfflinePin(detailsFile)}
+                    className={`col-span-2 min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-[10px] border text-xs font-medium cursor-pointer ${
+                      detailsFile.offlinePinned
+                        ? 'border-[var(--mj-secondary)]/50 bg-[var(--mj-secondary)]/12 text-[var(--mj-secondary)]'
+                        : 'border-[var(--mj-border)] bg-[var(--mj-surface)] text-[var(--mj-text)]'
+                    }`}
+                  >
+                    <HardDriveDownload className="w-3.5 h-3.5" />
+                    <span>{detailsFile.offlinePinned ? 'অফলাইনে সংরক্ষিত (সরাতে চাপুন)' : 'অফলাইনে ব্যবহারের জন্য রাখুন'}</span>
+                  </button>
+                )}
               </div>
             </motion.aside>
           </motion.div>

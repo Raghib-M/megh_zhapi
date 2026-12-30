@@ -10,6 +10,7 @@ import {
   Download,
   FlipHorizontal2,
   FlipVertical2,
+  HardDriveDownload,
   Info,
   Maximize2,
   Pause,
@@ -50,6 +51,7 @@ interface FilePreviewModalProps {
   onSelectFile: (file: FileItem) => void;
   onDownload: (file: FileItem) => Promise<void>;
   onToggleStar: (file: FileItem) => Promise<void>;
+  onToggleOfflinePin?: (file: FileItem) => Promise<void>;
   onUpdateFileMeta?: (file: FileItem, patch: { tags?: string[]; description?: string }) => Promise<void>;
   resolveUrl: (file: FileItem) => Promise<string>;
 }
@@ -78,6 +80,7 @@ export const FilePreviewModal: React.FC<FilePreviewModalProps> = ({
   onSelectFile,
   onDownload,
   onToggleStar,
+  onToggleOfflinePin,
   onUpdateFileMeta,
   resolveUrl,
 }) => {
@@ -533,6 +536,20 @@ export const FilePreviewModal: React.FC<FilePreviewModalProps> = ({
           >
             <QrCode className="w-4 h-4" />
           </button>
+
+          {onToggleOfflinePin && (
+            <button
+              type="button"
+              onClick={() => void onToggleOfflinePin(file)}
+              aria-label={file.offlinePinned ? 'অফলাইন থেকে সরান' : 'অফলাইনে রাখুন'}
+              title={file.offlinePinned ? 'অফলাইনে সংরক্ষিত (সরাতে চাপুন)' : 'অফলাইনে রাখুন'}
+              className={`p-2 rounded-lg transition cursor-pointer ${
+                file.offlinePinned ? 'bg-[#62D6C5]/18 text-[#62D6C5]' : 'hover:bg-white/10 text-slate-200'
+              }`}
+            >
+              <HardDriveDownload className="w-4 h-4" />
+            </button>
+          )}
 
           <button
             type="button"

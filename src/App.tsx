@@ -56,17 +56,26 @@ import {
   type SkySeason,
 } from './utils/gardenHelpers';
 import { generateMediaMetadata } from './utils/thumbnailGenerator';
+import { cacheFileOffline, removeOfflineCachedFile } from './utils/offlineCache';
+import { consumePendingShareTarget, parseRelativeFolderPath } from './utils/shareTarget';
 import { DashboardPage } from './pages/DashboardPage';
 import { FileManagerPage } from './pages/FileManagerPage';
-import { NotesPage } from './pages/NotesPage';
-import { ConstellationMapPage } from './pages/ConstellationMapPage';
-import { SeasonsPage } from './pages/SeasonsPage';
-import { TrashPage } from './pages/TrashPage';
-import { ActivityPage } from './pages/ActivityPage';
-import { StorageAnalyticsPage } from './pages/StorageAnalyticsPage';
-import { StorageHubPage } from './pages/StorageHubPage';
-import { DevicesPage } from './pages/DevicesPage';
-import { SettingsPage } from './pages/SettingsPage';
+
+const NotesPage = React.lazy(() => import('./pages/NotesPage').then((m) => ({ default: m.NotesPage })));
+const ConstellationMapPage = React.lazy(() =>
+  import('./pages/ConstellationMapPage').then((m) => ({ default: m.ConstellationMapPage }))
+);
+const SeasonsPage = React.lazy(() => import('./pages/SeasonsPage').then((m) => ({ default: m.SeasonsPage })));
+const TrashPage = React.lazy(() => import('./pages/TrashPage').then((m) => ({ default: m.TrashPage })));
+const ActivityPage = React.lazy(() => import('./pages/ActivityPage').then((m) => ({ default: m.ActivityPage })));
+const StorageAnalyticsPage = React.lazy(() =>
+  import('./pages/StorageAnalyticsPage').then((m) => ({ default: m.StorageAnalyticsPage }))
+);
+const StorageHubPage = React.lazy(() =>
+  import('./pages/StorageHubPage').then((m) => ({ default: m.StorageHubPage }))
+);
+const DevicesPage = React.lazy(() => import('./pages/DevicesPage').then((m) => ({ default: m.DevicesPage })));
+const SettingsPage = React.lazy(() => import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })));
 import {
   bulkMoveVaultFiles,
   bulkTrashVaultFiles,
@@ -78,8 +87,11 @@ import {
   deleteQuickNote,
   deleteVaultFile,
   deleteVaultFolder,
+  downloadFilesAsZip,
   downloadVaultFile,
   emptyVaultTrash,
+  fetchB2CorsConfig,
+  fetchFileBlob,
   fetchFileBlobUrl,
   fetchPublicConfig,
   fetchVaultState,
@@ -293,6 +305,7 @@ const MeghjhanpiWorkspace: React.FC = () => {
   const [devices, setDevices] = useState<DeviceSession[]>([]);
   const [preferences, setPreferences] = useState<UserPreferences | null>(null);
   const [dataLoading, setDataLoading] = useState(false);
+  const [dataError, setDataError] = useState<string | null>(null);
   const [storageBackend, setStorageBackend] = useState<'b2' | 'local' | 'unconfigured'>('local');
   const [currentDeviceId] = useState(() => getLocalDeviceId());
 
@@ -319,10 +332,12 @@ const MeghjhanpiWorkspace: React.FC = () => {
   const [toasts, setToasts] = useState<ToastNotice[]>([]);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const folderInputRef = useRef<HTMLInputElement | null>(null);
   const activeUploadHandles = useRef<Map<string, () => void>>(new Map());
   const lastActivityRef = useRef<number>(Date.now());
   const thumbBackfillAttemptedRef = useRef<Set<string>>(new Set());
   const thumbBackfillBusyRef = useRef(false);
+  const shareTargetCheckedRef = useRef(false);
 
   const pushToast = useCallback(
     (message: string, tone: ToastNotice['tone'] = 'info', action?: ToastNotice['action']) => {
@@ -360,7 +375,11 @@ const MeghjhanpiWorkspace: React.FC = () => {
         setDevices(state.devices);
         setPreferences(state.preferences);
         setTheme(state.preferences.theme);
+        setDataError(null);
       } catch (err) {
+        if (showSpinner) {
+          setDataError(err instanceof Error ? err.message : 'ভল্টের তথ্য লোড করা যায়নি।');
+        }
         handleApiError(err, 'ভল্টের তথ্য লোড করা যায়নি।');
       } finally {
         if (showSpinner) setDataLoading(false);
@@ -663,21 +682,28 @@ const MeghjhanpiWorkspace: React.FC = () => {
       );
 
       const token = session.token;
-      const handle = uploadVaultFile(token, file, resolvedName, targetFolderId, (info) => {
-        setUploads((prev) =>
-          prev.map((t) =>
-            t.id === taskId
-              ? {
-                  ...t,
-                  progress: info.progress,
-                  bytesTransferred: info.bytesTransferred,
-                  totalBytes: info.totalBytes,
-                  status: 'uploading',
-                }
-              : t
-          )
-        );
-      });
+      const handle = uploadVaultFile(
+        token,
+        file,
+        resolvedName,
+        targetFolderId,
+        (info) => {
+          setUploads((prev) =>
+            prev.map((t) =>
+              t.id === taskId
+                ? {
+                    ...t,
+                    progress: info.progress,
+                    bytesTransferred: info.bytesTransferred,
+                    totalBytes: info.totalBytes,
+                    status: 'uploading',
+                  }
+                : t
+            )
+          );
+        },
+        { useMultipart: storageBackend === 'b2' }
+      );
 
       activeUploadHandles.current.set(taskId, handle.cancel);
 
@@ -740,7 +766,7 @@ const MeghjhanpiWorkspace: React.FC = () => {
           if (!isCancelled) pushToast(message, 'error');
         });
     },
-    [files, forceExpireSession, pushToast, refreshVault, session?.token]
+    [files, forceExpireSession, pushToast, refreshVault, session?.token, storageBackend]
   );
 
   const handleUploadFiles = useCallback(
@@ -750,6 +776,155 @@ const MeghjhanpiWorkspace: React.FC = () => {
     },
     [currentFolderId, enqueueUploadTask, section]
   );
+
+  const handleFolderUpload = useCallback(
+    async (fileList: FileList | File[]) => {
+      const token = session?.token;
+      if (!token) return;
+      const arr = Array.from(fileList);
+      if (arr.length === 0) return;
+
+      const baseParentId = section === 'files' ? currentFolderId : '';
+      const folderIdCache = new Map<string, string>();
+      const localFolders = [...folders.filter((f) => !f.trashed)];
+
+      const ensureFolderPath = async (segments: string[]): Promise<string> => {
+        let parentId = baseParentId;
+        let pathKey = baseParentId || '__root__';
+        for (const rawName of segments) {
+          const name = rawName.trim();
+          if (!name) continue;
+          pathKey = `${pathKey}/${name.toLowerCase()}`;
+          const cached = folderIdCache.get(pathKey);
+          if (cached) {
+            parentId = cached;
+            continue;
+          }
+          const existing = localFolders.find(
+            (f) => !f.trashed && (f.parentId || '') === parentId && f.name.toLowerCase() === name.toLowerCase()
+          );
+          if (existing) {
+            folderIdCache.set(pathKey, existing.id);
+            parentId = existing.id;
+            continue;
+          }
+          const created = await createVaultFolder(token, {
+            name,
+            color: 'indigo',
+            icon: 'folder',
+            parentId,
+          });
+          localFolders.push(created);
+          setFolders((prev) => [created, ...prev]);
+          folderIdCache.set(pathKey, created.id);
+          parentId = created.id;
+        }
+        return parentId;
+      };
+
+      pushToast(`${formatNumberBn(arr.length)} টি ফাইল ফোল্ডার কাঠামোসহ আপলোড শুরু হয়েছে।`, 'info');
+      for (const file of arr) {
+        const relPath = (file as File & { webkitRelativePath?: string }).webkitRelativePath || '';
+        const segments = parseRelativeFolderPath(relPath);
+        try {
+          const destFolderId = segments.length > 0 ? await ensureFolderPath(segments) : baseParentId;
+          enqueueUploadTask(file, destFolderId);
+        } catch (err) {
+          handleApiError(err, 'ফোল্ডার তৈরি করা যায়নি।');
+        }
+      }
+    },
+    [currentFolderId, enqueueUploadTask, folders, handleApiError, pushToast, section, session?.token]
+  );
+
+  // Global paste-to-upload listener (ignores text inputs)
+  useEffect(() => {
+    if (!session?.token) return;
+    const onPaste = (e: ClipboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+      const items = e.clipboardData?.items;
+      if (!items || items.length === 0) return;
+      const pastedFiles: File[] = [];
+      for (let i = 0; i < items.length; i++) {
+        const item = items[i];
+        if (item.kind === 'file') {
+          const file = item.getAsFile();
+          if (file) {
+            const hasRealName = file.name && file.name !== 'image.png' && file.name !== 'blob';
+            if (hasRealName) {
+              pastedFiles.push(file);
+            } else {
+              const ext = file.type.split('/')[1]?.replace(/[^a-z0-9]/gi, '') || 'png';
+              const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+              pastedFiles.push(new File([file], `clipboard-${stamp}.${ext}`, { type: file.type || 'image/png' }));
+            }
+          }
+        }
+      }
+      if (pastedFiles.length > 0) {
+        e.preventDefault();
+        pushToast('ক্লিপবোর্ড থেকে ফাইল আপলোড হচ্ছে।', 'info');
+        handleUploadFiles(pastedFiles);
+      }
+    };
+    window.addEventListener('paste', onPaste);
+    return () => window.removeEventListener('paste', onPaste);
+  }, [handleUploadFiles, pushToast, session?.token]);
+
+  // Consume incoming PWA Share Target payloads (POST /?shared=1 -> SW cache)
+  useEffect(() => {
+    const token = session?.token;
+    if (!token || dataLoading || shareTargetCheckedRef.current) return;
+    shareTargetCheckedRef.current = true;
+
+    const params = new URLSearchParams(window.location.search);
+    const hasPendingFlag = params.has('share-pending');
+
+    void consumePendingShareTarget()
+      .then(async (payload) => {
+        if (hasPendingFlag) {
+          params.delete('share-pending');
+          const nextUrl = `${window.location.pathname}${params.toString() ? `?${params.toString()}` : ''}`;
+          window.history.replaceState({}, '', nextUrl);
+        }
+        if (!payload) return;
+
+        if (payload.files.length > 0) {
+          payload.files.forEach((f) => enqueueUploadTask(f, ''));
+          pushToast(
+            `${formatNumberBn(payload.files.length)} টি শেয়ার করা ফাইল মূল ঝাঁপিতে আপলোড হচ্ছে।`,
+            'success'
+          );
+        }
+        const sharedText = [payload.text, payload.url].filter(Boolean).join('\n');
+        if (payload.title || sharedText) {
+          try {
+            const note = await createQuickNote(token, {
+              title: payload.title || 'শেয়ার করা নোট',
+              content: sharedText || payload.title,
+              color: 'indigo',
+            });
+            setNotes((prev) => [note, ...prev]);
+            pushToast('শেয়ার করা লেখাটি দ্রুত নোটে সংরক্ষিত হয়েছে।', 'success');
+          } catch {
+            // non-fatal
+          }
+        }
+      })
+      .catch(() => {
+        // ignore if caches unavailable
+      });
+  }, [dataLoading, enqueueUploadTask, pushToast, session?.token]);
 
   const handleCancelUpload = (taskId: string) => {
     const cancel = activeUploadHandles.current.get(taskId);
@@ -818,6 +993,79 @@ const MeghjhanpiWorkspace: React.FC = () => {
       await downloadVaultFile(session.token, file);
     } catch (err) {
       handleApiError(err, 'ফাইল নামিয়ে নেওয়া যায়নি।');
+    }
+  };
+
+  const handleDownloadZip = async (targetFiles: FileItem[], zipName: string) => {
+    if (!session?.token || targetFiles.length === 0) return;
+    try {
+      pushToast(`${formatNumberBn(targetFiles.length)} টি ফাইল নিয়ে ZIP তৈরি হচ্ছে…`, 'info');
+      await downloadFilesAsZip(session.token, targetFiles, zipName);
+      pushToast('ZIP ফাইলটি সফলভাবে নামানো হয়েছে।', 'success');
+    } catch (err) {
+      handleApiError(err, 'ZIP ফাইল তৈরি করা যায়নি।');
+    }
+  };
+
+  const handleDownloadFolderZip = async (folder: Folder) => {
+    const folderFiles = files.filter((f) => !f.trashed && f.folderId === folder.id);
+    if (folderFiles.length === 0) {
+      pushToast('এই খোপে নামানোর মতো কোনো ফাইল নেই।', 'info');
+      return;
+    }
+    await handleDownloadZip(folderFiles, `${folder.name}.zip`);
+  };
+
+  const handleToggleOfflinePin = async (file: FileItem) => {
+    if (!session?.token) return;
+    const nextPinned = !file.offlinePinned;
+    try {
+      if (nextPinned) {
+        const blob = await fetchFileBlob(session.token, file.id, false);
+        const cached = await cacheFileOffline(file.id, blob, file.mimeType);
+        if (!cached) {
+          pushToast('এই ব্রাউজারে অফলাইন ক্যাশ সংরক্ষণ করা যায়নি।', 'warning');
+          return;
+        }
+      } else {
+        await removeOfflineCachedFile(file.id);
+      }
+      const updated = await updateVaultFile(session.token, file.id, { offlinePinned: nextPinned });
+      setFiles((prev) => prev.map((f) => (f.id === file.id ? updated : f)));
+      setPreviewState((prev) => (prev && prev.file.id === file.id ? { ...prev, file: updated } : prev));
+      pushToast(
+        nextPinned
+          ? `"${file.name}" অফলাইনে ব্যবহারের জন্য সংরক্ষিত হয়েছে।`
+          : `"${file.name}" অফলাইন ক্যাশ থেকে সরানো হয়েছে।`,
+        'success'
+      );
+    } catch (err) {
+      handleApiError(err, 'অফলাইন সংরক্ষণ হালনাগাদ করা যায়নি।');
+    }
+  };
+
+  const handlePinAllFavouritesOffline = async () => {
+    if (!session?.token) return;
+    const targets = files.filter((f) => !f.trashed && f.starred && !f.offlinePinned);
+    if (targets.length === 0) return;
+    pushToast(`${formatNumberBn(targets.length)} টি প্রিয় ফাইল অফলাইনে রাখা হচ্ছে…`, 'info');
+    let count = 0;
+    for (const f of targets) {
+      try {
+        const blob = await fetchFileBlob(session.token, f.id, false);
+        const ok = await cacheFileOffline(f.id, blob, f.mimeType);
+        if (!ok) continue;
+        const updated = await updateVaultFile(session.token, f.id, { offlinePinned: true });
+        setFiles((prev) => prev.map((item) => (item.id === f.id ? updated : item)));
+        count += 1;
+      } catch {
+        // continue with remaining favourites
+      }
+    }
+    if (count > 0) {
+      pushToast(`${formatNumberBn(count)} টি প্রিয় ফাইল অফলাইনে সংরক্ষিত হয়েছে।`, 'success');
+    } else {
+      pushToast('কোনো ফাইল অফলাইনে সংরক্ষণ করা যায়নি।', 'warning');
     }
   };
 
@@ -1070,6 +1318,21 @@ const MeghjhanpiWorkspace: React.FC = () => {
         onChange={(e) => {
           if (e.target.files && e.target.files.length > 0) {
             handleUploadFiles(e.target.files);
+            e.target.value = '';
+          }
+        }}
+      />
+
+      {/* Hidden folder upload input */}
+      <input
+        ref={folderInputRef}
+        type="file"
+        multiple
+        {...({ webkitdirectory: '', directory: '' } as React.InputHTMLAttributes<HTMLInputElement>)}
+        className="hidden"
+        onChange={(e) => {
+          if (e.target.files && e.target.files.length > 0) {
+            void handleFolderUpload(e.target.files);
             e.target.value = '';
           }
         }}
@@ -1455,17 +1718,41 @@ const MeghjhanpiWorkspace: React.FC = () => {
 
         <main className="flex-1 w-full max-w-[1440px] mx-auto px-4 md:px-7 py-6 pb-32 md:pb-12">
           {dataLoading && files.length === 0 && folders.length === 0 ? (
-            <div className="space-y-4">
-              <div className="h-9 w-56 rounded-xl bg-[var(--mj-surface)] animate-pulse" />
-              <div className="h-52 w-full rounded-[24px] bg-[var(--mj-surface)] animate-pulse" />
+            <div className="space-y-4" role="status" aria-label="তথ্য লোড হচ্ছে">
+              <div className="h-9 w-56 rounded-[10px] bg-[var(--mj-surface)] animate-pulse" />
+              <div className="h-52 w-full rounded-[18px] bg-[var(--mj-surface)] animate-pulse" />
               <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-                <div className="h-24 rounded-2xl bg-[var(--mj-surface)] animate-pulse" />
-                <div className="h-24 rounded-2xl bg-[var(--mj-surface)] animate-pulse" />
-                <div className="h-24 rounded-2xl bg-[var(--mj-surface)] animate-pulse" />
-                <div className="h-24 rounded-2xl bg-[var(--mj-surface)] animate-pulse" />
+                <div className="h-24 rounded-[18px] bg-[var(--mj-surface)] animate-pulse" />
+                <div className="h-24 rounded-[18px] bg-[var(--mj-surface)] animate-pulse" />
+                <div className="h-24 rounded-[18px] bg-[var(--mj-surface)] animate-pulse" />
+                <div className="h-24 rounded-[18px] bg-[var(--mj-surface)] animate-pulse" />
               </div>
             </div>
+          ) : dataError && files.length === 0 && folders.length === 0 ? (
+            <div className="max-w-md mx-auto my-14 rounded-[18px] border border-[var(--mj-border)] bg-[var(--mj-surface)] p-8 text-center space-y-4">
+              <h2 className="mj-font-display text-2xl font-semibold text-[var(--mj-text)]">
+                ঝাঁপির তথ্য পাওয়া যায়নি
+              </h2>
+              <p className="text-[15px] text-[var(--mj-text-muted)] leading-relaxed">
+                {dataError}
+              </p>
+              <button
+                type="button"
+                onClick={() => void refreshVault(session.token, true)}
+                className="min-h-[42px] inline-flex items-center justify-center px-5 py-2.5 rounded-[10px] bg-[var(--mj-primary)] text-[var(--mj-primary-fg)] font-semibold text-sm hover:opacity-90 transition cursor-pointer"
+              >
+                আবার চেষ্টা করুন
+              </button>
+            </div>
           ) : (
+            <React.Suspense
+              fallback={
+                <div className="space-y-4" role="status" aria-label="পৃষ্ঠা লোড হচ্ছে">
+                  <div className="h-8 w-48 rounded-[10px] bg-[var(--mj-surface)] animate-pulse" />
+                  <div className="h-64 w-full rounded-[18px] bg-[var(--mj-surface)] animate-pulse" />
+                </div>
+              }
+            >
             <AnimatePresence mode="wait">
               <motion.div
                 key={section}
@@ -1565,6 +1852,7 @@ const MeghjhanpiWorkspace: React.FC = () => {
                   }}
                   onUploadFiles={handleUploadFiles}
                   onTriggerFilePicker={() => fileInputRef.current?.click()}
+                  onTriggerFolderPicker={() => folderInputRef.current?.click()}
                   onNewFolder={() => {
                     setEditingFolder(null);
                     setFolderModalOpen(true);
@@ -1603,6 +1891,8 @@ const MeghjhanpiWorkspace: React.FC = () => {
                   }}
                   onPreviewFile={(file, list) => setPreviewState({ file, list })}
                   onDownloadFile={handleDownloadFile}
+                  onDownloadZip={handleDownloadZip}
+                  onDownloadFolderZip={handleDownloadFolderZip}
                   onRenameFile={async (file, newName) => {
                     try {
                       const updated = await updateVaultFile(session.token, file.id, { name: newName });
@@ -1621,6 +1911,8 @@ const MeghjhanpiWorkspace: React.FC = () => {
                       handleApiError(err, 'হালনাগাদ করা যায়নি।');
                     }
                   }}
+                  onToggleOfflinePin={handleToggleOfflinePin}
+                  onPinAllFavouritesOffline={handlePinAllFavouritesOffline}
                   onMoveFiles={async (ids, destId) => {
                     try {
                       const prevGroups = new Map<string, string[]>();
@@ -1858,21 +2150,12 @@ const MeghjhanpiWorkspace: React.FC = () => {
                   }}
                   onChangeBnFont={(font) => {
                     setBnFont(font);
-                    const labels: Record<BnFontStyle, string> = {
+                    const labels: Partial<Record<BnFontStyle, string>> = {
                       shishir: 'আলিনুর শিশির',
-                      kuyasha: 'আলিনুর কুয়াশা',
-                      showpnopuri: 'আলিনুর স্বপ্নপুরী',
-                      mayaboti: 'আলিনুর মায়াবতী',
-                      sangbadpatra: 'আলিনুর সংবাদপত্র ২',
-                      ekushey: 'মেহেদী একুশে',
-                      purnopran: 'পূর্ণ প্রাণ',
                       tatsama: 'আলিনুর তৎসম',
-                      sirajee: 'সিরাজী সানজার',
-                      nolua: 'সবুজ নলুয়া',
-                      snigdha: 'আলিনুর স্নিগ্ধা',
-                      sorolota: 'সাব্বির সরলতা',
+                      sorolota: 'হিন্দ শিলিগুড়ি / সরলতা',
                     };
-                    pushToast(`${labels[font]} (লিপিঘর) ফন্ট চালু হয়েছে।`, 'success');
+                    pushToast(`${labels[font] || 'আলিনুর শিশির'} ফন্ট চালু হয়েছে।`, 'success');
                   }}
                   tvMode={tvMode}
                   onToggleTvMode={() => {
@@ -1897,10 +2180,12 @@ const MeghjhanpiWorkspace: React.FC = () => {
                     await lockOrLogout();
                     pushToast('ভল্ট লক করা হয়েছে।', 'info');
                   }}
+                  onFetchCorsConfig={() => fetchB2CorsConfig(session.token)}
                 />
               )}
               </motion.div>
             </AnimatePresence>
+            </React.Suspense>
           )}
         </main>
       </div>
@@ -2026,6 +2311,7 @@ const MeghjhanpiWorkspace: React.FC = () => {
             handleApiError(err, 'হালনাগাদ করা যায়নি।');
           }
         }}
+        onToggleOfflinePin={handleToggleOfflinePin}
         onUpdateFileMeta={async (file, patch) => {
           try {
             const updated = await updateVaultFile(session.token, file.id, patch);

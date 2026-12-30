@@ -12,7 +12,7 @@ export default defineConfig(() => {
       tailwindcss(),
       VitePWA({
         registerType: 'autoUpdate',
-        includeAssets: ['icon.svg', 'apple-touch-icon.png'],
+        includeAssets: ['icon.svg', 'apple-touch-icon.png', 'share-target-sw.js'],
         manifest: {
           id: '/',
           name: 'মেঘঝাঁপি — ব্যক্তিগত ক্লাউড',
@@ -24,6 +24,22 @@ export default defineConfig(() => {
           start_url: '/',
           scope: '/',
           lang: 'bn-BD',
+          share_target: {
+            action: '/?shared=1',
+            method: 'POST',
+            enctype: 'multipart/form-data',
+            params: {
+              title: 'title',
+              text: 'text',
+              url: 'url',
+              files: [
+                {
+                  name: 'files',
+                  accept: ['image/*', 'video/*', 'audio/*', 'application/pdf', '*/*'],
+                },
+              ],
+            },
+          },
           icons: [
             {
               src: '/pwa-192x192.png',
@@ -46,6 +62,7 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
+          importScripts: ['/share-target-sw.js'],
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
           navigateFallbackDenylist: [/^\/api\//],
           runtimeCaching: [

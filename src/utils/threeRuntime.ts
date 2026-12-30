@@ -206,13 +206,64 @@ export function createGlowSpriteTexture(hex = '#ffffff'): THREE.CanvasTexture {
 export function startPacedLoop(
   renderer: THREE.WebGLRenderer,
   isSoftwareGl: boolean,
-  onFrame: (delta: number, elapsed: number) => void
+  onFrame: (delta: number, elapsed: number) => void,
+  mountEl?: HTMLElement | null
 ): () => void {
   let active = true;
+  let visible = typeof document === 'undefined' ? true : !document.hidden;
+  let inViewport = true;
   let frameId = 0;
   let timerId = 0;
   let lastTime = performance.now();
   const startTime = lastTime;
+
+  const isRunning = () => active && visible && inViewport;
+
+  const scheduleNext = () => {
+    if (!isRunning()) return;
+    if (isSoftwareGl) {
+      afterDraw(tick);
+    } else {
+      frameId = requestAnimationFrame(tick);
+    }
+  };
+
+  const cancelScheduled = () => {
+    cancelAnimationFrame(frameId);
+    window.clearTimeout(timerId);
+    frameId = 0;
+    timerId = 0;
+  };
+
+  const wake = () => {
+    if (!isRunning() || frameId || timerId) return;
+    lastTime = performance.now();
+    if (isSoftwareGl) {
+      timerId = window.setTimeout(tick, 16);
+    } else {
+      frameId = requestAnimationFrame(tick);
+    }
+  };
+
+  const onVisibility = () => {
+    visible = !document.hidden;
+    if (visible && inViewport) wake();
+    else cancelScheduled();
+  };
+  document.addEventListener('visibilitychange', onVisibility);
+
+  let io: IntersectionObserver | null = null;
+  if (mountEl && typeof IntersectionObserver !== 'undefined') {
+    io = new IntersectionObserver(
+      (entries) => {
+        inViewport = entries.some((entry) => entry.isIntersecting);
+        if (visible && inViewport) wake();
+        else cancelScheduled();
+      },
+      { threshold: 0.02 }
+    );
+    io.observe(mountEl);
+  }
 
   const afterDraw = (cb: () => void) => {
     const gl = renderer.getContext() as WebGL2RenderingContext;
@@ -223,7 +274,7 @@ export function startPacedLoop(
     const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
     gl.flush();
     const poll = () => {
-      if (!active) {
+      if (!isRunning()) {
         if (sync) gl.deleteSync(sync);
         return;
       }
@@ -239,30 +290,24 @@ export function startPacedLoop(
   };
 
   const tick = () => {
-    if (!active) return;
+    frameId = 0;
+    timerId = 0;
+    if (!isRunning()) return;
     const now = performance.now();
     const delta = Math.min(0.1, (now - lastTime) / 1000);
     const elapsed = (now - startTime) / 1000;
     lastTime = now;
     onFrame(delta, elapsed);
-    if (!active) return;
-    if (isSoftwareGl) {
-      afterDraw(tick);
-    } else {
-      frameId = requestAnimationFrame(tick);
-    }
+    scheduleNext();
   };
 
-  if (isSoftwareGl) {
-    timerId = window.setTimeout(tick, 16);
-  } else {
-    frameId = requestAnimationFrame(tick);
-  }
+  wake();
 
   return () => {
     active = false;
-    cancelAnimationFrame(frameId);
-    window.clearTimeout(timerId);
+    cancelScheduled();
+    document.removeEventListener('visibilitychange', onVisibility);
+    io?.disconnect();
   };
 }
 

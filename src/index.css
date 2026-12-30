@@ -1409,3 +1409,50 @@ button:hover .mj-folder-flap {
   animation: mjDashBorderPulse 1.4s ease-in-out infinite;
 }
 
+@keyframes mjThumbDropFall {
+  0% {
+    transform: translateY(-48px) scale(0.88);
+    opacity: 0;
+  }
+  18% {
+    opacity: 1;
+  }
+  78% {
+    transform: translateY(34px) scale(1);
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(58px) scale(0.55);
+    opacity: 0;
+  }
+}
+
+@keyframes mjShowerStreak {
+  0% {
+    transform: translateY(-28px);
+    opacity: 0;
+  }
+  25% {
+    opacity: 0.78;
+  }
+  100% {
+    transform: translateY(62px);
+    opacity: 0;
+  }
+}
+
+.mj-thumb-drop {
+  animation: mjThumbDropFall 1.9s cubic-bezier(0.22, 0.7, 0.36, 1) infinite;
+}
+
+.mj-shower-streak {
+  animation: mjShowerStreak 0.95s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mj-thumb-drop,
+  .mj-shower-streak {
+    animation: none !important;
+    opacity: 0.85;
+  }
+}

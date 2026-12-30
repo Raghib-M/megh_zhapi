@@ -12,10 +12,10 @@ interface ActivityHeatmapProps {
 
 const LEVEL_CLASSES: Record<0 | 1 | 2 | 3 | 4, string> = {
   0: 'bg-[var(--mj-bg)] border-[var(--mj-border)]/50',
-  1: 'bg-[#4FD1B8]/25 border-[#4FD1B8]/35',
-  2: 'bg-[#4FD1B8]/50 border-[#4FD1B8]/60',
-  3: 'bg-[#7FA5F8]/75 border-[#7FA5F8]/85',
-  4: 'bg-[#E6C17A] border-[#E6C17A]',
+  1: 'bg-[#62D6C5]/24 border-[#62D6C5]/35',
+  2: 'bg-[#62D6C5]/52 border-[#62D6C5]/65',
+  3: 'bg-[#8C9EFF]/78 border-[#8C9EFF]/90',
+  4: 'bg-[#EBC77C] border-[#EBC77C]',
 };
 
 export const ActivityHeatmap: React.FC<ActivityHeatmapProps> = ({
@@ -40,7 +40,7 @@ export const ActivityHeatmap: React.FC<ActivityHeatmapProps> = ({
   const focusedDay = selected || summary.days[summary.days.length - 1] || null;
 
   return (
-    <section className="rounded-2xl border border-[var(--mj-border)] bg-[var(--mj-surface)]/95 p-5 space-y-4">
+    <section className="rounded-[18px] border border-[var(--mj-border)] bg-[var(--mj-surface)] p-5 space-y-4">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h2 className="text-sm font-semibold flex items-center gap-2">
@@ -122,19 +122,19 @@ export const ActivityHeatmap: React.FC<ActivityHeatmapProps> = ({
         </div>
 
         <aside className="grid grid-cols-3 lg:grid-cols-1 gap-2.5 lg:w-[220px] xl:w-[250px] shrink-0 lg:border-l lg:border-[var(--mj-border)]/60 lg:pl-5">
-          <div className="rounded-xl bg-[var(--mj-bg)]/70 border border-[var(--mj-border)]/60 px-3.5 py-2.5">
+          <div className="rounded-[10px] bg-[var(--mj-bg)]/70 border border-[var(--mj-border)]/60 px-3.5 py-2.5">
             <div className="text-[11px] text-[var(--mj-text-muted)]">বর্তমান ধারাবাহিকতা</div>
             <div className="text-lg font-bold tabular-nums text-[var(--mj-accent)] mt-0.5">
               {formatNumberBn(summary.currentStreak)} <span className="text-xs font-medium text-[var(--mj-text-muted)]">দিন</span>
             </div>
           </div>
-          <div className="rounded-xl bg-[var(--mj-bg)]/70 border border-[var(--mj-border)]/60 px-3.5 py-2.5">
+          <div className="rounded-[10px] bg-[var(--mj-bg)]/70 border border-[var(--mj-border)]/60 px-3.5 py-2.5">
             <div className="text-[11px] text-[var(--mj-text-muted)]">সর্বোচ্চ ধারাবাহিকতা</div>
             <div className="text-lg font-bold tabular-nums text-[var(--mj-primary)] mt-0.5">
               {formatNumberBn(summary.longestStreak)} <span className="text-xs font-medium text-[var(--mj-text-muted)]">দিন</span>
             </div>
           </div>
-          <div className="rounded-xl bg-[var(--mj-bg)]/70 border border-[var(--mj-border)]/60 px-3.5 py-2.5">
+          <div className="rounded-[10px] bg-[var(--mj-bg)]/70 border border-[var(--mj-border)]/60 px-3.5 py-2.5">
             <div className="text-[11px] text-[var(--mj-text-muted)]">সক্রিয় দিন / {formatNumberBn(days)}</div>
             <div className="flex items-baseline gap-1.5 mt-0.5">
               <span className="text-lg font-bold tabular-nums text-[var(--mj-secondary)]">

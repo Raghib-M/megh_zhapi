@@ -40,13 +40,13 @@ import type {
   QuickNote,
   StorageStats,
 } from '../types/cloud';
-import { CATEGORY_ACCENTS, FileTypeIcon } from '../components/FileTypeIcon';
+import { FileTypeIcon } from '../components/FileTypeIcon';
 import { FolderGlyph } from '../components/FolderGlyph';
 import { AnimatedCounter } from '../components/AnimatedCounter';
 import { AnimatedText } from '../components/AnimatedText';
 import { StorageTreemap } from '../components/StorageTreemap';
 import { ActivityHeatmap } from '../components/ActivityHeatmap';
-import { VaultAuraVisualizer } from '../components/VaultAuraVisualizer';
+import { FillingJhanpi } from '../components/FillingJhanpi';
 import {
   CATEGORY_LABELS_BN,
   formatBytesBn,
@@ -77,6 +77,7 @@ interface StorageAnalyticsPageProps {
   notes?: QuickNote[];
   activities?: ActivityLog[];
   stats: StorageStats;
+  showStoragePools?: boolean;
   onPreviewFile: (file: FileItem) => void;
   onOpenCategory?: (cat: FileCategory) => void;
   onNavigate?: (section: NavSection, folderId?: string, category?: FileCategory) => void;
@@ -84,16 +85,14 @@ interface StorageAnalyticsPageProps {
   onTrashFolder?: (folder: Folder) => Promise<void>;
 }
 
-const CATEGORIES: FileCategory[] = ['image', 'video', 'document', 'audio', 'archive', 'other'];
-
 type StudioTab = 'overview' | 'deep' | 'audit';
 type AuditTab = 'largest' | 'untagged' | 'duplicates' | 'empty_folders';
 
 function getHealthColor(score: number): string {
-  if (score >= 85) return '#7EF0D4';
-  if (score >= 65) return '#8EA2FF';
-  if (score >= 45) return '#F2C66D';
-  return '#FB7185';
+  if (score >= 85) return '#62D6C5';
+  if (score >= 65) return '#8C9EFF';
+  if (score >= 45) return '#EBC77C';
+  return '#F28B9C';
 }
 
 export const StorageAnalyticsPage: React.FC<StorageAnalyticsPageProps> = ({
@@ -102,6 +101,7 @@ export const StorageAnalyticsPage: React.FC<StorageAnalyticsPageProps> = ({
   notes = [],
   activities = [],
   stats,
+  showStoragePools = false,
   onPreviewFile,
   onOpenCategory,
   onNavigate,
@@ -154,18 +154,6 @@ export const StorageAnalyticsPage: React.FC<StorageAnalyticsPageProps> = ({
   const forecast = useMemo(
     () => computeStorageForecast(viewFiles, viewStats.usedBytes, viewStats.quotaBytes),
     [viewFiles, viewStats.usedBytes, viewStats.quotaBytes]
-  );
-
-  const auraSegments = useMemo(
-    () =>
-      CATEGORIES.map((category) => ({
-        category,
-        label: CATEGORY_LABELS_BN[category],
-        bytes: viewStats.byCategory[category]?.bytes || 0,
-        count: viewStats.byCategory[category]?.count || 0,
-        color: CATEGORY_ACCENTS[category].hex,
-      })),
-    [viewStats.byCategory]
   );
 
   const healthColor = getHealthColor(health.score);
@@ -283,11 +271,11 @@ export const StorageAnalyticsPage: React.FC<StorageAnalyticsPageProps> = ({
             <span>{demoMode ? 'আসল ডেটায় ফিরুন' : 'নমুনা প্রিভিউ'}</span>
           </button>
 
-          {onNavigate && (
+          {showStoragePools && onNavigate && (
             <button
               type="button"
               onClick={() => onNavigate('storage-pools')}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[var(--mj-border)]/80 bg-[var(--mj-surface)]/70 text-xs text-[var(--mj-text-muted)] hover:text-[var(--mj-secondary)] hover:border-[var(--mj-secondary)]/45 transition cursor-pointer whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-[10px] border border-[var(--mj-border)]/80 bg-[var(--mj-surface)] text-xs text-[var(--mj-text-muted)] hover:text-[var(--mj-secondary)] hover:border-[var(--mj-secondary)]/45 transition cursor-pointer whitespace-nowrap"
             >
               <Database className="w-3.5 h-3.5 shrink-0" />
               <span className="hidden sm:inline">স্টোরেজ পুল</span>
@@ -325,15 +313,14 @@ export const StorageAnalyticsPage: React.FC<StorageAnalyticsPageProps> = ({
       {/* TAB 1: দৃশ্যমানতা (Aura Spotlight + Treemap + Upload Stream) */}
       {studioTab === 'overview' && (
         <div className="space-y-8 mj-page-enter">
-          <section className="rounded-3xl border border-[var(--mj-border)]/75 bg-[var(--mj-surface)]/80 p-6 sm:p-8 lg:p-10">
-            <VaultAuraVisualizer
-              segments={auraSegments}
-              usedBytes={viewStats.usedBytes}
-              quotaBytes={viewStats.quotaBytes}
-              healthScore={health.score}
-              fileCount={activeFiles.length}
-              mode="studio"
+          <section className="rounded-[18px] border border-[var(--mj-border)] bg-[var(--mj-surface)] p-5 sm:p-7 lg:p-8">
+            <FillingJhanpi
+              files={viewFiles}
+              stats={viewStats}
+              onPreviewFile={demoMode ? undefined : onPreviewFile}
+              onTrashFile={demoMode ? undefined : onTrashFile}
               onSelectCategory={demoMode ? undefined : onOpenCategory}
+              isDemo={demoMode}
             />
           </section>
 
@@ -378,16 +365,14 @@ export const StorageAnalyticsPage: React.FC<StorageAnalyticsPageProps> = ({
             </div>
           </div>
 
-          <section className="rounded-3xl border border-[var(--mj-border)]/70 bg-[var(--mj-surface)]/75 p-5 sm:p-6">
-            <StorageTreemap
-              files={viewFiles}
-              onSelectCategory={demoMode ? undefined : onOpenCategory}
-              onPreviewFile={demoMode ? undefined : onPreviewFile}
-              isDemo={demoMode}
-            />
-          </section>
+          <StorageTreemap
+            files={viewFiles}
+            onSelectCategory={demoMode ? undefined : onOpenCategory}
+            onPreviewFile={demoMode ? undefined : onPreviewFile}
+            isDemo={demoMode}
+          />
 
-          <section className="rounded-3xl border border-[var(--mj-border)]/70 bg-[var(--mj-surface)]/75 p-5 sm:p-6 space-y-4">
+          <section className="rounded-[18px] border border-[var(--mj-border)] bg-[var(--mj-surface)] p-5 sm:p-6 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h2 className="text-sm font-semibold">আপলোডের প্রবাহ</h2>
@@ -418,8 +403,8 @@ export const StorageAnalyticsPage: React.FC<StorageAnalyticsPageProps> = ({
                 <AreaChart data={timelineData} margin={{ top: 10, right: 8, left: -18, bottom: 0 }}>
                   <defs>
                     <linearGradient id="mjStudioStream" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" stopColor="#7EF0D4" stopOpacity="0.45" />
-                      <stop offset="100%" stopColor="#7EF0D4" stopOpacity="0.02" />
+                      <stop offset="0%" stopColor="#62D6C5" stopOpacity="0.45" />
+                      <stop offset="100%" stopColor="#62D6C5" stopOpacity="0.02" />
                     </linearGradient>
                   </defs>
                   <CartesianGrid strokeDasharray="3 3" stroke="var(--mj-border)" opacity={0.35} />
@@ -437,7 +422,7 @@ export const StorageAnalyticsPage: React.FC<StorageAnalyticsPageProps> = ({
                     tickLine={false}
                   />
                   <Tooltip
-                    cursor={{ stroke: '#4FD1B8', strokeWidth: 1, strokeDasharray: '4 4' }}
+                    cursor={{ stroke: '#62D6C5', strokeWidth: 1, strokeDasharray: '4 4' }}
                     contentStyle={{
                       backgroundColor: 'var(--mj-elevated)',
                       border: '1px solid var(--mj-border)',
@@ -452,10 +437,10 @@ export const StorageAnalyticsPage: React.FC<StorageAnalyticsPageProps> = ({
                   <Area
                     type="monotone"
                     dataKey="count"
-                    stroke="#7EF0D4"
+                    stroke="#62D6C5"
                     strokeWidth={2.2}
                     fill="url(#mjStudioStream)"
-                    activeDot={{ r: 5, fill: '#7EF0D4', stroke: 'var(--mj-bg)', strokeWidth: 2 }}
+                    activeDot={{ r: 5, fill: '#62D6C5', stroke: 'var(--mj-bg)', strokeWidth: 2 }}
                   />
                 </AreaChart>
               </ResponsiveContainer>
@@ -468,7 +453,7 @@ export const StorageAnalyticsPage: React.FC<StorageAnalyticsPageProps> = ({
       {studioTab === 'deep' && (
         <div className="space-y-8 mj-page-enter">
           <div className="grid grid-cols-1 xl:grid-cols-12 gap-6">
-            <section className="xl:col-span-6 rounded-3xl border border-[var(--mj-border)]/70 bg-[var(--mj-surface)]/75 p-5 sm:p-6 space-y-4">
+            <section className="xl:col-span-6 rounded-[18px] border border-[var(--mj-border)] bg-[var(--mj-surface)] p-5 sm:p-6 space-y-4">
               <div>
                 <h2 className="text-sm font-semibold">ক্যাটাগরি ভারসাম্য রাডার</h2>
                 <p className="text-xs text-[var(--mj-text-muted)] mt-0.5">
@@ -486,17 +471,17 @@ export const StorageAnalyticsPage: React.FC<StorageAnalyticsPageProps> = ({
                     <Radar
                       name="আকারের অনুপাত"
                       dataKey="sizeScore"
-                      stroke="#7FA5F8"
+                      stroke="#8C9EFF"
                       strokeWidth={2}
-                      fill="#7FA5F8"
+                      fill="#8C9EFF"
                       fillOpacity={0.28}
                     />
                     <Radar
                       name="ফাইলের সংখ্যা"
                       dataKey="countScore"
-                      stroke="#4FD1B8"
+                      stroke="#62D6C5"
                       strokeWidth={1.8}
-                      fill="#4FD1B8"
+                      fill="#62D6C5"
                       fillOpacity={0.18}
                     />
                     <Tooltip
@@ -563,7 +548,7 @@ export const StorageAnalyticsPage: React.FC<StorageAnalyticsPageProps> = ({
             </section>
           </div>
 
-          <section className="rounded-3xl border border-[var(--mj-border)]/70 bg-[var(--mj-surface)]/75 p-5 sm:p-6 space-y-4">
+          <section className="rounded-[18px] border border-[var(--mj-border)] bg-[var(--mj-surface)] p-5 sm:p-6 space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-baseline justify-between gap-2">
               <div>
                 <h2 className="text-sm font-semibold">স্টোরেজ বৃদ্ধির প্রবণতা ও পূর্বাভাস</h2>
@@ -589,8 +574,8 @@ export const StorageAnalyticsPage: React.FC<StorageAnalyticsPageProps> = ({
                 <ComposedChart data={forecast.points} margin={{ top: 10, right: 12, left: -12, bottom: 0 }}>
                   <defs>
                     <linearGradient id="mjForecastFill" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" stopColor="#7FA5F8" stopOpacity="0.34" />
-                      <stop offset="100%" stopColor="#7FA5F8" stopOpacity="0.02" />
+                      <stop offset="0%" stopColor="#8C9EFF" stopOpacity="0.34" />
+                      <stop offset="100%" stopColor="#8C9EFF" stopOpacity="0.02" />
                     </linearGradient>
                   </defs>
                   <CartesianGrid strokeDasharray="3 3" stroke="var(--mj-border)" opacity={0.35} />
@@ -623,7 +608,7 @@ export const StorageAnalyticsPage: React.FC<StorageAnalyticsPageProps> = ({
                   <Area
                     type="monotone"
                     dataKey="actualMb"
-                    stroke="#7FA5F8"
+                    stroke="#8C9EFF"
                     strokeWidth={2.2}
                     fill="url(#mjForecastFill)"
                     connectNulls={false}
@@ -631,21 +616,19 @@ export const StorageAnalyticsPage: React.FC<StorageAnalyticsPageProps> = ({
                   <Line
                     type="monotone"
                     dataKey="projectedMb"
-                    stroke="#4FD1B8"
+                    stroke="#62D6C5"
                     strokeWidth={2}
                     strokeDasharray="5 5"
-                    dot={{ r: 3.5, fill: '#4FD1B8' }}
+                    dot={{ r: 3.5, fill: '#62D6C5' }}
                   />
                 </ComposedChart>
               </ResponsiveContainer>
             </div>
           </section>
 
-          <section className="rounded-3xl border border-[var(--mj-border)]/70 bg-[var(--mj-surface)]/75 p-5 sm:p-6">
             <ActivityHeatmap files={viewFiles} activities={viewActivities} days={91} />
-          </section>
 
-          <section className="rounded-3xl border border-[var(--mj-border)]/70 bg-[var(--mj-surface)]/75 p-5 sm:p-6 space-y-4">
+          <section className="rounded-[18px] border border-[var(--mj-border)] bg-[var(--mj-surface)] p-5 sm:p-6 space-y-4">
             <div className="flex items-baseline justify-between">
               <h2 className="text-sm font-semibold">শীর্ষ ফাইল এক্সটেনশন</h2>
               <span className="text-xs text-[var(--mj-text-muted)] tabular-nums">
@@ -671,7 +654,7 @@ export const StorageAnalyticsPage: React.FC<StorageAnalyticsPageProps> = ({
                       </div>
                       <div className="h-1.5 w-full rounded-full bg-[var(--mj-bg)] overflow-hidden">
                         <div
-                          className="h-full rounded-full bg-gradient-to-r from-[#8EA2FF] to-[#7EF0D4] transition-all duration-500"
+                          className="h-full rounded-full bg-gradient-to-r from-[#8C9EFF] to-[#62D6C5] transition-all duration-500"
                           style={{ width: `${pct}%` }}
                         />
                       </div>

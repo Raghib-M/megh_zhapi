@@ -319,7 +319,7 @@ export const CloudTopology3D: React.FC<CloudTopology3DProps> = (props) => {
 
       controls.update();
       renderer.render(scene, camera);
-    });
+    }, mount);
 
     return () => {
       disposed = true;

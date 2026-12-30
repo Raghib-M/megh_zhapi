@@ -24,6 +24,7 @@ interface FileGalaxy3DProps {
   onFilterChange: (next: 'all' | 'folders' | 'starred') => void;
   searchQuery: string;
   onSearchChange: (q: string) => void;
+  focusNodeId?: string | null;
   onOpenFolder: (folderId: string) => void;
   onPreviewFile: (file: FileItem) => void;
   onFallbackRequested?: () => void;
@@ -33,6 +34,8 @@ const _raycaster = new THREE.Raycaster();
 const _pointer = new THREE.Vector2();
 const _flyTarget = new THREE.Vector3();
 const _flyCamPos = new THREE.Vector3();
+const _worldPos = new THREE.Vector3();
+const _camDir = new THREE.Vector3();
 const _dummy = new THREE.Object3D();
 
 export const FileGalaxy3D: React.FC<FileGalaxy3DProps> = ({
@@ -42,6 +45,7 @@ export const FileGalaxy3D: React.FC<FileGalaxy3DProps> = ({
   onFilterChange,
   searchQuery,
   onSearchChange,
+  focusNodeId,
   onOpenFolder,
   onPreviewFile,
   onFallbackRequested,
@@ -67,7 +71,16 @@ export const FileGalaxy3D: React.FC<FileGalaxy3DProps> = ({
 
   const cameraActionRef = useRef<{
     reset: () => void;
-  }>({ reset: () => {} });
+    flyToNode: (nodeId: string) => void;
+  }>({ reset: () => {}, flyToNode: () => {} });
+
+  useEffect(() => {
+    if (focusNodeId) {
+      cameraActionRef.current.flyToNode(focusNodeId);
+    } else if (searchQuery.trim() === '') {
+      cameraActionRef.current.reset();
+    }
+  }, [focusNodeId, searchQuery]);
 
   // Keyboard shortcut H to toggle Cinema / Zen bottom dock
   useEffect(() => {
@@ -312,6 +325,19 @@ export const FileGalaxy3D: React.FC<FileGalaxy3DProps> = ({
       _flyCamPos.set(0, 9.5, 19.5);
       flying = true;
     };
+    cameraActionRef.current.flyToNode = (nodeId: string) => {
+      const entry = nodeEntries.get(nodeId);
+      if (!entry) return;
+      galaxyGroup.updateMatrixWorld(true);
+      entry.core.getWorldPosition(_worldPos);
+      _flyTarget.copy(_worldPos);
+      _camDir.copy(_worldPos).normalize();
+      if (_camDir.lengthSq() < 0.001) _camDir.set(0, 0.35, 1).normalize();
+      const dist = entry.node.kind === 'folder' ? 8.2 : 6.4;
+      _flyCamPos.copy(_worldPos).addScaledVector(_camDir, dist);
+      _flyCamPos.y = Math.max(2.2, _worldPos.y + dist * 0.42);
+      flying = true;
+    };
 
     let hoveredMesh: THREE.Mesh | null = null;
     let lastCast = 0;
@@ -405,7 +431,7 @@ export const FileGalaxy3D: React.FC<FileGalaxy3DProps> = ({
         }
       });
 
-      if (!reduced && callbacksRef.current.autoOrbit && !flying && !isSoftwareGl) {
+      if (!reduced && callbacksRef.current.autoOrbit && !flying && !isSoftwareGl && !q) {
         galaxyGroup.rotation.y += delta * 0.045;
       }
 
@@ -417,7 +443,7 @@ export const FileGalaxy3D: React.FC<FileGalaxy3DProps> = ({
 
       controls.update();
       renderer.render(scene, camera);
-    });
+    }, mount);
 
     return () => {
       disposed = true;
@@ -436,13 +462,13 @@ export const FileGalaxy3D: React.FC<FileGalaxy3DProps> = ({
   if (webglFailed) return null;
 
   return (
-    <div className="relative w-full h-[560px] lg:h-[640px] rounded-3xl border border-[var(--mj-border)]/75 overflow-hidden bg-[#060A12]">
+    <div className="relative w-full h-[560px] lg:h-[640px] rounded-[18px] border border-[var(--mj-border)]/75 overflow-hidden bg-[#060A12]">
       {/* Isolated WebGL mount */}
       <div ref={mountRef} className="w-full h-full" />
 
       {/* Minimal top-left spec readout (solid/rgba surface — zero backdrop-filter over WebGL) */}
       <div
-        className="pointer-events-none absolute top-4 left-4 rounded-xl border border-white/10 px-3.5 py-2 text-xs text-[var(--mj-text)]"
+        className="pointer-events-none absolute top-4 left-4 rounded-[10px] border border-white/10 px-3.5 py-2 text-xs text-[var(--mj-text)]"
         style={{ backgroundColor: 'color-mix(in srgb, var(--mj-surface) 88%, transparent)' }}
       >
         <div className="font-semibold">৩ডি নক্ষত্রপুঞ্জ মানচিত্র</div>
@@ -500,7 +526,7 @@ export const FileGalaxy3D: React.FC<FileGalaxy3DProps> = ({
 
         {dockOpen && (
           <div
-            className="w-full flex flex-wrap items-center justify-between gap-2.5 px-3.5 py-2.5 rounded-2xl border border-[var(--mj-border)]/80 shadow-2xl"
+            className="w-full flex flex-wrap items-center justify-between gap-2.5 px-3.5 py-2.5 rounded-[14px] border border-[var(--mj-border)]/80 shadow-2xl"
             style={{ backgroundColor: 'color-mix(in srgb, var(--mj-surface) 92%, transparent)' }}
           >
             <div className="flex items-center gap-1">

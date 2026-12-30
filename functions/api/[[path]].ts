@@ -5,11 +5,19 @@
  */
 
 import {
+  B2_MULTIPART_PART_SIZE,
+  b2AbortMultipartUpload,
+  b2CompleteMultipartUpload,
+  b2CreateMultipartUpload,
   b2DeleteObject,
   b2GetObject,
+  b2ListParts,
+  b2PresignPartUpload,
   b2PutObject,
+  buildB2CorsRules,
   getMissingB2Vars,
   readB2Config,
+  type B2MultipartPart,
   type EnvLike,
 } from '../../shared/b2Storage';
 import type { SqlDatabase } from '../../shared/sqlAdapter';
@@ -572,6 +580,157 @@ export async function onRequest(context: PagesContext): Promise<Response> {
         targetType: 'file',
       });
       return jsonResponse({ file: item }, 201);
+    }
+
+    // ============================================================
+    // Direct-to-B2 Multipart Resumable Uploads & CORS Config
+    // ============================================================
+    const MAX_MULTIPART_UPLOAD_BYTES = 500 * 1024 * 1024;
+    const isValidMultipartPath = (p: string): boolean =>
+      p.startsWith(B2_FILES_PREFIX) && !p.includes('..') && !p.includes('\\') && p.length <= 512;
+
+    if (method === 'GET' && apiPath === '/vault/storage/cors-config') {
+      const originHeader = request.headers.get('origin') || '';
+      const derivedOrigin = originHeader || `${url.protocol}//${url.host}`;
+      return jsonResponse({
+        configured: true,
+        bucket: b2.bucket,
+        endpoint: b2.host,
+        rules: buildB2CorsRules([
+          derivedOrigin,
+          'https://megh-zhapi.pages.dev',
+          'http://localhost:3000',
+        ]),
+      });
+    }
+
+    if (method === 'POST' && apiPath === '/vault/files/multipart/init') {
+      const body = (await readJsonBody<Record<string, unknown>>(request)) || {};
+      const rawName = typeof body.name === 'string' ? body.name.trim() : '';
+      const size = Number(body.size || 0);
+      const mimeType = typeof body.mimeType === 'string' ? body.mimeType.slice(0, 128) : 'application/octet-stream';
+      if (!rawName || !Number.isFinite(size) || size <= 0) {
+        return jsonResponse({ error: 'সঠিক ফাইলের নাম ও আকার দিন।' }, 400);
+      }
+      if (size > MAX_MULTIPART_UPLOAD_BYTES) {
+        return jsonResponse({ error: 'ফাইলের আকার ৫০০ এমবি সীমা অতিক্রম করেছে।' }, 413);
+      }
+      const fileId = generateId('fil');
+      const safeDiskName = safeFileName(rawName);
+      const storagePath = `${B2_FILES_PREFIX}${fileId}/${safeDiskName}`;
+      const uploadId = await b2CreateMultipartUpload(b2, storagePath, mimeType);
+      const totalParts = Math.max(1, Math.ceil(size / B2_MULTIPART_PART_SIZE));
+      return jsonResponse({
+        mode: 'b2-multipart',
+        fileId,
+        uploadId,
+        storagePath,
+        partSize: B2_MULTIPART_PART_SIZE,
+        totalParts,
+      });
+    }
+
+    if (method === 'POST' && apiPath === '/vault/files/multipart/sign-part') {
+      const body = (await readJsonBody<Record<string, unknown>>(request)) || {};
+      const storagePath = typeof body.storagePath === 'string' ? body.storagePath : '';
+      const uploadId = typeof body.uploadId === 'string' ? body.uploadId.trim() : '';
+      const partNumber = Math.floor(Number(body.partNumber || 0));
+      if (!isValidMultipartPath(storagePath) || !uploadId || partNumber < 1 || partNumber > 10000) {
+        return jsonResponse({ error: 'মাল্টিপার্ট অনুরোধটি সঠিক নয়।' }, 400);
+      }
+      const expiresIn = 900;
+      const presignedUrl = await b2PresignPartUpload(b2, storagePath, uploadId, partNumber, expiresIn);
+      return jsonResponse({ url: presignedUrl, partNumber, expiresIn });
+    }
+
+    if (method === 'POST' && apiPath === '/vault/files/multipart/list-parts') {
+      const body = (await readJsonBody<Record<string, unknown>>(request)) || {};
+      const storagePath = typeof body.storagePath === 'string' ? body.storagePath : '';
+      const uploadId = typeof body.uploadId === 'string' ? body.uploadId.trim() : '';
+      if (!isValidMultipartPath(storagePath) || !uploadId) {
+        return jsonResponse({ error: 'মাল্টিপার্ট অনুরোধটি সঠিক নয়।' }, 400);
+      }
+      const parts = await b2ListParts(b2, storagePath, uploadId);
+      return jsonResponse({ parts });
+    }
+
+    if (method === 'POST' && apiPath === '/vault/files/multipart/complete') {
+      const body = (await readJsonBody<Record<string, unknown>>(request)) || {};
+      const storagePath = typeof body.storagePath === 'string' ? body.storagePath : '';
+      const uploadId = typeof body.uploadId === 'string' ? body.uploadId.trim() : '';
+      const fileId = typeof body.fileId === 'string' ? sanitizeId(body.fileId) : null;
+      const rawName = typeof body.name === 'string' ? body.name.trim() : '';
+      const rawOriginal = typeof body.originalName === 'string' ? body.originalName.trim() : rawName;
+      const folderId = typeof body.folderId === 'string' ? body.folderId.slice(0, 128) : '';
+      const mimeType = typeof body.mimeType === 'string' ? body.mimeType.slice(0, 128) : 'application/octet-stream';
+      const size = Math.max(0, Math.round(Number(body.size || 0)));
+      const widthVal = Number(body.width || 0);
+      const heightVal = Number(body.height || 0);
+      const rawParts = Array.isArray(body.parts) ? body.parts : [];
+      const parts: B2MultipartPart[] = rawParts
+        .map((p) => {
+          const obj = (p || {}) as Record<string, unknown>;
+          return {
+            partNumber: Math.floor(Number(obj.partNumber || 0)),
+            etag: typeof obj.etag === 'string' ? obj.etag.trim().replace(/^"|"$/g, '') : '',
+          };
+        })
+        .filter((p) => p.partNumber >= 1 && p.partNumber <= 10000 && Boolean(p.etag));
+
+      if (!fileId || !isValidMultipartPath(storagePath) || !uploadId || !rawName || parts.length === 0) {
+        return jsonResponse({ error: 'মাল্টিপার্ট সম্পন্ন করার তথ্য অসম্পূর্ণ।' }, 400);
+      }
+      if (size > MAX_MULTIPART_UPLOAD_BYTES) {
+        return jsonResponse({ error: 'ফাইলের আকার ৫০০ এমবি সীমা অতিক্রম করেছে।' }, 413);
+      }
+
+      await b2CompleteMultipartUpload(b2, storagePath, uploadId, parts);
+
+      const extension = getExt(rawName);
+      const now = new Date().toISOString();
+      const validFolderId = folderId && (await folderExists(d1, folderId)) ? folderId : '';
+      const safeDiskName = safeFileName(rawName);
+
+      const item: StoredFileItem = {
+        id: fileId,
+        ownerId: 'owner',
+        name: rawName.slice(0, 255) || safeDiskName,
+        originalName: rawOriginal.slice(0, 255) || safeDiskName,
+        storagePath,
+        mimeType,
+        extension,
+        category: classifyExt(mimeType, extension),
+        size,
+        folderId: validFolderId,
+        starred: false,
+        trashed: false,
+        tags: [],
+        width: widthVal > 0 && widthVal < 50000 ? Math.round(widthVal) : undefined,
+        height: heightVal > 0 && heightVal < 50000 ? Math.round(heightVal) : undefined,
+        createdAt: now,
+        updatedAt: now,
+        trashedAt: null,
+      };
+      await insertFileRecord(d1, item);
+      await appendActivityRow(d1, {
+        action: 'upload',
+        targetName: item.name,
+        targetId: item.id,
+        targetType: 'file',
+        details: 'সরাসরি B2 মাল্টিপার্ট আপলোড',
+      });
+      return jsonResponse({ file: item }, 201);
+    }
+
+    if (method === 'POST' && apiPath === '/vault/files/multipart/abort') {
+      const body = (await readJsonBody<Record<string, unknown>>(request)) || {};
+      const storagePath = typeof body.storagePath === 'string' ? body.storagePath : '';
+      const uploadId = typeof body.uploadId === 'string' ? body.uploadId.trim() : '';
+      if (!isValidMultipartPath(storagePath) || !uploadId) {
+        return jsonResponse({ error: 'মাল্টিপার্ট অনুরোধটি সঠিক নয়।' }, 400);
+      }
+      await b2AbortMultipartUpload(b2, storagePath, uploadId);
+      return jsonResponse({ ok: true });
     }
 
     if (method === 'POST' && apiPath === '/vault/files/text') {
