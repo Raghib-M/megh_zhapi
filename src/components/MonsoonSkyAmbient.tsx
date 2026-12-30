@@ -156,12 +156,12 @@ export const MonsoonSkyAmbient: React.FC<MonsoonSkyAmbientProps> = ({
 
       {/* Clickable softly drifting clouds — clicking releases a tiny rain burst */}
       {showClouds && (
-        <div className="absolute inset-x-0 top-0 h-[40vh] overflow-hidden opacity-[0.14] dark:opacity-[0.16]">
+        <div className="absolute inset-x-0 top-14 md:top-0 h-[36vh] overflow-hidden opacity-[0.10] sm:opacity-[0.14] dark:opacity-[0.12] dark:sm:opacity-[0.16]">
           <button
             type="button"
             tabIndex={-1}
             onClick={triggerCloudBurst}
-            className="pointer-events-auto absolute top-[8%] left-0 w-[220px] sm:w-[300px] mj-cloud-drift-1 cursor-pointer bg-transparent border-0 p-0"
+            className="pointer-events-auto absolute top-[18%] sm:top-[8%] left-0 w-[200px] sm:w-[300px] mj-cloud-drift-1 cursor-pointer bg-transparent border-0 p-0"
             style={{ color: 'var(--mj-primary)' }}
           >
             <svg viewBox="0 0 280 96" fill="currentColor" className="w-full h-auto">

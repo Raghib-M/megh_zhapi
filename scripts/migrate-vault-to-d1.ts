@@ -2,7 +2,14 @@
  * Reversible, backup-first migration tool from vault-db.json to SQLite / Cloudflare D1 SQL.
  *
  * Usage:
+ *   # First, if upgrading from an existing B2-backed vault, download the legacy JSON backup:
+ *   b2 file download b2://<YOUR_BUCKET_NAME>/_meghjhanpi/vault-db.json data/vault-db.json
+ *
+ *   # Convert to SQLite + Cloudflare D1 SQL (creates a timestamped backup and verifies parity):
  *   npx tsx scripts/migrate-vault-to-d1.ts --source data/vault-db.json --sqlite data/vault.sqlite --emit-sql data/backups/d1-import.sql
+ *   npx wrangler d1 execute meghjhanpi-db --remote --file=data/backups/d1-import.sql
+ *
+ *   # Reversible rollback export back to JSON:
  *   npx tsx scripts/migrate-vault-to-d1.ts --sqlite data/vault.sqlite --rollback-to data/backups/restored-vault-db.json
  */
 

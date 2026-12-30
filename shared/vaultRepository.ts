@@ -360,6 +360,26 @@ export async function getVaultState(sql: SqlDatabase, quotaBytes = DEFAULT_QUOTA
   };
 }
 
+export async function getVaultEntityCounts(sql: SqlDatabase): Promise<{
+  folders: number;
+  files: number;
+  notes: number;
+  storagePools: number;
+}> {
+  const [foldersRow, filesRow, notesRow, poolsRow] = await Promise.all([
+    sql.prepare(`SELECT COUNT(*) AS cnt FROM folders`).first<{ cnt: number }>(),
+    sql.prepare(`SELECT COUNT(*) AS cnt FROM files`).first<{ cnt: number }>(),
+    sql.prepare(`SELECT COUNT(*) AS cnt FROM notes`).first<{ cnt: number }>(),
+    sql.prepare(`SELECT COUNT(*) AS cnt FROM storage_pools`).first<{ cnt: number }>(),
+  ]);
+  return {
+    folders: Number(foldersRow?.cnt ?? 0),
+    files: Number(filesRow?.cnt ?? 0),
+    notes: Number(notesRow?.cnt ?? 0),
+    storagePools: Number(poolsRow?.cnt ?? 0),
+  };
+}
+
 export async function getPinHash(sql: SqlDatabase): Promise<string | null> {
   const row = await sql.prepare(`SELECT value FROM vault_meta WHERE key = ?`).bind('pin_hash').first<{ value: string }>();
   return row?.value ?? null;
@@ -582,6 +602,8 @@ export async function purgeTrashRecords(sql: SqlDatabase): Promise<StoredFileIte
   const trashedFiles = await listTrashedFiles(sql);
   await sql.batch([
     sql.prepare(`DELETE FROM files WHERE trashed = 1`),
+    sql.prepare(`UPDATE files SET folder_id = '' WHERE folder_id IN (SELECT id FROM folders WHERE trashed = 1)`),
+    sql.prepare(`UPDATE folders SET parent_id = '' WHERE parent_id IN (SELECT id FROM folders WHERE trashed = 1)`),
     sql.prepare(`DELETE FROM folders WHERE trashed = 1`),
   ]);
   return trashedFiles;
@@ -599,6 +621,20 @@ export async function purgeExpiredTrashRecords(
   await sql.batch([
     sql
       .prepare(`DELETE FROM files WHERE trashed = 1 AND trashed_at IS NOT NULL AND trashed_at <= ?`)
+      .bind(cutoffIso),
+    sql
+      .prepare(
+        `UPDATE files SET folder_id = '' WHERE folder_id IN (
+          SELECT id FROM folders WHERE trashed = 1 AND trashed_at IS NOT NULL AND trashed_at <= ?
+        )`
+      )
+      .bind(cutoffIso),
+    sql
+      .prepare(
+        `UPDATE folders SET parent_id = '' WHERE parent_id IN (
+          SELECT id FROM folders WHERE trashed = 1 AND trashed_at IS NOT NULL AND trashed_at <= ?
+        )`
+      )
       .bind(cutoffIso),
     sql
       .prepare(`DELETE FROM folders WHERE trashed = 1 AND trashed_at IS NOT NULL AND trashed_at <= ?`)
@@ -677,6 +713,7 @@ export async function deleteFolderRecord(sql: SqlDatabase, folderId: string): Pr
   if (!existing) return null;
   await sql.batch([
     sql.prepare(`UPDATE files SET folder_id = '' WHERE folder_id = ?`).bind(folderId),
+    sql.prepare(`UPDATE folders SET parent_id = '' WHERE parent_id = ?`).bind(folderId),
     sql.prepare(`DELETE FROM folders WHERE id = ?`).bind(folderId),
   ]);
   return existing;

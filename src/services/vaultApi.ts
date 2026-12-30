@@ -259,6 +259,17 @@ export async function changePin(token: string, currentPin: string, newPin: strin
   });
 }
 
+export interface MigrationNeededInfo {
+  needed: true;
+  sourceKey: string;
+  counts: {
+    folders: number;
+    files: number;
+    notes: number;
+    storagePools: number;
+  };
+}
+
 export interface VaultStateResponse {
   folders: Folder[];
   files: FileItem[];
@@ -266,6 +277,7 @@ export interface VaultStateResponse {
   activities: ActivityLog[];
   devices: DeviceSession[];
   preferences: UserPreferences;
+  migrationNeeded?: MigrationNeededInfo | null;
 }
 
 export async function fetchVaultState(token: string): Promise<VaultStateResponse> {
@@ -276,6 +288,7 @@ export async function fetchVaultState(token: string): Promise<VaultStateResponse
     activities: Record<string, unknown>[];
     devices: Record<string, unknown>[];
     preferences: Record<string, unknown>;
+    migrationNeeded?: MigrationNeededInfo | null;
   }>('/api/vault/state', { token });
   return {
     folders: (data.folders || []).map(mapFolder),
@@ -284,6 +297,7 @@ export async function fetchVaultState(token: string): Promise<VaultStateResponse
     activities: (data.activities || []).map(mapActivity),
     devices: (data.devices || []).map(mapDevice),
     preferences: mapPreferences(data.preferences || {}),
+    migrationNeeded: data.migrationNeeded || null,
   };
 }
 

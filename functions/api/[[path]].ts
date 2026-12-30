@@ -14,6 +14,7 @@ import {
   b2ListParts,
   b2PresignPartUpload,
   b2PutObject,
+  b2ReadJson,
   buildB2CorsRules,
   getMissingB2Vars,
   readB2Config,
@@ -28,6 +29,7 @@ import {
   ALLOWED_NOTE_COLORS,
   ALLOWED_POOL_PROVIDERS,
   ALLOWED_ROUTING_RULES,
+  B2_DB_KEY,
   B2_FILES_PREFIX,
   DEFAULT_QUOTA_BYTES,
   MAX_PIN_FAILS,
@@ -39,6 +41,7 @@ import {
   computeSha256Hex,
   deriveSigningSecretHex,
   detectConfiguredEnvPools,
+  detectUnimportedB2Migration,
   generateId,
   getExt,
   hashPinWeb,
@@ -47,14 +50,14 @@ import {
   sanitizeExternalUrl,
   sanitizeId,
   signTokenWeb,
-  timingSafeEqualPin,
-  verifyPinWeb,
+  verifyEdgePin,
   verifyTokenWeb,
   type StoredFileItem,
   type StoredFolder,
   type StoredQuickNote,
   type StoredStoragePool,
   type TokenPayload,
+  type VaultDb,
 } from '../../shared/vaultCore';
 import {
   appendActivityRow,
@@ -71,6 +74,7 @@ import {
   folderExists,
   getFileRecord,
   getFolderRecord,
+  getVaultEntityCounts,
   purgeExpiredTrashRecords,
   getNoteRecord,
   getPinHash,
@@ -181,14 +185,7 @@ async function readJsonBody<T = Record<string, unknown>>(request: Request): Prom
 
 async function verifyCandidatePin(candidate: string, sql: SqlDatabase): Promise<boolean> {
   const pinHash = await getPinHash(sql);
-  if (pinHash) {
-    if (pinHash.startsWith('pbkdf2:')) {
-      return verifyPinWeb(candidate, pinHash);
-    }
-    // Non-PBKDF2 hashes cannot be verified inside Workers without Node crypto
-    return false;
-  }
-  return timingSafeEqualPin(candidate, '8815');
+  return verifyEdgePin(candidate, pinHash);
 }
 
 export async function onRequest(context: PagesContext): Promise<Response> {
@@ -391,7 +388,20 @@ export async function onRequest(context: PagesContext): Promise<Response> {
         await Promise.all(expired.map((f) => b2DeleteObject(b2, f.storagePath).catch(() => {})));
       }
       const state = await getVaultState(d1, quotaBytes);
-      return jsonResponse(state);
+      let migrationNeeded = null;
+      if (state.folders.length === 0 && state.files.length === 0 && state.notes.length === 0) {
+        const d1Counts = await getVaultEntityCounts(d1).catch(() => ({
+          folders: 0,
+          files: 0,
+          notes: 0,
+          storagePools: 0,
+        }));
+        if (d1Counts.folders + d1Counts.files + d1Counts.notes + d1Counts.storagePools === 0) {
+          const legacyDb = await b2ReadJson<Partial<VaultDb>>(b2, B2_DB_KEY).catch(() => null);
+          migrationNeeded = detectUnimportedB2Migration(d1Counts, legacyDb);
+        }
+      }
+      return jsonResponse({ ...state, ...(migrationNeeded ? { migrationNeeded } : {}) });
     }
 
     // ============================================================

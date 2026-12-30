@@ -1456,3 +1456,157 @@ button:hover .mj-folder-flap {
     opacity: 0.85;
   }
 }
+
+/* ============================================================
+   MIDNIGHT JAMDANI PROTOTYPE — Cotton grain & 4 motion verbs:
+   ঝরা (fall), ভাসা (float), ঢেউ (ripple), ফোঁড় (stitch)
+   ============================================================ */
+
+.mj-cotton-grain-night {
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 180 180' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.045'/%3E%3C/svg%3E");
+  background-size: 180px 180px;
+}
+
+.mj-cotton-grain-day {
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 180 180' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.032'/%3E%3C/svg%3E");
+  background-size: 180px 180px;
+}
+
+.mj-kantha-divider {
+  height: 1px;
+  width: 100%;
+  background-image: repeating-linear-gradient(
+    90deg,
+    rgba(201, 164, 92, 0.55) 0 10px,
+    transparent 10px 18px
+  );
+}
+
+@keyframes mjVerbJhora {
+  0% {
+    transform: translate3d(0, -60px, 0);
+    opacity: 0;
+  }
+  18% { opacity: 0.72; }
+  85% { opacity: 0.55; }
+  100% {
+    transform: translate3d(-14px, 410px, 0);
+    opacity: 0;
+  }
+}
+
+@keyframes mjVerbJhoraDrop {
+  0% {
+    transform: translateY(-26px) scaleY(0.7);
+    opacity: 0;
+  }
+  25% { opacity: 1; }
+  100% {
+    transform: translateY(72px) scaleY(1.1);
+    opacity: 0;
+  }
+}
+
+@keyframes mjVerbBhasha {
+  0%, 100% {
+    transform: translate3d(-50%, -50%, 0);
+  }
+  50% {
+    transform: translate3d(-50%, calc(-50% - 7px), 0);
+  }
+}
+
+@keyframes mjVerbDheuSway {
+  0%, 100% {
+    transform: translate3d(-50%, 0, 0) scaleX(1);
+  }
+  50% {
+    transform: translate3d(-50%, 2px, 0) scaleX(1.018);
+  }
+}
+
+@keyframes mjVerbDheuSwayCenter {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scaleX(1);
+  }
+  50% {
+    transform: translate3d(0, 2px, 0) scaleX(1.018);
+  }
+}
+
+@keyframes mjVerbDheuRing {
+  0% {
+    transform: translate(-50%, -50%) scale(0.35);
+    opacity: 0.72;
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(2.1);
+    opacity: 0;
+  }
+}
+
+@keyframes mjVerbPhor {
+  0% {
+    opacity: 0;
+    transform: scale(0.76);
+  }
+  55% {
+    opacity: 1;
+    transform: scale(1.08);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes mjKanthaClothBreathe {
+  0%, 100% { transform: translateY(0px); }
+  50% { transform: translateY(-3px); }
+}
+
+.mj-verb-jhora {
+  animation: mjVerbJhora 3.2s linear infinite;
+}
+
+.mj-verb-jhora-drop {
+  animation: mjVerbJhoraDrop 620ms cubic-bezier(0.22, 0.7, 0.36, 1) forwards;
+}
+
+.mj-verb-bhasha {
+  animation: mjVerbBhasha 5.4s ease-in-out infinite;
+}
+
+.mj-verb-dheu-sway {
+  animation: mjVerbDheuSway 6.2s ease-in-out infinite;
+}
+
+.mj-verb-dheu-sway-center {
+  animation: mjVerbDheuSwayCenter 6.2s ease-in-out infinite;
+}
+
+.mj-verb-dheu-ring {
+  animation: mjVerbDheuRing 1.4s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.mj-verb-phor {
+  animation: mjVerbPhor 520ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.mj-kantha-cloth-breathe {
+  animation: mjKanthaClothBreathe 8s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mj-verb-jhora,
+  .mj-verb-jhora-drop,
+  .mj-verb-bhasha,
+  .mj-verb-dheu-sway,
+  .mj-verb-dheu-sway-center,
+  .mj-verb-dheu-ring,
+  .mj-verb-phor,
+  .mj-kantha-cloth-breathe {
+    animation: none !important;
+  }
+}
+

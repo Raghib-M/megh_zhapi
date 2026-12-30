@@ -39,8 +39,10 @@ import {
   STARTER_FOLDER_DEFS,
   classifyExt,
   detectConfiguredEnvPools,
+  detectUnimportedB2Migration,
   generateId,
   getExt,
+  isPbkdf2PinHash,
   normalizeVaultDb,
   safeFileName,
   sanitizeExternalUrl,
@@ -71,6 +73,7 @@ import {
   getFolderRecord,
   getNoteRecord,
   getPinHash,
+  getVaultEntityCounts,
   purgeExpiredTrashRecords,
   getPreferencesRecord,
   getStoragePoolRecord,
@@ -162,7 +165,7 @@ const DEFAULT_BOOT_PIN_HASH = hashPin('8815');
 async function checkConfiguredPin(candidatePin: string): Promise<boolean> {
   const stored = await getPinHash(sqlDb);
   if (!stored) return verifyScryptPinHash(candidatePin, DEFAULT_BOOT_PIN_HASH);
-  if (stored.startsWith('pbkdf2:')) {
+  if (isPbkdf2PinHash(stored)) {
     return verifyPinWeb(candidatePin, stored);
   }
   return verifyScryptPinHash(candidatePin, stored);
@@ -521,7 +524,20 @@ app.get('/api/vault/state', requirePinSession, async (_req: AuthedRequest, res: 
       );
     }
     const state = await getVaultState(sqlDb, DEFAULT_QUOTA);
-    res.json(state);
+    let migrationNeeded = null;
+    if (B2_CONFIG && state.folders.length === 0 && state.files.length === 0 && state.notes.length === 0) {
+      const counts = await getVaultEntityCounts(sqlDb).catch(() => ({
+        folders: 0,
+        files: 0,
+        notes: 0,
+        storagePools: 0,
+      }));
+      if (counts.folders + counts.files + counts.notes + counts.storagePools === 0) {
+        const legacyDb = await b2ReadJson<Partial<VaultDb>>(B2_CONFIG, B2_DB_KEY).catch(() => null);
+        migrationNeeded = detectUnimportedB2Migration(counts, legacyDb);
+      }
+    }
+    res.json({ ...state, ...(migrationNeeded ? { migrationNeeded } : {}) });
   } catch (err) {
     console.error('Vault state error:', err instanceof Error ? err.message : String(err));
     res.status(500).json({ error: 'তথ্য লোড করা যায়নি।' });

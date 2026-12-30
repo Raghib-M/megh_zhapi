@@ -356,8 +356,13 @@ export async function hashPinWeb(pin: string, saltHex?: string): Promise<string>
   return `pbkdf2$${PBKDF2_ITERATIONS}$${bytesToHex(salt)}$${bytesToHex(new Uint8Array(bits))}`;
 }
 
+export function isPbkdf2PinHash(stored: string): boolean {
+  return stored.startsWith('pbkdf2$') || stored.startsWith('pbkdf2:');
+}
+
 export async function verifyPinWeb(pin: string, stored: string): Promise<boolean> {
-  const parts = stored.split('$');
+  const sep = stored.startsWith('pbkdf2:') ? ':' : '$';
+  const parts = stored.split(sep);
   let iterations = 100_000;
   let saltHex = '';
   let expectedHex = '';
@@ -391,6 +396,66 @@ export async function verifyPinWeb(pin: string, stored: string): Promise<boolean
   } catch {
     return false;
   }
+}
+
+export async function verifyEdgePin(candidate: string, pinHash: string | null): Promise<boolean> {
+  if (pinHash) {
+    if (isPbkdf2PinHash(pinHash)) {
+      return verifyPinWeb(candidate, pinHash);
+    }
+    // Non-PBKDF2 hashes (such as Node scrypt) cannot be verified inside Workers
+    return false;
+  }
+  return timingSafeEqualPin(candidate, '8815');
+}
+
+export interface MigrationNeededInfo {
+  needed: true;
+  sourceKey: string;
+  counts: {
+    folders: number;
+    files: number;
+    notes: number;
+    storagePools: number;
+  };
+}
+
+export function countLegacyVaultRecords(db: Partial<VaultDb> | null | undefined): {
+  folders: number;
+  files: number;
+  notes: number;
+  storagePools: number;
+  total: number;
+} {
+  if (!db || typeof db !== 'object') {
+    return { folders: 0, files: 0, notes: 0, storagePools: 0, total: 0 };
+  }
+  const folders = Array.isArray(db.folders) ? db.folders.length : 0;
+  const files = Array.isArray(db.files) ? db.files.length : 0;
+  const notes = Array.isArray(db.notes) ? db.notes.length : 0;
+  const storagePools = Array.isArray(db.storagePools) ? db.storagePools.length : 0;
+  return { folders, files, notes, storagePools, total: folders + files + notes + storagePools };
+}
+
+export function detectUnimportedB2Migration(
+  sqlCounts: { folders: number; files: number; notes: number; storagePools?: number },
+  b2LegacyDb: Partial<VaultDb> | null | undefined
+): MigrationNeededInfo | null {
+  const sqlTotal =
+    sqlCounts.folders + sqlCounts.files + sqlCounts.notes + (sqlCounts.storagePools ?? 0);
+  if (sqlTotal > 0) return null;
+  const legacy = countLegacyVaultRecords(b2LegacyDb);
+  if (legacy.total === 0) return null;
+  return {
+    needed: true,
+    sourceKey: B2_DB_KEY,
+    counts: {
+      folders: legacy.folders,
+      files: legacy.files,
+      notes: legacy.notes,
+      storagePools: legacy.storagePools,
+    },
+  };
 }
 
 export async function deriveSigningSecretHex(env: {

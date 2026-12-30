@@ -47,10 +47,12 @@ export function isWebGLAvailable(): boolean {
   }
 }
 
-export function prefersReducedMotion(): boolean {
-  if (typeof window === 'undefined' || !window.matchMedia) return false;
-  return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-}
+import {
+  prefersReducedMotion,
+  readCurrentPaletteTokens,
+  type PaletteTokens,
+} from './themeRuntime';
+export { prefersReducedMotion, readCurrentPaletteTokens, type PaletteTokens };
 
 export interface StudioRendererBundle {
   renderer: THREE.WebGLRenderer;
@@ -135,43 +137,6 @@ export function attachStudioLighting(
   scene.add(rimLight);
 
   return { keyLight, hemiLight, rimLight };
-}
-
-export interface PaletteTokens {
-  bg: string;
-  surface: string;
-  primary: string;
-  secondary: string;
-  accent: string;
-  text: string;
-  isDark: boolean;
-}
-
-export function readCurrentPaletteTokens(): PaletteTokens {
-  if (typeof document === 'undefined') {
-    return {
-      bg: '#080C14',
-      surface: '#0F1624',
-      primary: '#7FA5F8',
-      secondary: '#4FD1B8',
-      accent: '#E6C17A',
-      text: '#EEF2F8',
-      isDark: true,
-    };
-  }
-  const styles = getComputedStyle(document.documentElement);
-  const pick = (name: string, fallback: string) =>
-    styles.getPropertyValue(name).trim() || fallback;
-  const isDark = document.documentElement.classList.contains('dark');
-  return {
-    bg: pick('--mj-bg', isDark ? '#080C14' : '#F6F5F0'),
-    surface: pick('--mj-surface', isDark ? '#0F1624' : '#FDFCF9'),
-    primary: pick('--mj-primary', isDark ? '#7FA5F8' : '#3451B2'),
-    secondary: pick('--mj-secondary', isDark ? '#4FD1B8' : '#158473'),
-    accent: pick('--mj-accent', isDark ? '#E6C17A' : '#A9771E'),
-    text: pick('--mj-text', isDark ? '#EEF2F8' : '#131823'),
-    isDark,
-  };
 }
 
 /**

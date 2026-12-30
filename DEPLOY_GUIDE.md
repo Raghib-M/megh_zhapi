@@ -64,10 +64,38 @@
 
 ---
 
-## ধাপ ৫: ব্যবহার শুরু করুন!
+## ধাপ ৫: Cloudflare D1 ডেটাবেস ও পুরোনো B2 ডেটা মাইগ্রেশন
+
+নতুন ভল্টের জন্য শুধু স্কিমা প্রয়োগ করলেই হবে। **আগে থেকে Backblaze B2-এ ফাইল থাকলে** অবশ্যই নিচের ধাপে `_meghjhanpi/vault-db.json` ডাউনলোড করে D1-এ ইম্পোর্ট করুন:
+
+1. **D1 ডেটাবেস তৈরি ও স্কিমা প্রয়োগ করুন:**
+   ```bash
+   npx wrangler d1 create meghjhanpi-db
+   # প্রাপ্ত database_id টি wrangler.toml ফাইলে বসান
+   npx wrangler d1 migrations apply meghjhanpi-db --remote
+   ```
+
+2. **Backblaze B2 থেকে পুরোনো `_meghjhanpi/vault-db.json` ডাউনলোড করুন** *(খুব গুরুত্বপূর্ণ — মূল ফাইলটি ডিলিট করবেন না)*:
+   - **B2 CLI দিয়ে:**
+     ```bash
+     mkdir -p data
+     b2 file download b2://<YOUR_BUCKET_NAME>/_meghjhanpi/vault-db.json data/vault-db.json
+     ```
+   - **অথবা Backblaze Web Console দিয়ে:** **Buckets** → আপনার বাকেট → `_meghjhanpi` ফোল্ডার → `vault-db.json` → **Download**, তারপর ফাইলটি প্রোজেক্টের `data/vault-db.json` হিসেবে সেভ করুন।
+
+3. **ব্যাকআপসহ SQL ফাইল তৈরি করে parity যাচাই করুন ও D1-এ ইম্পোর্ট করুন:**
+   ```bash
+   npx tsx scripts/migrate-vault-to-d1.ts --source data/vault-db.json --emit-sql data/backups/d1-import.sql
+   npx wrangler d1 execute meghjhanpi-db --remote --file=data/backups/d1-import.sql
+   ```
+   *(সফট লঞ্চের সময় D1 খালি কিন্তু B2-এ পুরোনো `_meghjhanpi/vault-db.json` থাকলে অ্যাপটি খালি ভল্টের বদলে **“মাইগ্রেশন প্রয়োজন”** পর্দা দেখাবে।)*
+
+---
+
+## ধাপ ৬: ব্যবহার শুরু করুন!
 
 - Cloudflare আপনাকে একটি স্থায়ী ফ্রি লিংক দেবে, যেমন: `https://meghjhanpi.pages.dev`
-- লিংকটি খুলে **৪ সংখ্যার পিন `8815`** দিয়ে লগইন করুন।
+- লিংকটি খুলে **৪ সংখ্যার পিন `8815`** দিয়ে লগইন করুন (অথবা মাইগ্রেট করা আপনার পূর্ববর্তী পিন)।
 - **Settings** → **স্টোরেজ সারসংক্ষেপ**-এ দেখবেন: **Backblaze B2 ক্লাউড (স্থায়ী ও নিরাপদ)**!
 - সাথে সাথে **Settings** → **সিকিউরিটি পিন পরিবর্তন** থেকে নিজের গোপন পিন সেট করে নিন।
 - ফোনে ব্রাউজার মেনু থেকে **Add to Home Screen / Install** চাপলে অ্যাপের মতোই ব্যবহার করতে পারবেন!

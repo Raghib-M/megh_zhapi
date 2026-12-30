@@ -16,12 +16,15 @@ import {
   ensureSchema,
   exportSqlToVaultJson,
   getFileRecord,
+  getFolderRecord,
+  getVaultEntityCounts,
   getVaultState,
   importVaultJsonToSql,
   insertFileRecord,
   insertFolderRecord,
   isDeviceRevoked,
   isNonceRevoked,
+  purgeExpiredTrashRecords,
   purgeTrashRecords,
   recordPinFailSql,
   revokeDeviceRecord,
@@ -29,7 +32,15 @@ import {
   upsertDeviceRecord,
   verifyMigrationParity,
 } from './vaultRepository';
-import { normalizeVaultDb, type StoredFileItem, type VaultDb } from './vaultCore';
+import {
+  detectUnimportedB2Migration,
+  hashPinWeb,
+  isPbkdf2PinHash,
+  normalizeVaultDb,
+  verifyEdgePin,
+  type StoredFileItem,
+  type VaultDb,
+} from './vaultCore';
 
 function makeTempDbPath(name: string): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mj-sql-test-'));
@@ -388,6 +399,132 @@ describe('vaultRepository (D1 / node:sqlite)', () => {
     assert.equal(await isDeviceRevoked(sql, 'dev_1'), false);
     await revokeDeviceRecord(sql, 'dev_1');
     assert.equal(await isDeviceRevoked(sql, 'dev_1'), true);
+    raw.close();
+  });
+
+  it('verifies pbkdf2$ hashes from hashPinWeb and legacy pbkdf2: hashes in verifyEdgePin', async () => {
+    const modernHash = await hashPinWeb('4927');
+    assert.ok(modernHash.startsWith('pbkdf2$'));
+    assert.equal(isPbkdf2PinHash(modernHash), true);
+    assert.equal(await verifyEdgePin('4927', modernHash), true);
+    assert.equal(await verifyEdgePin('8815', modernHash), false);
+
+    // Legacy colon-delimited PBKDF2 format migrated from older JSON backups
+    const legacyHash = modernHash.replaceAll('$', ':');
+    assert.ok(legacyHash.startsWith('pbkdf2:'));
+    assert.equal(isPbkdf2PinHash(legacyHash), true);
+    assert.equal(await verifyEdgePin('4927', legacyHash), true);
+    assert.equal(await verifyEdgePin('0000', legacyHash), false);
+
+    // Unset hash falls back to boot PIN 8815; non-PBKDF2 hashes fail closed on Edge
+    assert.equal(await verifyEdgePin('8815', null), true);
+    assert.equal(await verifyEdgePin('1234', null), false);
+    assert.equal(isPbkdf2PinHash('deadbeef:cafebabe'), false);
+    assert.equal(await verifyEdgePin('8815', 'deadbeef:cafebabe'), false);
+  });
+
+  it('moves child files and subfolders to root on single delete, Empty Trash, and auto-purge', async () => {
+    const raw = new DatabaseSync(':memory:');
+    const sql = createNodeSqliteAdapter(raw);
+    await ensureSchema(sql);
+    const now = '2026-12-30T10:00:00.000Z';
+    const expired = '2026-10-01T10:00:00.000Z';
+    const recent = '2026-12-25T10:00:00.000Z';
+
+    const makeFolder = (id: string, parentId: string, trashed: boolean, trashedAt: string | null = null) => ({
+      id,
+      ownerId: 'owner',
+      name: id,
+      color: 'indigo',
+      icon: 'folder',
+      parentId,
+      starred: false,
+      trashed,
+      trashedAt,
+      createdAt: now,
+      updatedAt: now,
+    });
+    const makeFile = (id: string, folderId: string, trashed: boolean, trashedAt: string | null = null) => ({
+      id,
+      ownerId: 'owner',
+      name: `${id}.txt`,
+      originalName: `${id}.txt`,
+      storagePath: `files/${id}/${id}.txt`,
+      mimeType: 'text/plain',
+      extension: 'txt',
+      category: 'document' as const,
+      size: 64,
+      folderId,
+      starred: false,
+      trashed,
+      tags: [],
+      createdAt: now,
+      updatedAt: now,
+      trashedAt,
+    });
+
+    // 1. Single permanent folder delete moves both file and subfolder to root
+    await insertFolderRecord(sql, makeFolder('fld_parent', '', false));
+    await insertFolderRecord(sql, makeFolder('fld_child', 'fld_parent', false));
+    await insertFileRecord(sql, makeFile('fil_child', 'fld_parent', false));
+    await deleteFolderRecord(sql, 'fld_parent');
+    assert.equal(await getFolderRecord(sql, 'fld_parent'), null);
+    assert.equal((await getFolderRecord(sql, 'fld_child'))?.parentId, '');
+    assert.equal((await getFileRecord(sql, 'fil_child'))?.folderId, '');
+
+    // 2. Auto-purge (expired trashed folder) reparents active children, leaves non-expired folder intact
+    await insertFolderRecord(sql, makeFolder('fld_exp', '', true));
+    await sql.prepare(`UPDATE folders SET trashed_at = ? WHERE id = ?`).bind(expired, 'fld_exp').run();
+    await insertFolderRecord(sql, makeFolder('fld_exp_sub', 'fld_exp', false));
+    await insertFileRecord(sql, makeFile('fil_exp_active', 'fld_exp', false));
+    await insertFolderRecord(sql, makeFolder('fld_recent_trash', '', true));
+    await sql.prepare(`UPDATE folders SET trashed_at = ? WHERE id = ?`).bind(recent, 'fld_recent_trash').run();
+    await insertFolderRecord(sql, makeFolder('fld_recent_sub', 'fld_recent_trash', false));
+    await insertFileRecord(sql, makeFile('fil_recent_active', 'fld_recent_trash', false));
+
+    await purgeExpiredTrashRecords(sql, '2026-11-30T00:00:00.000Z');
+    assert.equal(await getFolderRecord(sql, 'fld_exp'), null);
+    assert.equal((await getFolderRecord(sql, 'fld_exp_sub'))?.parentId, '');
+    assert.equal((await getFileRecord(sql, 'fil_exp_active'))?.folderId, '');
+    assert.ok(await getFolderRecord(sql, 'fld_recent_trash'));
+    assert.equal((await getFolderRecord(sql, 'fld_recent_sub'))?.parentId, 'fld_recent_trash');
+
+    // 3. Empty Trash deletes remaining trashed folder & reparents its active file and subfolder to root
+    await purgeTrashRecords(sql);
+    assert.equal(await getFolderRecord(sql, 'fld_recent_trash'), null);
+    assert.equal((await getFolderRecord(sql, 'fld_recent_sub'))?.parentId, '');
+    assert.equal((await getFileRecord(sql, 'fil_recent_active'))?.folderId, '');
+    raw.close();
+  });
+
+  it('detects unimported B2 _meghjhanpi/vault-db.json records when D1 is empty', async () => {
+    const raw = new DatabaseSync(':memory:');
+    const sql = createNodeSqliteAdapter(raw);
+    await ensureSchema(sql);
+    const legacy = sampleVaultJson();
+
+    const emptyCounts = await getVaultEntityCounts(sql);
+    assert.deepEqual(emptyCounts, { folders: 0, files: 0, notes: 0, storagePools: 0 });
+
+    // Empty D1 + non-empty B2 backup -> migration needed
+    const detected = detectUnimportedB2Migration(emptyCounts, legacy);
+    assert.ok(detected);
+    assert.equal(detected.needed, true);
+    assert.equal(detected.sourceKey, '_meghjhanpi/vault-db.json');
+    assert.equal(detected.counts.folders, legacy.folders.length);
+    assert.equal(detected.counts.files, legacy.files.length);
+    assert.equal(detected.counts.notes, legacy.notes.length);
+    assert.equal(detected.counts.storagePools, (legacy.storagePools || []).length);
+
+    // Empty D1 + missing/empty B2 backup -> normal empty vault
+    assert.equal(detectUnimportedB2Migration(emptyCounts, null), null);
+    assert.equal(detectUnimportedB2Migration(emptyCounts, { folders: [], files: [], notes: [] }), null);
+
+    // Once imported into D1 -> no migration banner shown
+    await importVaultJsonToSql(sql, legacy);
+    const importedCounts = await getVaultEntityCounts(sql);
+    assert.ok(importedCounts.files > 0);
+    assert.equal(detectUnimportedB2Migration(importedCounts, legacy), null);
     raw.close();
   });
 });

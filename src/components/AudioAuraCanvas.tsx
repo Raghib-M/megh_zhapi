@@ -1,6 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import { monsoonAudio } from '../utils/monsoonAudio';
-import { readCurrentPaletteTokens, prefersReducedMotion } from '../utils/threeRuntime';
+import { readCurrentPaletteTokens, prefersReducedMotion } from '../utils/themeRuntime';
 
 interface AudioAuraCanvasProps {
   playing: boolean;

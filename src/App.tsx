@@ -76,6 +76,9 @@ const StorageHubPage = React.lazy(() =>
 );
 const DevicesPage = React.lazy(() => import('./pages/DevicesPage').then((m) => ({ default: m.DevicesPage })));
 const SettingsPage = React.lazy(() => import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })));
+const MidnightJamdaniPrototype = React.lazy(() =>
+  import('./pages/MidnightJamdaniPrototype').then((m) => ({ default: m.MidnightJamdaniPrototype }))
+);
 import {
   bulkMoveVaultFiles,
   bulkTrashVaultFiles,
@@ -103,6 +106,7 @@ import {
   updateVaultFile,
   updateVaultFolder,
   uploadVaultFile,
+  type MigrationNeededInfo,
 } from './services/vaultApi';
 import type {
   ActivityLog,
@@ -306,6 +310,7 @@ const MeghjhanpiWorkspace: React.FC = () => {
   const [preferences, setPreferences] = useState<UserPreferences | null>(null);
   const [dataLoading, setDataLoading] = useState(false);
   const [dataError, setDataError] = useState<string | null>(null);
+  const [migrationNeeded, setMigrationNeeded] = useState<MigrationNeededInfo | null>(null);
   const [storageBackend, setStorageBackend] = useState<'b2' | 'local' | 'unconfigured'>('local');
   const [currentDeviceId] = useState(() => getLocalDeviceId());
 
@@ -375,6 +380,7 @@ const MeghjhanpiWorkspace: React.FC = () => {
         setDevices(state.devices);
         setPreferences(state.preferences);
         setTheme(state.preferences.theme);
+        setMigrationNeeded(state.migrationNeeded || null);
         setDataError(null);
       } catch (err) {
         if (showSpinner) {
@@ -1728,6 +1734,74 @@ const MeghjhanpiWorkspace: React.FC = () => {
                 <div className="h-24 rounded-[18px] bg-[var(--mj-surface)] animate-pulse" />
               </div>
             </div>
+          ) : migrationNeeded ? (
+            <div className="max-w-2xl mx-auto my-8 sm:my-12 rounded-[18px] border border-[var(--mj-accent)]/45 bg-[var(--mj-surface)] p-6 sm:p-8 space-y-5">
+              <div className="space-y-2">
+                <p className="text-xs font-semibold text-[var(--mj-accent)]">
+                  মাইগ্রেশন প্রয়োজন · Migration Needed
+                </p>
+                <h2 className="mj-font-display text-2xl sm:text-3xl font-semibold text-[var(--mj-text)]">
+                  আপনার পুরোনো ভল্টের তথ্য B2-এ পাওয়া গেছে
+                </h2>
+                <p className="text-[15px] text-[var(--mj-text-muted)] leading-relaxed">
+                  Backblaze B2 বাকেটের <code className="text-[var(--mj-text)]">{migrationNeeded.sourceKey}</code> ফাইলে পুরোনো রেকর্ড রয়েছে যা এখনো Cloudflare D1 ডেটাবেসে ইম্পোর্ট হয়নি। ডেটা নিরাপদ রাখতে খালি ভল্টের বদলে এই বার্তাটি দেখানো হচ্ছে।
+                </p>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-center">
+                <div className="rounded-[10px] border border-[var(--mj-border)] bg-[var(--mj-bg)]/60 p-3">
+                  <div className="text-xl font-semibold tabular-nums text-[var(--mj-text)]">
+                    {formatNumberBn(migrationNeeded.counts.files)}
+                  </div>
+                  <div className="text-xs text-[var(--mj-text-muted)] mt-0.5">ফাইল</div>
+                </div>
+                <div className="rounded-[10px] border border-[var(--mj-border)] bg-[var(--mj-bg)]/60 p-3">
+                  <div className="text-xl font-semibold tabular-nums text-[var(--mj-text)]">
+                    {formatNumberBn(migrationNeeded.counts.folders)}
+                  </div>
+                  <div className="text-xs text-[var(--mj-text-muted)] mt-0.5">খোপ</div>
+                </div>
+                <div className="rounded-[10px] border border-[var(--mj-border)] bg-[var(--mj-bg)]/60 p-3">
+                  <div className="text-xl font-semibold tabular-nums text-[var(--mj-text)]">
+                    {formatNumberBn(migrationNeeded.counts.notes)}
+                  </div>
+                  <div className="text-xs text-[var(--mj-text-muted)] mt-0.5">নোট</div>
+                </div>
+                <div className="rounded-[10px] border border-[var(--mj-border)] bg-[var(--mj-bg)]/60 p-3">
+                  <div className="text-xl font-semibold tabular-nums text-[var(--mj-text)]">
+                    {formatNumberBn(migrationNeeded.counts.storagePools)}
+                  </div>
+                  <div className="text-xs text-[var(--mj-text-muted)] mt-0.5">স্টোরেজ পুল</div>
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <p className="text-xs font-semibold text-[var(--mj-text)]">
+                  মাইগ্রেশনের ধাপ (মূল B2 ফাইলটি ডিলিট করবেন না):
+                </p>
+                <pre className="overflow-x-auto rounded-[10px] border border-[var(--mj-border)] bg-[var(--mj-bg)] p-4 text-xs leading-relaxed text-[var(--mj-text)] select-all">
+{`# ১. B2 থেকে _meghjhanpi/vault-db.json ডাউনলোড করুন
+b2 file download b2://<YOUR_BUCKET_NAME>/_meghjhanpi/vault-db.json data/vault-db.json
+
+# ২. ব্যাকআপসহ SQL ফাইল তৈরি ও যাচাই করুন
+npx tsx scripts/migrate-vault-to-d1.ts --source data/vault-db.json --emit-sql data/backups/d1-import.sql
+
+# ৩. Cloudflare D1 স্কিমা প্রয়োগ করে রেকর্ড ইম্পোর্ট করুন
+npx wrangler d1 migrations apply meghjhanpi-db --remote
+npx wrangler d1 execute meghjhanpi-db --remote --file=data/backups/d1-import.sql`}
+                </pre>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-3 pt-1">
+                <button
+                  type="button"
+                  onClick={() => void refreshVault(session.token, true)}
+                  className="min-h-[42px] inline-flex items-center justify-center px-5 py-2.5 rounded-[10px] bg-[var(--mj-primary)] text-[var(--mj-primary-fg)] font-semibold text-sm hover:opacity-90 transition cursor-pointer"
+                >
+                  আবার যাচাই করুন
+                </button>
+              </div>
+            </div>
           ) : dataError && files.length === 0 && folders.length === 0 ? (
             <div className="max-w-md mx-auto my-14 rounded-[18px] border border-[var(--mj-border)] bg-[var(--mj-surface)] p-8 text-center space-y-4">
               <h2 className="mj-font-display text-2xl font-semibold text-[var(--mj-text)]">
@@ -2363,6 +2437,51 @@ const MeghjhanpiWorkspace: React.FC = () => {
 };
 
 export default function App() {
+  const [protoTab, setProtoTab] = useState<'sky' | 'kantha' | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const param = new URLSearchParams(window.location.search).get('prototype');
+    if (param === 'jamdani' || param === 'sky') return 'sky';
+    if (param === 'kantha') return 'kantha';
+    return null;
+  });
+
+  useEffect(() => {
+    const onOpenProto = (e: Event) => {
+      const detail = (e as CustomEvent<'sky' | 'kantha'>).detail;
+      setProtoTab(detail === 'kantha' ? 'kantha' : 'sky');
+    };
+    window.addEventListener('meghjhanpi:open-prototype', onOpenProto);
+    return () => window.removeEventListener('meghjhanpi:open-prototype', onOpenProto);
+  }, []);
+
+  if (protoTab) {
+    return (
+      <MotionConfig reducedMotion="user">
+        <ErrorBoundary>
+          <React.Suspense
+            fallback={
+              <div className="min-h-screen flex items-center justify-center bg-[#0B1026] text-[#F6F1E7] text-sm">
+                নীল রাত ও নকশি কাঁথা তৈরি হচ্ছে…
+              </div>
+            }
+          >
+            <MidnightJamdaniPrototype
+              initialTab={protoTab}
+              onExit={() => {
+                setProtoTab(null);
+                if (typeof window !== 'undefined' && window.location.search.includes('prototype=')) {
+                  const url = new URL(window.location.href);
+                  url.searchParams.delete('prototype');
+                  window.history.replaceState({}, '', url.toString());
+                }
+              }}
+            />
+          </React.Suspense>
+        </ErrorBoundary>
+      </MotionConfig>
+    );
+  }
+
   return (
     <MotionConfig reducedMotion="user">
       <ErrorBoundary>

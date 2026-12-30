@@ -241,6 +241,15 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                 <span>হঠাৎ ভ্রমণ</span>
               </button>
             )}
+            <button
+              type="button"
+              onClick={() =>
+                window.dispatchEvent(new CustomEvent('meghjhanpi:open-prototype', { detail: 'sky' }))
+              }
+              className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[10px] border border-[#C9A45C]/45 text-sm text-[#C9A45C] hover:bg-[#C9A45C]/10 transition-colors duration-150 cursor-pointer whitespace-nowrap"
+            >
+              <span>জামদানি ও কাঁথা প্রোটোটাইপ</span>
+            </button>
           </div>
         </motion.section>
       </div>
