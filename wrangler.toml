@@ -14,5 +14,5 @@ pages_build_output_dir = "dist"
 [[d1_databases]]
 binding = "DB"
 database_name = "meghjhanpi-db"
-database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
+database_id = "590ba97b-3cc5-4316-8303-dbfa48b48cc0"
 migrations_dir = "migrations"
