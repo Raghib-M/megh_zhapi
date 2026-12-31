@@ -10,6 +10,11 @@ import {
   computeStarRadius,
   findConstellationMatches,
 } from '../utils/phase6Helpers';
+import {
+  buildCollectionPairKey,
+  STAR_COLLECTIONS_STORAGE_KEY,
+  type StarCollectionLine,
+} from '../utils/lotusAndStars';
 
 const FileGalaxy3D = React.lazy(() =>
   import('../components/three/FileGalaxy3D').then((m) => ({ default: m.FileGalaxy3D }))
@@ -64,7 +69,26 @@ export const ConstellationMapPage: React.FC<ConstellationMapPageProps> = ({
   const [nodeQuery, setNodeQuery] = useState('');
   const [matchIndex, setMatchIndex] = useState(0);
   const [viewMode, setViewMode] = useState<'2d' | '3d'>('2d');
+  const [connectMode, setConnectMode] = useState(false);
+  const [pendingStarId, setPendingStarId] = useState<string | null>(null);
+  const [collectionLines, setCollectionLines] = useState<StarCollectionLine[]>(() => {
+    if (typeof window === 'undefined') return [];
+    try {
+      const raw = window.localStorage.getItem(STAR_COLLECTIONS_STORAGE_KEY);
+      return raw ? (JSON.parse(raw) as StarCollectionLine[]) : [];
+    } catch {
+      return [];
+    }
+  });
   const dragRef = useRef<{ startX: number; startY: number; origX: number; origY: number } | null>(null);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(STAR_COLLECTIONS_STORAGE_KEY, JSON.stringify(collectionLines));
+    } catch {
+      // ignore storage quota failures
+    }
+  }, [collectionLines]);
 
   const activeFolders = useMemo(() => {
     const base = folders.filter((f) => !f.trashed);
@@ -237,11 +261,11 @@ export const ConstellationMapPage: React.FC<ConstellationMapPageProps> = ({
     <div className="space-y-5 mj-fade-in">
       <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3">
         <div className="space-y-1">
-          <p className="text-[13px] text-[var(--mj-text-muted)]">
-            খোপগুলো নক্ষত্রপুঞ্জ · ফাইলগুলো আকার ও সাম্প্রতিকতার আলোয় উজ্জ্বল তারা
+          <p className="text-xs text-[var(--mj-accent)]">
+            তারামণ্ডল · খোপগুলো নক্ষত্রপুঞ্জ, ফাইলগুলো উজ্জ্বল তারা
           </p>
           <h1 className="mj-font-display text-3xl sm:text-4xl font-semibold leading-tight">
-            ফাইলের মানচিত্র
+            তারামণ্ডল
           </h1>
         </div>
 
@@ -336,13 +360,13 @@ export const ConstellationMapPage: React.FC<ConstellationMapPageProps> = ({
           {([
             { id: 'all', label: 'সবকিছু' },
             { id: 'folders', label: 'শুধু খোপ' },
-            { id: 'starred', label: 'প্রিয় তালিকা' },
+            { id: 'starred', label: 'প্রিয় তালিকা' },
           ] as const).map((item) => (
             <button
               key={item.id}
               type="button"
               onClick={() => setMapFilter(item.id)}
-              className={`min-h-[36px] px-3 py-1.5 rounded-[10px] border text-xs transition-colors cursor-pointer ${
+              className={`min-h-[36px] px-3 py-1.5 border text-xs transition-colors cursor-pointer ${
                 mapFilter === item.id
                   ? 'border-[var(--mj-primary)] bg-[var(--mj-primary)]/14 text-[var(--mj-text)] font-semibold'
                   : 'border-[var(--mj-border)] bg-[var(--mj-surface)] text-[var(--mj-text-muted)] hover:text-[var(--mj-text)]'
@@ -351,6 +375,20 @@ export const ConstellationMapPage: React.FC<ConstellationMapPageProps> = ({
               {item.label}
             </button>
           ))}
+          <button
+            type="button"
+            onClick={() => {
+              setConnectMode((v) => !v);
+              setPendingStarId(null);
+            }}
+            className={`min-h-[36px] px-3 py-1.5 border text-xs transition-colors cursor-pointer whitespace-nowrap ${
+              connectMode
+                ? 'border-[var(--mj-accent)] bg-[var(--mj-accent)] text-[#0B1026] font-semibold'
+                : 'border-[var(--mj-border)] bg-[var(--mj-surface)] text-[var(--mj-accent)] hover:border-[var(--mj-accent)]'
+            }`}
+          >
+            {connectMode ? (pendingStarId ? 'দ্বিতীয় তারা ছুঁয়ে দিন…' : 'প্রথম তারা ছুঁয়ে দিন…') : 'তারা জুড়ে সংগ্রহ গড়ুন'}
+          </button>
         </div>
 
         <div className="flex items-center gap-2 w-full sm:w-auto">
@@ -479,9 +517,29 @@ export const ConstellationMapPage: React.FC<ConstellationMapPageProps> = ({
                   x2={edge.to.x}
                   y2={edge.to.y}
                   stroke={edge.kind === 'constellation' ? edge.to.color : 'var(--mj-text-muted)'}
-                  strokeOpacity={isHighlighted ? 0.85 : edge.kind === 'constellation' ? 0.44 : 0.2}
+                  strokeOpacity={isHighlighted ? 0.85 : nodeQuery.trim() ? 0.08 : edge.kind === 'constellation' ? 0.44 : 0.2}
                   strokeWidth={isHighlighted ? 2.1 : edge.kind === 'constellation' ? 1.5 : 0.9}
                   style={{ transition: 'stroke-opacity 200ms ease, stroke-width 200ms ease' }}
+                />
+              );
+            })}
+
+            {/* User-drawn brass constellation collection threads */}
+            {collectionLines.map((line) => {
+              const from = nodes.find((n) => n.id === line.fromId);
+              const to = nodes.find((n) => n.id === line.toId);
+              if (!from || !to) return null;
+              return (
+                <line
+                  key={line.id}
+                  x1={from.x}
+                  y1={from.y}
+                  x2={to.x}
+                  y2={to.y}
+                  stroke="#C9A45C"
+                  strokeOpacity="0.92"
+                  strokeWidth="2.1"
+                  strokeDasharray="6 4"
                 />
               );
             })}
@@ -503,6 +561,35 @@ export const ConstellationMapPage: React.FC<ConstellationMapPageProps> = ({
                   onMouseEnter={() => setHovered(node)}
                   onMouseLeave={() => setHovered(null)}
                   onClick={() => {
+                    if (connectMode && node.type !== 'root') {
+                      if (!pendingStarId) {
+                        setPendingStarId(node.id);
+                        return;
+                      }
+                      if (pendingStarId !== node.id) {
+                        const firstNode = nodes.find((n) => n.id === pendingStarId);
+                        if (firstNode) {
+                          const pairKey = buildCollectionPairKey(firstNode.id, node.id);
+                          setCollectionLines((prev) => {
+                            if (prev.some((l) => l.id === pairKey)) return prev;
+                            return [
+                              ...prev,
+                              {
+                                id: pairKey,
+                                name: `${firstNode.label.slice(0, 12)} — ${node.label.slice(0, 12)}`,
+                                fromId: firstNode.id,
+                                toId: node.id,
+                                fromLabel: firstNode.label,
+                                toLabel: node.label,
+                                createdAt: new Date().toISOString(),
+                              },
+                            ];
+                          });
+                        }
+                      }
+                      setPendingStarId(null);
+                      return;
+                    }
                     if (node.type === 'folder' && node.rawFolder) onOpenFolder(node.rawFolder.id);
                     else if (node.type === 'file' && node.rawFile) onPreviewFile(node.rawFile);
                     else resetCamera();
@@ -510,12 +597,12 @@ export const ConstellationMapPage: React.FC<ConstellationMapPageProps> = ({
                   className="cursor-pointer"
                   style={{ transition: 'opacity 250ms ease' }}
                 >
-                  {/* Focus target ring for search fly-to */}
-                  {isFocused && (
+                  {/* Focus target ring for search fly-to or pending collection star */}
+                  {(isFocused || pendingStarId === node.id) && (
                     <circle
                       r={node.r + 12}
                       fill="none"
-                      stroke="#EBC77C"
+                      stroke="#C9A45C"
                       strokeWidth="2"
                       strokeDasharray="5 4"
                     />
@@ -560,10 +647,10 @@ export const ConstellationMapPage: React.FC<ConstellationMapPageProps> = ({
 
                   {(node.type !== 'file' || isHovered || isFocused) && (
                     <text
-                      y={node.r + 17}
+                      y={node.r + 20}
                       textAnchor="middle"
                       fill="var(--mj-text)"
-                      fontSize={node.type === 'root' ? 13 : 11.5}
+                      fontSize={node.type === 'root' ? 16 : 14}
                       fontWeight={node.type === 'file' ? 500 : 600}
                     >
                       {node.label.length > 20 ? `${node.label.slice(0, 18)}…` : node.label}
@@ -600,6 +687,44 @@ export const ConstellationMapPage: React.FC<ConstellationMapPageProps> = ({
           )}
         </div>
       </div>
+
+      {/* Saved user-drawn constellation collections */}
+      {collectionLines.length > 0 && (
+        <section
+          aria-label="আপনার আঁকা তারা-সংগ্রহ"
+          className="border border-[var(--mj-border)] bg-[var(--mj-surface)] p-4 space-y-2.5"
+        >
+          <div className="flex items-center justify-between gap-3">
+            <h2 className="text-xs font-medium text-[var(--mj-accent)]">
+              আপনার আঁকা তারা-সংগ্রহ ({formatNumberBn(collectionLines.length)})
+            </h2>
+            <button
+              type="button"
+              onClick={() => setCollectionLines([])}
+              className="text-[11px] text-[var(--mj-text-muted)] hover:text-[#F0803C] cursor-pointer transition-colors"
+            >
+              সব মুছুন
+            </button>
+          </div>
+          <ul className="divide-y divide-[var(--mj-border)]">
+            {collectionLines.map((line) => (
+              <li key={line.id} className="py-2 flex items-center justify-between gap-3 text-xs">
+                <span className="text-[var(--mj-text)] truncate">
+                  {line.fromLabel} <span className="text-[var(--mj-accent)] mx-1">↔</span> {line.toLabel}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setCollectionLines((prev) => prev.filter((item) => item.id !== line.id))}
+                  className="text-[var(--mj-text-muted)] hover:text-[#F0803C] cursor-pointer shrink-0"
+                  aria-label={`${line.name} সংগ্রহ মুছুন`}
+                >
+                  মুছুন
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       {/* Empty state or quick clickable list on mobile */}
       {activeFolders.length === 0 && activeFiles.length === 0 ? (

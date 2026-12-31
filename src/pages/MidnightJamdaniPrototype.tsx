@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from 'react';
-import { ArrowLeft, Download, Droplets, Moon, Sun, Table2, Grid3x3, X } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { ArrowLeft, Download, Droplets, Moon, Sun, Table2, Grid3x3, Tv, X } from 'lucide-react';
 import {
   buildSampleKanthaFiles,
   getDensityLabelBn,
@@ -13,6 +13,9 @@ import {
   type KanthaStitchNode,
 } from '../utils/kanthaLayout';
 import { formatBytesBn, formatNumberBn } from '../utils/formatBn';
+import { describeAlpanaBn, generateFolderAlpana } from '../utils/alpanaGenerator';
+import { getCulturalDayLook } from '../utils/livingCalendar';
+import { AlpanaCover } from '../components/AlpanaCover';
 import { JamdaniHomeSky } from '../components/prototype/JamdaniHomeSky';
 import {
   exportKanthaToPng,
@@ -20,9 +23,22 @@ import {
   KanthaPlatePreview,
 } from '../components/prototype/KanthaMotifSvg';
 
+const LivingPlacesPreview = React.lazy(() =>
+  import('./LivingPlacesPreview').then((m) => ({ default: m.LivingPlacesPreview }))
+);
+const Step6Preview = React.lazy(() =>
+  import('./Step6Preview').then((m) => ({ default: m.Step6Preview }))
+);
+const Step7Preview = React.lazy(() =>
+  import('./Step7Preview').then((m) => ({ default: m.Step7Preview }))
+);
+const Step8Preview = React.lazy(() =>
+  import('./Step8Preview').then((m) => ({ default: m.Step8Preview }))
+);
+
 interface MidnightJamdaniPrototypeProps {
   onExit: () => void;
-  initialTab?: 'sky' | 'kantha';
+  initialTab?: 'sky' | 'kantha' | 'places' | 'step6' | 'step7' | 'step8';
 }
 
 const DEMO_NEW_STITCHES: KanthaSampleFile[] = [
@@ -66,10 +82,13 @@ export const MidnightJamdaniPrototype: React.FC<MidnightJamdaniPrototypeProps> =
   onExit,
   initialTab = 'sky',
 }) => {
-  const [activeTab, setActiveTab] = useState<'sky' | 'kantha'>(initialTab);
+  const [activeTab, setActiveTab] = useState<'sky' | 'kantha' | 'places' | 'step6' | 'step7' | 'step8'>(initialTab);
   const [dayMode, setDayMode] = useState(false);
   const [calmMode, setCalmMode] = useState(() =>
     typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+  );
+  const [tvMode, setTvMode] = useState(() =>
+    typeof document !== 'undefined' && document.documentElement.getAttribute('data-tv-mode') === 'on'
   );
   const [files, setFiles] = useState<KanthaSampleFile[]>(() => buildSampleKanthaFiles());
   const [motifFilter, setMotifFilter] = useState<'all' | KanthaMotifKind>('all');
@@ -81,6 +100,20 @@ export const MidnightJamdaniPrototype: React.FC<MidnightJamdaniPrototypeProps> =
   const [exportNotice, setExportNotice] = useState<string | null>(null);
 
   const monthRows = useMemo(() => groupFilesByMonthRows(files), [files]);
+  const culturalDay = useMemo(() => getCulturalDayLook(new Date()), []);
+
+  useEffect(() => {
+    document.documentElement.setAttribute('data-tv-mode', tvMode ? 'on' : 'off');
+  }, [tvMode]);
+
+  useEffect(() => {
+    if (!selectedNode) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSelectedNode(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [selectedNode]);
 
   const filteredRows = useMemo(() => {
     if (motifFilter === 'all') return monthRows;
@@ -94,6 +127,26 @@ export const MidnightJamdaniPrototype: React.FC<MidnightJamdaniPrototypeProps> =
 
   const totalFiles = files.length;
   const totalBytes = useMemo(() => files.reduce((s, f) => s + f.sizeBytes, 0), [files]);
+
+  const sampleAlpanaFolders = useMemo(() => {
+    const groups = new Map<string, KanthaSampleFile[]>();
+    for (const file of files) {
+      const list = groups.get(file.folderName);
+      if (list) list.push(file);
+      else groups.set(file.folderName, [file]);
+    }
+    const items = Array.from(groups.entries())
+      .slice(0, 4)
+      .map(([name, list]) => ({
+        name,
+        count: list.length,
+        spec: generateFolderAlpana(
+          `proto-${name}`,
+          list.map((f) => ({ category: f.category, size: f.sizeBytes, createdAt: f.dateIso }))
+        ),
+      }));
+    return items;
+  }, [files]);
 
   const bg = dayMode ? '#F6F1E7' : '#0B1026';
   const surface = dayMode ? '#EFE8D9' : '#10233A';
@@ -146,19 +199,22 @@ export const MidnightJamdaniPrototype: React.FC<MidnightJamdaniPrototypeProps> =
           backgroundColor: dayMode ? 'rgba(246, 241, 231, 0.88)' : 'rgba(11, 16, 38, 0.86)',
         }}
       >
-        <div className="max-w-[1220px] mx-auto px-4 sm:px-7 h-14 sm:h-16 flex items-center justify-between gap-4 sm:gap-8">
+        <div className="mj-tv-main max-w-[1220px] xl:max-w-[1440px] 2xl:max-w-[1760px] mx-auto px-3 sm:px-7 2xl:px-12 h-14 sm:h-16 flex items-center justify-between gap-2 sm:gap-6">
           {/* Zone 1: Single-line wordmark */}
           <button
             type="button"
             onClick={() => setActiveTab('sky')}
-            className="mj-font-display text-xl sm:text-2xl whitespace-nowrap shrink-0 cursor-pointer"
+            className="mj-font-display text-lg sm:text-2xl whitespace-nowrap shrink-0 cursor-pointer"
             style={{ color: textMain }}
           >
             মেঘঝাঁপি
           </button>
 
           {/* Zone 2: Clean single-line prototype tabs */}
-          <nav className="flex items-center gap-5 sm:gap-8 text-sm" aria-label="প্রোটোটাইপ স্থানসমূহ">
+          <nav
+            className="flex items-center gap-3 sm:gap-7 text-xs sm:text-sm min-w-0 overflow-x-auto no-scrollbar"
+            aria-label="প্রোটোটাইপ স্থানসমূহ"
+          >
             <button
               type="button"
               onClick={() => setActiveTab('sky')}
@@ -180,8 +236,72 @@ export const MidnightJamdaniPrototype: React.FC<MidnightJamdaniPrototypeProps> =
               className="relative py-2 whitespace-nowrap shrink-0 cursor-pointer transition-opacity"
               style={{ color: activeTab === 'kantha' ? textMain : textMuted }}
             >
-              নকশি কাঁথা
+              <span className="sm:hidden">কাঁথা</span>
+              <span className="hidden sm:inline">নকশি কাঁথা</span>
               {activeTab === 'kantha' && (
+                <span
+                  aria-hidden="true"
+                  className="absolute inset-x-0 -bottom-[1px] h-[2px]"
+                  style={{ backgroundColor: brass }}
+                />
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('places')}
+              className="relative py-2 whitespace-nowrap shrink-0 cursor-pointer transition-opacity"
+              style={{ color: activeTab === 'places' ? textMain : textMuted }}
+            >
+              <span className="sm:hidden">স্থান</span>
+              <span className="hidden sm:inline">তিনটি স্থান</span>
+              {activeTab === 'places' && (
+                <span
+                  aria-hidden="true"
+                  className="absolute inset-x-0 -bottom-[1px] h-[2px]"
+                  style={{ backgroundColor: brass }}
+                />
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('step6')}
+              className="relative py-2 whitespace-nowrap shrink-0 cursor-pointer transition-opacity"
+              style={{ color: activeTab === 'step6' ? textMain : textMuted }}
+            >
+              <span className="sm:hidden">তারা</span>
+              <span className="hidden sm:inline">তারামণ্ডল</span>
+              {activeTab === 'step6' && (
+                <span
+                  aria-hidden="true"
+                  className="absolute inset-x-0 -bottom-[1px] h-[2px]"
+                  style={{ backgroundColor: brass }}
+                />
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('step7')}
+              className="relative py-2 whitespace-nowrap shrink-0 cursor-pointer transition-opacity"
+              style={{ color: activeTab === 'step7' ? textMain : textMuted }}
+            >
+              খোঁজ
+              {activeTab === 'step7' && (
+                <span
+                  aria-hidden="true"
+                  className="absolute inset-x-0 -bottom-[1px] h-[2px]"
+                  style={{ backgroundColor: brass }}
+                />
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('step8')}
+              className="relative py-2 whitespace-nowrap shrink-0 cursor-pointer transition-opacity"
+              style={{ color: activeTab === 'step8' ? textMain : textMuted }}
+            >
+              <span className="sm:hidden">ঘর</span>
+              <span className="hidden sm:inline">ঘর ও সিন্দুক</span>
+              {activeTab === 'step8' && (
                 <span
                   aria-hidden="true"
                   className="absolute inset-x-0 -bottom-[1px] h-[2px]"
@@ -195,8 +315,23 @@ export const MidnightJamdaniPrototype: React.FC<MidnightJamdaniPrototypeProps> =
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <button
               type="button"
+              onClick={() => setTvMode((v) => !v)}
+              aria-pressed={tvMode}
+              className="hidden sm:flex min-h-[38px] min-w-[38px] items-center justify-center border cursor-pointer transition-colors"
+              style={{
+                borderColor: tvMode ? brass : hairline,
+                backgroundColor: tvMode ? 'rgba(201,164,92,0.16)' : 'transparent',
+                color: tvMode ? textMain : brass,
+              }}
+              aria-label={tvMode ? 'টিভি মোড বন্ধ করুন' : 'টিভি মোড চালু করুন'}
+              title={tvMode ? 'টিভি মোড: চালু' : 'টিভি মোড (বড় পর্দা)'}
+            >
+              <Tv className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
               onClick={() => setDayMode((v) => !v)}
-              className="min-h-[38px] min-w-[38px] flex items-center justify-center border cursor-pointer transition-colors"
+              className="min-h-[34px] min-w-[34px] sm:min-h-[38px] sm:min-w-[38px] flex items-center justify-center border cursor-pointer transition-colors"
               style={{ borderColor: hairline, color: brass }}
               aria-label={dayMode ? 'রাতের জামদানি রঙে ফিরুন' : 'দিনের কাগজের রঙে দেখুন'}
               title={dayMode ? 'নীল রাত' : 'শিউলি সাদা'}
@@ -206,8 +341,9 @@ export const MidnightJamdaniPrototype: React.FC<MidnightJamdaniPrototypeProps> =
             <button
               type="button"
               onClick={onExit}
-              className="min-h-[38px] inline-flex items-center gap-1.5 px-3 sm:px-4 text-xs sm:text-sm border cursor-pointer whitespace-nowrap shrink-0 transition-colors"
+              className="min-h-[34px] sm:min-h-[38px] inline-flex items-center gap-1.5 px-2.5 sm:px-4 text-xs sm:text-sm border cursor-pointer whitespace-nowrap shrink-0 transition-colors"
               style={{ borderColor: hairline, color: textMain }}
+              aria-label="মূল ঝাঁপিতে ফিরুন"
             >
               <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
               <span className="hidden sm:inline">মূল ঝাঁপি</span>
@@ -217,14 +353,21 @@ export const MidnightJamdaniPrototype: React.FC<MidnightJamdaniPrototypeProps> =
       </header>
 
       {/* Main Content Container */}
-      <main className="max-w-[1220px] mx-auto px-4 sm:px-7 py-5 sm:py-6 space-y-6">
+      <main className="mj-tv-main max-w-[1220px] xl:max-w-[1440px] 2xl:max-w-[1760px] mx-auto px-4 sm:px-7 2xl:px-12 py-4 sm:py-6 space-y-5 sm:space-y-6">
         {/* Quiet prototype notice strip (unboxed typographic line — no pills!) */}
         <div
           className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b text-xs"
           style={{ borderColor: hairline, color: textMuted }}
         >
-          <p>
-            ধাপ ২ প্রোটোটাইপ · নমুনা তথ্যসহ · নীল রাত ও শিউলি সাদা থিম
+          <p className="inline-flex items-center gap-2">
+            <span
+              aria-hidden="true"
+              className="w-2 h-2 rounded-full shrink-0"
+              style={{ backgroundColor: culturalDay.accentHex }}
+            />
+            <span>
+              {culturalDay.titleBn} · {culturalDay.whisperBn}
+            </span>
           </p>
           <div className="flex items-center gap-4">
             <button
@@ -256,7 +399,7 @@ export const MidnightJamdaniPrototype: React.FC<MidnightJamdaniPrototypeProps> =
             {/* Exhibition Heading & Primary Actions */}
             <section className="flex flex-col lg:flex-row lg:items-end justify-between gap-6">
               <div className="space-y-2 max-w-2xl">
-                <p className="text-xs tracking-[0.12em]" style={{ color: brass }}>
+                <p className="text-xs" style={{ color: brass }}>
                   বোনা স্মৃতির সংগ্রহশালা · জুলাই – ডিসেম্বর ২০২৬
                 </p>
                 <h1 className="mj-font-display text-4xl sm:text-5xl leading-[1.12] text-balance">
@@ -443,7 +586,7 @@ export const MidnightJamdaniPrototype: React.FC<MidnightJamdaniPrototypeProps> =
                       </div>
 
                       {/* Stitched Motifs in this Month Row */}
-                      <div className="md:col-span-9 grid grid-cols-3 sm:grid-cols-6 lg:grid-cols-8 gap-2 sm:gap-2.5 items-start">
+                      <div className="md:col-span-9 grid grid-cols-3 sm:grid-cols-6 lg:grid-cols-8 2xl:grid-cols-10 gap-2 sm:gap-2.5 items-start">
                         {row.nodes.map((node) => {
                           const isSelected = selectedNode?.file.id === node.file.id;
                           const isJustStitched = newStitchId === node.file.id;
@@ -577,7 +720,71 @@ export const MidnightJamdaniPrototype: React.FC<MidnightJamdaniPrototypeProps> =
                 </span>
               ))}
             </div>
+
+            {/* Deterministic Folder আলপনা Specimen Strip */}
+            <section className="pt-4 space-y-4 border-t" style={{ borderColor: hairline }}>
+              <div className="space-y-1">
+                <p className="text-xs" style={{ color: brass }}>
+                  খোপের আলপনা · প্রতিটি খোপের নিজস্ব নকশা
+                </p>
+                <h2 className="mj-font-display text-2xl sm:text-3xl leading-tight">
+                  একই ফাইলে সর্বদা একই আলপনা
+                </h2>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                {sampleAlpanaFolders.map((item) => (
+                  <div
+                    key={item.name}
+                    className="flex items-center gap-3.5 p-4 border"
+                    style={{ borderColor: hairline, backgroundColor: surface }}
+                  >
+                    <AlpanaCover spec={item.spec} size={58} dayMode={dayMode} />
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="text-sm font-medium truncate">{item.name}</div>
+                      <div className="text-xs tabular-nums" style={{ color: textMuted }}>
+                        {formatNumberBn(item.count)} টি ফাইল · {item.spec.ageLabelBn}
+                      </div>
+                      <div className="text-[11px] leading-snug" style={{ color: brass }}>
+                        {describeAlpanaBn(item.spec)}
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </section>
           </div>
+        )}
+
+        {activeTab === 'places' && (
+          <React.Suspense
+            fallback={<div className="py-12 text-center text-sm opacity-75">দৃশ্যগুলো তৈরি হচ্ছে…</div>}
+          >
+            <LivingPlacesPreview dayMode={dayMode} calmMode={calmMode} />
+          </React.Suspense>
+        )}
+
+        {activeTab === 'step6' && (
+          <React.Suspense
+            fallback={<div className="py-12 text-center text-sm opacity-75">তারামণ্ডল ও পদ্মপুকুর তৈরি হচ্ছে…</div>}
+          >
+            <Step6Preview dayMode={dayMode} calmMode={calmMode} />
+          </React.Suspense>
+        )}
+
+        {activeTab === 'step7' && (
+          <React.Suspense
+            fallback={<div className="py-12 text-center text-sm opacity-75">খোঁজ ও সংগ্রহ স্টুডিও তৈরি হচ্ছে…</div>}
+          >
+            <Step7Preview dayMode={dayMode} calmMode={calmMode} />
+          </React.Suspense>
+        )}
+
+        {activeTab === 'step8' && (
+          <React.Suspense
+            fallback={<div className="py-12 text-center text-sm opacity-75">ঘর, সিন্দুক ও পোস্টকার্ড তৈরি হচ্ছে…</div>}
+          >
+            <Step8Preview dayMode={dayMode} calmMode={calmMode} />
+          </React.Suspense>
         )}
       </main>
 
@@ -602,7 +809,7 @@ export const MidnightJamdaniPrototype: React.FC<MidnightJamdaniPrototypeProps> =
             <div className="space-y-6">
               <div className="flex items-start justify-between gap-4">
                 <div className="space-y-1">
-                  <p className="text-xs tracking-[0.12em]" style={{ color: brass }}>
+                  <p className="text-xs" style={{ color: brass }}>
                     নকশি কাঁথা · ফোঁড় বিবরণী
                   </p>
                   <h2 className="mj-font-display text-2xl sm:text-3xl leading-snug break-words">

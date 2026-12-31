@@ -35,7 +35,8 @@ import {
 } from '../utils/skyTheme';
 import { isSafeDownloadUrl } from '../utils/fileHelpers';
 import { FileTypeIcon } from '../components/FileTypeIcon';
-import { FolderGlyph } from '../components/FolderGlyph';
+import { AlpanaCover } from '../components/AlpanaCover';
+import { generateFolderAlpana } from '../utils/alpanaGenerator';
 import { JhanpiVessel } from '../components/JhanpiVessel';
 import { LivelyStarButton } from '../components/LivelyStarButton';
 import type { SkySeason } from '../utils/gardenHelpers';
@@ -467,24 +468,25 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             {previewFolders.map((folder) => {
-              const count = activeFiles.filter((f) => f.folderId === folder.id).length;
+              const folderFiles = activeFiles.filter((f) => f.folderId === folder.id);
+              const alpana = generateFolderAlpana(folder.id, folderFiles);
               return (
                 <button
                   key={folder.id}
                   type="button"
                   onClick={() => onNavigate('files', folder.id)}
-                  className="group rounded-[18px] border border-[var(--mj-border)] bg-[var(--mj-surface)] overflow-hidden text-left hover:border-[var(--mj-primary)]/45 transition-colors duration-150 cursor-pointer"
+                  className="group rounded-[18px] border border-[var(--mj-border)] bg-[var(--mj-surface)] overflow-hidden text-left hover:border-[var(--mj-accent)]/55 transition-colors duration-150 cursor-pointer"
                   style={{ boxShadow: 'var(--mj-elev-1)' }}
                 >
-                  <div className="h-2.5 w-full mj-weave-strip" aria-hidden="true" />
+                  <div className="h-1 w-full bg-[var(--mj-accent)]/25" aria-hidden="true" />
                   <div className="p-4 flex items-center gap-3.5">
-                    <FolderGlyph icon={folder.icon} color={folder.color} size="md" />
+                    <AlpanaCover spec={alpana} size={48} dayMode={theme === 'light'} />
                     <div className="min-w-0 flex-1">
-                      <div className="text-[15px] font-semibold truncate text-[var(--mj-text)] group-hover:text-[var(--mj-primary)] transition-colors">
+                      <div className="text-[15px] font-semibold truncate text-[var(--mj-text)] group-hover:text-[var(--mj-accent)] transition-colors">
                         {folder.name}
                       </div>
                       <div className="text-xs text-[var(--mj-text-muted)] tabular-nums mt-0.5 truncate">
-                        {formatNumberBn(count)} টি ফাইল
+                        {formatNumberBn(folderFiles.length)} টি ফাইল · {alpana.ageLabelBn}
                       </div>
                     </div>
                   </div>

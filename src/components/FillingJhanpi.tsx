@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from 'react';
-import { ArrowRight, Copy, Droplets, Trash2 } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowRight, Cloud, Copy, Droplets, Trash2 } from 'lucide-react';
 import type { FileCategory, FileItem, StorageStats } from '../types/cloud';
 import { buildFillingJhanpiLayers, type FillingJhanpiLayer } from '../utils/phase6Helpers';
 import { formatBytesBn, formatDateBn, formatNumberBn, formatPercentBn } from '../utils/formatBn';
@@ -25,6 +25,19 @@ export const FillingJhanpi: React.FC<FillingJhanpiProps> = ({
   const data = useMemo(() => buildFillingJhanpiLayers(files, stats), [files, stats]);
   const [selectedCategory, setSelectedCategory] = useState<FileCategory | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [vaporBytes, setVaporBytes] = useState<number>(0);
+  const prevUsedRef = useRef<number>(data.usedBytes);
+
+  useEffect(() => {
+    const prev = prevUsedRef.current;
+    if (data.usedBytes < prev && prev - data.usedBytes > 0) {
+      setVaporBytes(prev - data.usedBytes);
+      const t = window.setTimeout(() => setVaporBytes(0), 2600);
+      prevUsedRef.current = data.usedBytes;
+      return () => window.clearTimeout(t);
+    }
+    prevUsedRef.current = data.usedBytes;
+  }, [data.usedBytes]);
 
   const activeLayer: FillingJhanpiLayer | null = useMemo(() => {
     if (data.layers.length === 0) return null;
@@ -67,21 +80,37 @@ export const FillingJhanpi: React.FC<FillingJhanpiProps> = ({
             <span>০%</span>
           </div>
 
-          {/* Slightly lifted woven lid rim */}
-          <div className="relative z-10 mx-auto w-[92%] h-5 rounded-t-[18px] rounded-b-[6px] border border-[var(--mj-border)] bg-[var(--mj-elevated)] mj-weave-strip shadow-sm flex items-center justify-center">
-            <span className="w-10 h-1 rounded-full bg-[var(--mj-text-muted)]/35" aria-hidden="true" />
+          {/* Cloud evaporation cue when trash is emptied / storage decreases */}
+          {vaporBytes > 0 && (
+            <div
+              aria-live="polite"
+              className="pointer-events-none absolute -top-9 inset-x-0 z-30 flex items-center justify-center gap-1.5 text-xs text-[var(--mj-secondary)] mj-verb-bhasha"
+            >
+              <Cloud className="w-4 h-4" />
+              <span className="tabular-nums">{formatBytesBn(vaporBytes)} মেঘ হয়ে উড়ে গেল</span>
+            </div>
+          )}
+
+          {/* Brushed-brass glass vessel lid rim */}
+          <div className="relative z-10 mx-auto w-[92%] h-5 rounded-t-[18px] rounded-b-[4px] border border-[var(--mj-accent)]/55 bg-[var(--mj-elevated)]/90 shadow-sm flex items-center justify-center">
+            <span className="w-12 h-0.5 bg-[var(--mj-accent)]/65" aria-hidden="true" />
           </div>
 
-          {/* Vessel body */}
+          {/* Frosted rain-glass জলঘর vessel body */}
           <div
-            className="relative h-[304px] w-full rounded-b-[42px] rounded-t-[14px] border-2 border-[var(--mj-border)] bg-[var(--mj-bg)] overflow-hidden shadow-[inset_0_-18px_36px_rgba(0,0,0,0.22)]"
+            className="relative h-[304px] w-full rounded-b-[40px] rounded-t-[12px] border border-[var(--mj-accent)]/55 bg-[var(--mj-bg)]/85 backdrop-blur-md overflow-hidden shadow-[inset_0_-20px_42px_rgba(0,0,0,0.34)]"
             role="group"
-            aria-label="ভরে ওঠা ঝাঁপি — স্তরে ট্যাপ করে বড় ফাইল ও ডুপ্লিকেট দেখুন"
+            aria-label="জলঘর — স্তরে ট্যাপ করে বড় ফাইল ও ডুপ্লিকেট দেখুন"
           >
-            {/* Subtle woven bamboo collar */}
+            {/* Subtle vertical glass refraction highlight */}
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute inset-x-0 top-0 h-5 mj-weave-strip border-b border-[var(--mj-border)]/70 z-20 opacity-75"
+              className="pointer-events-none absolute inset-y-4 left-3 w-2 rounded-full bg-white/[0.06] z-20"
+            />
+            {/* Delicate brass collar line */}
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-x-0 top-0 h-3 border-b border-dashed border-[var(--mj-accent)]/35 z-20"
             />
 
             {/* Layered water column rising from bottom */}

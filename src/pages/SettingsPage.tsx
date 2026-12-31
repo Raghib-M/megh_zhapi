@@ -221,7 +221,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   };
 
   return (
-    <div className="space-y-6 max-w-5xl 2xl:max-w-6xl mx-auto mj-page-enter">
+    <div className="space-y-6 max-w-5xl 2xl:max-w-[1440px] mx-auto mj-page-enter">
       <div className="space-y-1">
         <h1 className="mj-font-display text-3xl sm:text-4xl font-bold leading-tight">সেটিংস</h1>
         <p className="text-xs sm:text-sm text-[var(--mj-text-muted)]">

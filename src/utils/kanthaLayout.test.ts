@@ -65,3 +65,35 @@ test('formats Bengali digits and month keys cleanly', () => {
   assert.equal(formatMonthKeyBn('2026-08'), 'আগস্ট ২০২৬');
   assert.equal(buildSampleTodayFireflies().length, 6);
 });
+
+test('handles 0, 50, and 5,000 files deterministically in month rows', () => {
+  assert.deepEqual(groupFilesByMonthRows([]), []);
+
+  const cats = ['image', 'document', 'audio', 'video', 'archive'] as const;
+  const makeBatch = (n: number) =>
+    Array.from({ length: n }, (_, i) => {
+      const m = String((i % 12) + 1).padStart(2, '0');
+      const d = String((i % 28) + 1).padStart(2, '0');
+      return {
+        id: `scale-${i}`,
+        name: `file-${i}.bin`,
+        category: cats[i % cats.length],
+        folderName: 'সংগ্রহ',
+        sizeBytes: ((i % 40) + 1) * 1024 * 1024,
+        dateIso: `2026-${m}-${d}`,
+        capturedLabelBn: '',
+        noteBn: '',
+        plateTone: 'teal' as const,
+      };
+    });
+
+  const rows50 = groupFilesByMonthRows(makeBatch(50));
+  assert.equal(rows50.reduce((s, r) => s + r.nodes.length, 0), 50);
+
+  const rows5k = groupFilesByMonthRows(makeBatch(5000));
+  assert.equal(rows5k.length, 12);
+  assert.equal(rows5k.reduce((s, r) => s + r.nodes.length, 0), 5000);
+  assert.equal(rows5k[0].monthKey, '2026-12');
+  assert.equal(rows5k[11].monthKey, '2026-01');
+});
+

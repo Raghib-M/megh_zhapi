@@ -4,11 +4,16 @@ import {
   Activity,
   BarChart3,
   CalendarDays,
+  Camera,
   ChevronDown,
   Clock,
   CloudRain,
+  Droplets,
+  Feather,
+  Flower2,
   Folder as FolderIcon,
   FolderOpen,
+  Grid3x3,
   Headphones,
   Home,
   Keyboard,
@@ -26,7 +31,9 @@ import {
   Trash2,
   Type,
   Upload,
+  Waves,
   X,
+  Zap,
 } from 'lucide-react';
 import { AuthProvider, useAuth } from './hooks/useAuth';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -42,9 +49,7 @@ import { LoginScreen } from './components/LoginScreen';
 import { UploadQueueDrawer } from './components/UploadQueueDrawer';
 import { FolderModal } from './components/FolderModal';
 import { CreateTextFileModal } from './components/CreateTextFileModal';
-import { ShortcutsModal } from './components/ShortcutsModal';
 import { FilePreviewModal } from './components/FilePreviewModal';
-import { CommandPalette } from './components/CommandPalette';
 import { ToastStack } from './components/ToastStack';
 import { OfflineBanner } from './components/OfflineBanner';
 import { PWAInstallButton } from './components/PWAInstallButton';
@@ -61,6 +66,18 @@ import { consumePendingShareTarget, parseRelativeFolderPath } from './utils/shar
 import { DashboardPage } from './pages/DashboardPage';
 import { FileManagerPage } from './pages/FileManagerPage';
 
+const CommandPalette = React.lazy(() =>
+  import('./components/CommandPalette').then((m) => ({ default: m.CommandPalette }))
+);
+const ShortcutsModal = React.lazy(() =>
+  import('./components/ShortcutsModal').then((m) => ({ default: m.ShortcutsModal }))
+);
+const CaptureStudioModal = React.lazy(() =>
+  import('./components/CaptureStudioModal').then((m) => ({ default: m.CaptureStudioModal }))
+);
+const RoomsStudioModal = React.lazy(() =>
+  import('./components/RoomsStudioModal').then((m) => ({ default: m.RoomsStudioModal }))
+);
 const NotesPage = React.lazy(() => import('./pages/NotesPage').then((m) => ({ default: m.NotesPage })));
 const ConstellationMapPage = React.lazy(() =>
   import('./pages/ConstellationMapPage').then((m) => ({ default: m.ConstellationMapPage }))
@@ -76,9 +93,21 @@ const StorageHubPage = React.lazy(() =>
 );
 const DevicesPage = React.lazy(() => import('./pages/DevicesPage').then((m) => ({ default: m.DevicesPage })));
 const SettingsPage = React.lazy(() => import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })));
+const KanthaPage = React.lazy(() => import('./pages/KanthaPage').then((m) => ({ default: m.KanthaPage })));
 const MidnightJamdaniPrototype = React.lazy(() =>
   import('./pages/MidnightJamdaniPrototype').then((m) => ({ default: m.MidnightJamdaniPrototype }))
 );
+import { SkyCameraFlight } from './components/SkyCameraFlight';
+import {
+  CALM_MODE_STORAGE_KEY,
+  computeCameraFlight,
+  QUICK_MODE_STORAGE_KEY,
+  readStoredBooleanFlag,
+  shouldAnimateCameraFlight,
+  writeStoredBooleanFlag,
+  type CameraFlightSpec,
+} from './utils/worldMap';
+import { prefersReducedMotion } from './utils/themeRuntime';
 import {
   bulkMoveVaultFiles,
   bulkTrashVaultFiles,
@@ -143,8 +172,12 @@ const PRIMARY_NAV: Array<{
 }> = [
   { id: 'dashboard', label: 'আকাশ', icon: Home },
   { id: 'files', label: 'ঝাঁপি', icon: FolderOpen },
-  { id: 'seasons', label: 'ঋতু', icon: CalendarDays },
-  { id: 'storage', label: 'হিসাব', icon: BarChart3 },
+  { id: 'seasons', label: 'সময়ের নদী', icon: Waves },
+  { id: 'map', label: 'তারামণ্ডল', icon: Network },
+  { id: 'kantha', label: 'নকশি কাঁথা', icon: Grid3x3 },
+  { id: 'storage', label: 'জলঘর', icon: Droplets },
+  { id: 'notes', label: 'পদ্মপুকুর', icon: Flower2 },
+  { id: 'trash', label: 'শিউলিতলা', icon: Trash2 },
 ];
 
 const JHANPI_SUB_TABS: Array<{
@@ -154,10 +187,8 @@ const JHANPI_SUB_TABS: Array<{
 }> = [
   { id: 'files', label: 'সব ফাইল', icon: FolderOpen },
   { id: 'folders', label: 'খোপ', icon: FolderIcon },
-  { id: 'notes', label: 'নোট', icon: StickyNote },
   { id: 'recent', label: 'সাম্প্রতিক', icon: Clock },
   { id: 'favourites', label: 'প্রিয়', icon: Star },
-  { id: 'trash', label: 'ফেলে রাখা', icon: Trash2 },
 ];
 
 const HISAB_SUB_TABS: Array<{
@@ -165,8 +196,8 @@ const HISAB_SUB_TABS: Array<{
   label: string;
   icon: React.FC<{ className?: string }>;
 }> = [
-  { id: 'storage', label: 'জায়গার হিসাব', icon: BarChart3 },
-  { id: 'map', label: 'ফাইলের মানচিত্র', icon: Network },
+  { id: 'storage', label: 'জলঘর', icon: BarChart3 },
+  { id: 'map', label: 'তারামণ্ডল', icon: Network },
 ];
 
 const FONT_QUICK_OPTIONS: Array<{ id: BnFontStyle; label: string }> = [
@@ -175,13 +206,21 @@ const FONT_QUICK_OPTIONS: Array<{ id: BnFontStyle; label: string }> = [
   { id: 'sorolota', label: 'সরলতা' },
 ];
 
-const JHANPI_SECTIONS = new Set<NavSection>(['files', 'folders', 'notes', 'recent', 'favourites', 'trash']);
-const HISAB_SECTIONS = new Set<NavSection>(['storage', 'map']);
+const JHANPI_SECTIONS = new Set<NavSection>(['files', 'folders', 'recent', 'favourites']);
+const HISAB_SECTIONS = new Set<NavSection>(['storage']);
 
 function getActivePrimaryNav(section: NavSection): NavSection {
   if (JHANPI_SECTIONS.has(section)) return 'files';
-  if (HISAB_SECTIONS.has(section)) return 'storage';
-  if (section === 'seasons') return 'seasons';
+  if (section === 'storage' || section === 'storage-pools') return 'storage';
+  if (
+    section === 'seasons' ||
+    section === 'map' ||
+    section === 'kantha' ||
+    section === 'notes' ||
+    section === 'trash'
+  ) {
+    return section;
+  }
   return 'dashboard';
 }
 
@@ -191,8 +230,8 @@ const ENABLE_STORAGE_POOLS_UI = false;
 const MOBILE_TABS: Array<{ id: NavSection; label: string; icon: React.FC<{ className?: string }> }> = [
   { id: 'dashboard', label: 'আকাশ', icon: Home },
   { id: 'files', label: 'ঝাঁপি', icon: FolderOpen },
-  { id: 'seasons', label: 'ঋতু', icon: CalendarDays },
-  { id: 'storage', label: 'হিসাব', icon: BarChart3 },
+  { id: 'kantha', label: 'কাঁথা', icon: Grid3x3 },
+  { id: 'storage', label: 'জলঘর', icon: Droplets },
 ];
 
 const PAGE_TITLES: Record<NavSection, string> = {
@@ -201,12 +240,13 @@ const PAGE_TITLES: Record<NavSection, string> = {
   folders: 'খোপ',
   recent: 'সাম্প্রতিক',
   favourites: 'প্রিয়',
-  notes: 'নোট',
-  seasons: 'ঋতু',
-  map: 'ফাইলের মানচিত্র',
+  notes: 'পদ্মপুকুর',
+  seasons: 'সময়ের নদী',
+  kantha: 'নকশি কাঁথা',
+  map: 'তারামণ্ডল',
   activity: 'কাজের ইতিহাস',
-  trash: 'ফেলে রাখা',
-  storage: 'হিসাব',
+  trash: 'শিউলিতলা',
+  storage: 'জলঘর',
   'storage-pools': 'স্টোরেজ পুল',
   devices: 'আমার ডিভাইস',
   settings: 'সেটিংস',
@@ -221,7 +261,7 @@ function applyThemeClass(theme: ThemeMode): void {
   }
   const meta = document.querySelector('meta[name="theme-color"]');
   if (meta) {
-    meta.setAttribute('content', theme === 'dark' ? '#0A0F1C' : '#F4F1E8');
+    meta.setAttribute('content', theme === 'dark' ? '#0B1026' : '#F6F1E7');
   }
 }
 
@@ -268,6 +308,13 @@ const MeghjhanpiWorkspace: React.FC = () => {
       return false;
     }
   });
+  const [quickMode, setQuickMode] = useState<boolean>(() =>
+    readStoredBooleanFlag(QUICK_MODE_STORAGE_KEY, false)
+  );
+  const [calmMode, setCalmMode] = useState<boolean>(() =>
+    readStoredBooleanFlag(CALM_MODE_STORAGE_KEY, false)
+  );
+  const [cameraFlight, setCameraFlight] = useState<CameraFlightSpec | null>(null);
   const [wordmarkStyle, setWordmarkStyle] = useState<WordmarkStyle>(() => readStoredWordmarkStyle());
   const [skySeason, setSkySeason] = useState<SkySeason>(() => readStoredSkySeason());
   const [studioOpen, setStudioOpen] = useState(false);
@@ -332,6 +379,8 @@ const MeghjhanpiWorkspace: React.FC = () => {
 
   const [previewState, setPreviewState] = useState<{ file: FileItem; list: FileItem[] } | null>(null);
   const [commandOpen, setCommandOpen] = useState(false);
+  const [captureOpen, setCaptureOpen] = useState(false);
+  const [roomsOpen, setRoomsOpen] = useState(false);
   const [globalDragOver, setGlobalDragOver] = useState(false);
   const dragDepthRef = useRef(0);
   const [toasts, setToasts] = useState<ToastNotice[]>([]);
@@ -420,6 +469,16 @@ const MeghjhanpiWorkspace: React.FC = () => {
       // ignore storage errors
     }
   }, [tvMode]);
+
+  useEffect(() => {
+    document.documentElement.setAttribute('data-quick-mode', quickMode ? 'on' : 'off');
+    writeStoredBooleanFlag(QUICK_MODE_STORAGE_KEY, quickMode);
+  }, [quickMode]);
+
+  useEffect(() => {
+    document.documentElement.setAttribute('data-calm-mode', calmMode ? 'on' : 'off');
+    writeStoredBooleanFlag(CALM_MODE_STORAGE_KEY, calmMode);
+  }, [calmMode]);
 
   useEffect(() => {
     try {
@@ -721,7 +780,13 @@ const MeghjhanpiWorkspace: React.FC = () => {
           );
           setFiles((prev) => [savedFile, ...prev]);
           thumbBackfillAttemptedRef.current.add(savedFile.id);
-          pushToast(`"${resolvedName}" সফলভাবে ভল্টে সংরক্ষিত হয়েছে।`, 'success');
+          const isLargeUpload = file.size >= 10 * 1024 * 1024 || savedFile.size >= 10 * 1024 * 1024;
+          pushToast(
+            isLargeUpload
+              ? `"${resolvedName}" আকাশে উঠেছে — মেঘের কোণে রংধনু উঠেছে।`
+              : `"${resolvedName}" সফলভাবে ভল্টে সংরক্ষিত হয়েছে।`,
+            'success'
+          );
           void refreshVault(token);
 
           // Generate compact thumbnail, dominant color, dimensions, and EXIF capture date quietly
@@ -944,6 +1009,19 @@ const MeghjhanpiWorkspace: React.FC = () => {
   };
 
   const handleNavigate = (next: NavSection, folderId?: string, category?: FileCategory) => {
+    const allowFlight = shouldAnimateCameraFlight({
+      fromSection: section,
+      toSection: next,
+      quickMode,
+      calmMode,
+      reducedMotion: prefersReducedMotion(),
+    });
+    if (allowFlight) {
+      const spec = computeCameraFlight(section, next);
+      if (spec) {
+        setCameraFlight(spec);
+      }
+    }
     setSection(next);
     if (folderId !== undefined) setCurrentFolderId(folderId);
     else if (next !== 'files') setCurrentFolderId('');
@@ -1236,7 +1314,8 @@ const MeghjhanpiWorkspace: React.FC = () => {
       ? folders.find((f) => f.id === currentFolderId)?.name || ''
       : '';
 
-  const showRain = ambientEnabled && (section === 'dashboard' || section === 'map');
+  const showRain =
+    ambientEnabled && !calmMode && !quickMode && (section === 'dashboard' || section === 'map');
   const activePrimaryNav = getActivePrimaryNav(section);
   const showJhanpiSubTabs = JHANPI_SECTIONS.has(section);
   const showHisabSubTabs = HISAB_SECTIONS.has(section);
@@ -1275,10 +1354,11 @@ const MeghjhanpiWorkspace: React.FC = () => {
       {/* Subtle grain texture & soft aurora wash */}
       <div className="mj-grain" aria-hidden="true" />
       <MonsoonSkyAmbient
-        enabled={showRain || ambientEnabled}
-        intensity={section === 'dashboard' ? 'subtle' : 'subtle'}
+        enabled={ambientEnabled && !calmMode && !quickMode}
+        intensity="subtle"
         showClouds={showRain}
       />
+      <SkyCameraFlight flight={cameraFlight} onComplete={() => setCameraFlight(null)} />
 
       {/* Full-screen global drag-and-drop overlay */}
       <AnimatePresence>
@@ -1408,15 +1488,52 @@ const MeghjhanpiWorkspace: React.FC = () => {
                   />
                   <span className="truncate">{item.label}</span>
                 </span>
-                {item.id === 'files' && trashedCount > 0 && (
+                {item.id === 'files' && stats.totalFiles > 0 && (
                   <span className="relative z-10 text-xs tabular-nums text-[var(--mj-text-muted)]">
                     {formatNumberBn(stats.totalFiles)}
+                  </span>
+                )}
+                {item.id === 'trash' && trashedCount > 0 && (
+                  <span className="relative z-10 text-xs tabular-nums text-[var(--mj-shiuli)]">
+                    {formatNumberBn(trashedCount)}
                   </span>
                 )}
               </button>
             );
           })}
         </nav>
+
+        {/* Compact Permanent Quick Mode & শান্ত মোড Switches */}
+        <div className="px-3 pb-2 grid grid-cols-2 gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => setQuickMode((v) => !v)}
+            aria-pressed={quickMode}
+            title="দ্রুত, সরল ও সমতল ইন্টারফেস"
+            className={`min-h-[34px] inline-flex items-center justify-center gap-1.5 px-2 text-[11px] rounded-[8px] border cursor-pointer transition-colors whitespace-nowrap ${
+              quickMode
+                ? 'border-[var(--mj-accent)] bg-[var(--mj-accent)]/16 text-[var(--mj-accent)] font-medium'
+                : 'border-[var(--mj-border)] text-[var(--mj-text-muted)] hover:text-[var(--mj-text)]'
+            }`}
+          >
+            <Zap className="w-3 h-3 shrink-0" />
+            <span>দ্রুত</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setCalmMode((v) => !v)}
+            aria-pressed={calmMode}
+            title="অ্যানিমেশন ও বৃষ্টি বন্ধ করুন"
+            className={`min-h-[34px] inline-flex items-center justify-center gap-1.5 px-2 text-[11px] rounded-[8px] border cursor-pointer transition-colors whitespace-nowrap ${
+              calmMode
+                ? 'border-[var(--mj-shiuli)] bg-[var(--mj-shiuli)]/16 text-[var(--mj-shiuli)] font-medium'
+                : 'border-[var(--mj-border)] text-[var(--mj-text-muted)] hover:text-[var(--mj-text)]'
+            }`}
+          >
+            <Feather className="w-3 h-3 shrink-0" />
+            <span>শান্ত</span>
+          </button>
+        </div>
 
         {/* Bottom: Compact Storage Card + Quick Profile trigger */}
         <div className="p-3 border-t border-[var(--mj-border)] space-y-2.5 shrink-0">
@@ -1499,9 +1616,9 @@ const MeghjhanpiWorkspace: React.FC = () => {
       {/* Main content area */}
       <div className="relative z-10 flex-1 flex flex-col min-w-0">
         {/* Compact calm top bar */}
-        <div className="sticky top-0 z-30 px-3 pt-2.5 md:px-7 md:pt-3 mj-pt-safe pointer-events-none">
+        <div className="sticky top-0 z-30 px-3 pt-2.5 md:px-7 2xl:px-12 md:pt-3 mj-pt-safe pointer-events-none">
           <header
-            className="pointer-events-auto h-[52px] md:h-[56px] rounded-[18px] flex items-center justify-between gap-3 px-3 md:px-4 border border-[var(--mj-border)] bg-[var(--mj-sidebar)]/84 backdrop-blur-xl"
+            className="pointer-events-auto max-w-[1440px] 2xl:max-w-[1760px] mx-auto h-[52px] md:h-[56px] rounded-[18px] flex items-center justify-between gap-3 px-3 md:px-4 border border-[var(--mj-border)] bg-[var(--mj-sidebar)]/84 backdrop-blur-xl"
             style={{ boxShadow: 'var(--mj-elev-1)' }}
           >
             <div className="flex items-center gap-2 min-w-0">
@@ -1678,6 +1795,32 @@ const MeghjhanpiWorkspace: React.FC = () => {
                           type="button"
                           onClick={() => {
                             setProfileMenuOpen(false);
+                            setCaptureOpen(true);
+                          }}
+                          className="w-full flex items-center justify-between gap-2.5 px-3 py-2 rounded-[10px] text-sm text-[var(--mj-text)] hover:bg-[var(--mj-elevated)] transition-colors cursor-pointer"
+                        >
+                          <span className="flex items-center gap-2.5">
+                            <Camera className="w-4 h-4 text-[var(--mj-accent)]" />
+                            <span>স্ক্যান ও ভয়েস মেমো</span>
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setProfileMenuOpen(false);
+                            setRoomsOpen(true);
+                          }}
+                          className="w-full flex items-center justify-between gap-2.5 px-3 py-2 rounded-[10px] text-sm text-[var(--mj-text)] hover:bg-[var(--mj-elevated)] transition-colors cursor-pointer"
+                        >
+                          <span className="flex items-center gap-2.5">
+                            <Feather className="w-4 h-4 text-[var(--mj-accent)]" />
+                            <span>ঘর ও সিন্দুক</span>
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setProfileMenuOpen(false);
                             setStudioOpen(true);
                           }}
                           className="w-full flex items-center justify-between gap-2.5 px-3 py-2 rounded-[10px] text-sm text-[var(--mj-text)] hover:bg-[var(--mj-elevated)] transition-colors cursor-pointer"
@@ -1685,6 +1828,32 @@ const MeghjhanpiWorkspace: React.FC = () => {
                           <span className="flex items-center gap-2.5">
                             <Headphones className="w-4 h-4 text-[var(--mj-secondary)]" />
                             <span>বর্ষা স্টুডিও</span>
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setQuickMode((v) => !v)}
+                          className="w-full flex items-center justify-between gap-2.5 px-3 py-2 rounded-[10px] text-sm text-[var(--mj-text)] hover:bg-[var(--mj-elevated)] transition-colors cursor-pointer"
+                        >
+                          <span className="flex items-center gap-2.5">
+                            <Zap className="w-4 h-4 text-[var(--mj-accent)]" />
+                            <span>দ্রুত মোড</span>
+                          </span>
+                          <span className="text-xs text-[var(--mj-text-muted)]">
+                            {quickMode ? 'চালু' : 'বন্ধ'}
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setCalmMode((v) => !v)}
+                          className="w-full flex items-center justify-between gap-2.5 px-3 py-2 rounded-[10px] text-sm text-[var(--mj-text)] hover:bg-[var(--mj-elevated)] transition-colors cursor-pointer"
+                        >
+                          <span className="flex items-center gap-2.5">
+                            <Feather className="w-4 h-4 text-[var(--mj-shiuli)]" />
+                            <span>শান্ত মোড</span>
+                          </span>
+                          <span className="text-xs text-[var(--mj-text-muted)]">
+                            {calmMode ? 'চালু' : 'বন্ধ'}
                           </span>
                         </button>
                         <button
@@ -1722,7 +1891,7 @@ const MeghjhanpiWorkspace: React.FC = () => {
           </header>
         </div>
 
-        <main className="flex-1 w-full max-w-[1440px] mx-auto px-4 md:px-7 py-6 pb-32 md:pb-12">
+        <main className="mj-tv-main flex-1 w-full max-w-[1440px] 2xl:max-w-[1760px] mx-auto px-4 md:px-7 2xl:px-12 py-5 md:py-6 pb-28 md:pb-12">
           {dataLoading && files.length === 0 && folders.length === 0 ? (
             <div className="space-y-4" role="status" aria-label="তথ্য লোড হচ্ছে">
               <div className="h-9 w-56 rounded-[10px] bg-[var(--mj-surface)] animate-pulse" />
@@ -1906,6 +2075,19 @@ npx wrangler d1 execute meghjhanpi-db --remote --file=data/backups/d1-import.sql
               {section === 'seasons' && (
                 <SeasonsPage
                   files={files}
+                  dayMode={theme === 'light'}
+                  calmMode={calmMode || quickMode}
+                  onPreviewFile={(file) => setPreviewState({ file, list: files.filter((f) => !f.trashed) })}
+                  onTriggerUpload={() => fileInputRef.current?.click()}
+                />
+              )}
+
+              {section === 'kantha' && (
+                <KanthaPage
+                  files={files}
+                  folders={folders}
+                  dayMode={theme === 'light'}
+                  calmMode={calmMode || quickMode}
                   onPreviewFile={(file) => setPreviewState({ file, list: files.filter((f) => !f.trashed) })}
                   onTriggerUpload={() => fileInputRef.current?.click()}
                 />
@@ -1919,6 +2101,7 @@ npx wrangler d1 execute meghjhanpi-db --remote --file=data/backups/d1-import.sql
                   viewMode={preferences?.defaultView || 'grid'}
                   files={files}
                   folders={folders}
+                  dayMode={theme === 'light'}
                   onChangeViewMode={(mode) => void handleUpdateViewMode(mode)}
                   onSelectFolder={(fid) => {
                     setSection('files');
@@ -2085,6 +2268,8 @@ npx wrangler d1 execute meghjhanpi-db --remote --file=data/backups/d1-import.sql
                 <TrashPage
                   files={files}
                   folders={folders}
+                  dayMode={theme === 'light'}
+                  calmMode={calmMode || quickMode}
                   onRestoreFile={async (file) => {
                     try {
                       await updateVaultFile(session.token, file.id, { trashed: false });
@@ -2267,7 +2452,7 @@ npx wrangler d1 execute meghjhanpi-db --remote --file=data/backups/d1-import.sql
       {/* Mobile Bottom Dock (আকাশ · ঝাঁপি · + · ঋতু · হিসাব) */}
       <nav
         aria-label="মোবাইল নেভিগেশন"
-        className="md:hidden fixed bottom-2.5 inset-x-3 z-30 rounded-[18px] border border-[var(--mj-border)] bg-[var(--mj-sidebar)]/92 backdrop-blur-xl grid grid-cols-5 items-center h-[60px] px-1 mj-pb-safe"
+        className="md:hidden fixed bottom-[max(0.625rem,env(safe-area-inset-bottom))] inset-x-3 z-30 rounded-[18px] border border-[var(--mj-border)] bg-[var(--mj-sidebar)]/92 backdrop-blur-xl grid grid-cols-5 items-center h-[60px] px-1"
         style={{ boxShadow: 'var(--mj-elev-3)' }}
       >
         {[MOBILE_TABS[0], MOBILE_TABS[1]].map((tab) => {
@@ -2366,7 +2551,60 @@ npx wrangler d1 execute meghjhanpi-db --remote --file=data/backups/d1-import.sql
         onSubmit={handleCreateTextFile}
       />
 
-      <ShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
+      {shortcutsOpen && (
+        <React.Suspense fallback={null}>
+          <ShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
+        </React.Suspense>
+      )}
+
+      {captureOpen && (
+        <React.Suspense fallback={null}>
+          <CaptureStudioModal
+            open={captureOpen}
+            onClose={() => setCaptureOpen(false)}
+            onUploadFile={(file) => {
+              void handleUploadFiles([file], section === 'files' ? currentFolderId : '');
+            }}
+            onSaveTranscriptNote={async (title, content) => {
+              const created = await createQuickNote(session.token, {
+                title,
+                content,
+                color: 'teal',
+                pinned: false,
+              });
+              setNotes((prev) => [created, ...prev]);
+            }}
+            onTriggerFolderUpload={() => {
+              setCaptureOpen(false);
+              folderInputRef.current?.click();
+            }}
+            onTriggerQuickNote={() => {
+              setCaptureOpen(false);
+              setTextFileModalOpen(true);
+            }}
+            onNotify={pushToast}
+          />
+        </React.Suspense>
+      )}
+
+      {roomsOpen && (
+        <React.Suspense fallback={null}>
+          <RoomsStudioModal
+            open={roomsOpen}
+            onClose={() => setRoomsOpen(false)}
+            files={files}
+            onApplyMetadata={async (file, patch) => {
+              const updated = await updateVaultFile(session.token, file.id, patch);
+              setFiles((prev) => prev.map((f) => (f.id === file.id ? updated : f)));
+            }}
+            onPreviewFile={(file) => {
+              setRoomsOpen(false);
+              setPreviewState({ file, list: files.filter((f) => !f.trashed) });
+            }}
+            onNotify={pushToast}
+          />
+        </React.Suspense>
+      )}
 
       <FilePreviewModal
         file={previewState?.file || null}
@@ -2399,23 +2637,27 @@ npx wrangler d1 execute meghjhanpi-db --remote --file=data/backups/d1-import.sql
         resolveUrl={resolvePreviewUrl}
       />
 
-      <CommandPalette
-        open={commandOpen}
-        files={files}
-        folders={folders}
-        notes={notes}
-        aiSearchConsent={Boolean(preferences?.aiSearchConsent)}
-        onUpdateAiConsent={handleUpdateAiConsent}
-        onClose={() => setCommandOpen(false)}
-        onNavigate={handleNavigate}
-        onPreviewFile={(file) => setPreviewState({ file, list: files.filter((f) => !f.trashed) })}
-        onTriggerUpload={() => fileInputRef.current?.click()}
-        onNewFolder={() => {
-          setEditingFolder(null);
-          setFolderModalOpen(true);
-        }}
-        onNewTextFile={() => setTextFileModalOpen(true)}
-      />
+      {commandOpen && (
+        <React.Suspense fallback={null}>
+          <CommandPalette
+            open={commandOpen}
+            files={files}
+            folders={folders}
+            notes={notes}
+            aiSearchConsent={Boolean(preferences?.aiSearchConsent)}
+            onUpdateAiConsent={handleUpdateAiConsent}
+            onClose={() => setCommandOpen(false)}
+            onNavigate={handleNavigate}
+            onPreviewFile={(file) => setPreviewState({ file, list: files.filter((f) => !f.trashed) })}
+            onTriggerUpload={() => fileInputRef.current?.click()}
+            onNewFolder={() => {
+              setEditingFolder(null);
+              setFolderModalOpen(true);
+            }}
+            onNewTextFile={() => setTextFileModalOpen(true)}
+          />
+        </React.Suspense>
+      )}
 
       <MonsoonStudioDrawer
         open={studioOpen}
@@ -2437,18 +2679,34 @@ npx wrangler d1 execute meghjhanpi-db --remote --file=data/backups/d1-import.sql
 };
 
 export default function App() {
-  const [protoTab, setProtoTab] = useState<'sky' | 'kantha' | null>(() => {
+  const [protoTab, setProtoTab] = useState<'sky' | 'kantha' | 'places' | 'step6' | 'step7' | 'step8' | null>(() => {
     if (typeof window === 'undefined') return null;
     const param = new URLSearchParams(window.location.search).get('prototype');
     if (param === 'jamdani' || param === 'sky') return 'sky';
     if (param === 'kantha') return 'kantha';
+    if (param === 'places') return 'places';
+    if (param === 'step6') return 'step6';
+    if (param === 'step7') return 'step7';
+    if (param === 'step8') return 'step8';
     return null;
   });
 
   useEffect(() => {
     const onOpenProto = (e: Event) => {
-      const detail = (e as CustomEvent<'sky' | 'kantha'>).detail;
-      setProtoTab(detail === 'kantha' ? 'kantha' : 'sky');
+      const detail = (e as CustomEvent<'sky' | 'kantha' | 'places' | 'step6' | 'step7' | 'step8'>).detail;
+      setProtoTab(
+        detail === 'kantha'
+          ? 'kantha'
+          : detail === 'places'
+          ? 'places'
+          : detail === 'step6'
+          ? 'step6'
+          : detail === 'step7'
+          ? 'step7'
+          : detail === 'step8'
+          ? 'step8'
+          : 'sky'
+      );
     };
     window.addEventListener('meghjhanpi:open-prototype', onOpenProto);
     return () => window.removeEventListener('meghjhanpi:open-prototype', onOpenProto);

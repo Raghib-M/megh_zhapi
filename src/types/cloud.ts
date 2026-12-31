@@ -61,6 +61,7 @@ export type NavSection =
   | 'recent'
   | 'favourites'
   | 'seasons'
+  | 'kantha'
   | 'notes'
   | 'map'
   | 'activity'
@@ -230,6 +231,8 @@ export interface SmartFilterCriteria {
   starredOnly?: boolean;
   uploadedAfter?: Date;
   folderId?: string;
+  colorHex?: string;
+  season?: 'grishma' | 'barsha' | 'sharat' | 'hemanta' | 'sheet' | 'basanta';
   summaryBn?: string;
 }
 

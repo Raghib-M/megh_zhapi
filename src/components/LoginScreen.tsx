@@ -160,8 +160,8 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
   return (
     <motion.div
       initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
-      transition={{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }}
+      animate={unlocking ? { opacity: 0.92, scale: 1.055 } : { opacity: 1, scale: 1 }}
+      transition={{ duration: unlocking ? 0.48 : 0.25, ease: [0.16, 1, 0.3, 1] }}
       className="relative h-dvh min-h-[560px] w-full overflow-y-auto overflow-x-hidden bg-[var(--mj-bg)] text-[var(--mj-text)] flex flex-col"
     >
       {/* Subtle time-of-day sky wash */}
@@ -170,6 +170,16 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
         className="pointer-events-none fixed inset-x-0 top-0 h-[55vh]"
         style={{ background: horizonGradient }}
       />
+      {unlocking && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none fixed inset-0 z-30"
+          style={{
+            background:
+              'radial-gradient(circle at 50% 24%, rgba(95,201,188,0.28) 0%, rgba(201,164,92,0.12) 32%, transparent 68%)',
+          }}
+        />
+      )}
       <div className="mj-grain" aria-hidden="true" />
 
       {/* Minimal top header */}

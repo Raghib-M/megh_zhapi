@@ -5,6 +5,7 @@ import {
   CornerDownLeft,
   FilePlus2,
   FolderPlus,
+  Mic,
   Search,
   Sparkles,
   StickyNote,
@@ -17,6 +18,7 @@ import {
   parseSmartQuery,
   QUICK_SEARCH_SUGGESTIONS,
 } from '../utils/smartSearch';
+import { SEARCH_COLOR_PALETTE } from '../utils/findHelpers';
 import { formatBytesBn } from '../utils/formatBn';
 import { FileTypeIcon } from './FileTypeIcon';
 import { FolderGlyph } from './FolderGlyph';
@@ -86,7 +88,51 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   const [aiLoading, setAiLoading] = useState(false);
   const [aiNote, setAiNote] = useState<string | null>(null);
   const [aiMatchedIds, setAiMatchedIds] = useState<string[] | null>(null);
+  const [voiceListening, setVoiceListening] = useState(false);
   const listRef = useRef<HTMLDivElement | null>(null);
+
+  const handleVoiceSearch = () => {
+    const w = window as unknown as {
+      SpeechRecognition?: new () => {
+        lang: string;
+        interimResults: boolean;
+        onresult: ((e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
+        onerror: (() => void) | null;
+        onend: (() => void) | null;
+        start: () => void;
+      };
+      webkitSpeechRecognition?: new () => {
+        lang: string;
+        interimResults: boolean;
+        onresult: ((e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
+        onerror: (() => void) | null;
+        onend: (() => void) | null;
+        start: () => void;
+      };
+    };
+    const Ctor = w.SpeechRecognition || w.webkitSpeechRecognition;
+    if (!Ctor) {
+      setAiNote('এই ব্রাউজারে ভয়েস খোঁজ সমর্থিত নয় — লিখে খুঁজুন।');
+      return;
+    }
+    try {
+      const recog = new Ctor();
+      recog.lang = 'bn-BD';
+      recog.interimResults = false;
+      setVoiceListening(true);
+      setAiNote(null);
+      recog.onresult = (e) => {
+        const spoken = e.results?.[0]?.[0]?.transcript?.trim();
+        if (spoken) setQueryText(spoken);
+      };
+      recog.onerror = () => setAiNote('ভয়েস শনাক্ত করা যায়নি — আবার চেষ্টা করুন।');
+      recog.onend = () => setVoiceListening(false);
+      recog.start();
+    } catch {
+      setVoiceListening(false);
+      setAiNote('মাইক্রোফোন চালু করা যায়নি।');
+    }
+  };
 
   useEffect(() => {
     if (!open) return;
@@ -267,6 +313,19 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
               />
               <button
                 type="button"
+                onClick={handleVoiceSearch}
+                aria-label="ভয়েস দিয়ে খুঁজুন"
+                title="ভয়েস খোঁজ (বাংলা)"
+                className={`min-h-[36px] min-w-[36px] flex items-center justify-center rounded-xl transition cursor-pointer ${
+                  voiceListening
+                    ? 'bg-[#F0803C] text-[#0B1026]'
+                    : 'hover:bg-[var(--mj-elevated)] text-[var(--mj-accent)]'
+                }`}
+              >
+                <Mic className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
                 onClick={onClose}
                 aria-label="বন্ধ করুন"
                 className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-xl hover:bg-[var(--mj-elevated)] text-[var(--mj-text-muted)] cursor-pointer"
@@ -276,18 +335,33 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
             </div>
 
             {/* Suggestions / smart bar */}
-            <div className="px-4 sm:px-5 py-2.5 border-b border-[var(--mj-border)]/70 flex flex-wrap items-center gap-2 bg-[var(--mj-panel)]/50">
+            <div className="px-4 sm:px-5 py-2.5 border-b border-[var(--mj-border)]/70 space-y-2 bg-[var(--mj-panel)]/50">
               {!queryText.trim() ? (
-                QUICK_SEARCH_SUGGESTIONS.map((item) => (
-                  <button
-                    key={item.query}
-                    type="button"
-                    onClick={() => setQueryText(item.query)}
-                    className="px-2.5 py-1 rounded-full border border-[var(--mj-border)] bg-[var(--mj-surface)] text-xs text-[var(--mj-text-muted)] hover:text-[var(--mj-text)] hover:border-[var(--mj-primary)]/55 transition cursor-pointer"
-                  >
-                    {item.label}
-                  </button>
-                ))
+                <div className="flex flex-wrap items-center gap-2">
+                  {QUICK_SEARCH_SUGGESTIONS.map((item) => (
+                    <button
+                      key={item.query}
+                      type="button"
+                      onClick={() => setQueryText(item.query)}
+                      className="px-2.5 py-1 border border-[var(--mj-border)] bg-[var(--mj-surface)] text-xs text-[var(--mj-text-muted)] hover:text-[var(--mj-text)] hover:border-[var(--mj-primary)]/55 transition cursor-pointer"
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                  <div className="flex items-center gap-1.5 ml-auto" aria-label="রঙ দিয়ে খুঁজুন">
+                    {SEARCH_COLOR_PALETTE.slice(0, 6).map((sw) => (
+                      <button
+                        key={sw.id}
+                        type="button"
+                        onClick={() => setQueryText(`${sw.labelBn} ছবি`)}
+                        title={`${sw.labelBn} রঙের ছবি`}
+                        aria-label={`${sw.labelBn} রঙের ছবি খুঁজুন`}
+                        className="w-4 h-4 border border-[#F6F1E7]/35 cursor-pointer hover:scale-110 transition-transform"
+                        style={{ backgroundColor: sw.hex }}
+                      />
+                    ))}
+                  </div>
+                </div>
               ) : (
                 <div className="w-full flex items-center justify-between gap-2 text-xs">
                   <span className="text-[var(--mj-text-muted)] truncate">

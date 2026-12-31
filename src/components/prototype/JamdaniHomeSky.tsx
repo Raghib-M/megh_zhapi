@@ -265,7 +265,7 @@ export const JamdaniHomeSky: React.FC<JamdaniHomeSkyProps> = ({
       >
         {/* Upper Sky Half (reflects time of day) */}
         <div
-          className="relative h-[340px] sm:h-[345px] overflow-hidden"
+          className="relative h-[285px] sm:h-[345px] 2xl:h-[430px] overflow-hidden"
           style={{
             background: dayMode ? mood.skyGradientDay : mood.skyGradientNight,
             transition: 'background 650ms cubic-bezier(0.16, 1, 0.3, 1)',
@@ -370,17 +370,17 @@ export const JamdaniHomeSky: React.FC<JamdaniHomeSkyProps> = ({
           )}
 
           {/* Editorial Sky Greeting at Top */}
-          <div className="relative z-10 text-center px-5 pt-7 sm:pt-8 max-w-2xl mx-auto">
-            <p className="text-xs tracking-[0.14em]" style={{ color: brass }}>
+          <div className="relative z-10 text-center px-5 pt-5 sm:pt-8 2xl:pt-12 max-w-2xl mx-auto">
+            <p className="text-xs" style={{ color: brass }}>
               বুধবার, ৩০ ডিসেম্বর ২০২৬ · {mood.labelBn} · {mood.hourLabelBn}
             </p>
             <h1
-              className="mj-font-display mt-2 text-3xl sm:text-[3rem] leading-[1.15] text-balance"
+              className="mj-font-display mt-1.5 sm:mt-2 text-3xl sm:text-[3rem] 2xl:text-[3.5rem] leading-[1.15] text-balance"
               style={{ color: textMain }}
             >
               {mood.greetingBn}, মালিক
             </h1>
-            <p className="mt-2 text-sm sm:text-[15px] leading-relaxed max-w-lg mx-auto" style={{ color: textMuted }}>
+            <p className="mt-1.5 sm:mt-2 text-xs sm:text-[15px] leading-relaxed max-w-lg mx-auto" style={{ color: textMuted }}>
               {mood.subtitleBn}
             </p>
           </div>
@@ -470,7 +470,7 @@ export const JamdaniHomeSky: React.FC<JamdaniHomeSkyProps> = ({
           {/* Center Woven ঝাঁপি resting right on the horizon waterline (dead-centered via flex) */}
           <div className="pointer-events-none absolute inset-x-0 bottom-[-14px] z-30 flex justify-center">
             <div
-              className="pointer-events-auto w-[184px] sm:w-[216px] cursor-pointer"
+              className="pointer-events-auto w-[162px] sm:w-[216px] 2xl:w-[258px] cursor-pointer"
               onMouseEnter={() => setLidHover(true)}
               onMouseLeave={() => setLidHover(false)}
               onClick={onJumpToKantha}
@@ -508,7 +508,7 @@ export const JamdaniHomeSky: React.FC<JamdaniHomeSkyProps> = ({
         {/* Lower Still-Water Half with dead-centered reflection & click-to-ripple */}
         <div
           onClick={handleWaterRipple}
-          className="relative h-[165px] sm:h-[175px] overflow-hidden cursor-crosshair"
+          className="relative h-[138px] sm:h-[175px] 2xl:h-[220px] overflow-hidden cursor-crosshair"
           style={{
             background: dayMode ? mood.waterGradientDay : mood.waterGradientNight,
             transition: 'background 650ms cubic-bezier(0.16, 1, 0.3, 1)',
@@ -521,7 +521,7 @@ export const JamdaniHomeSky: React.FC<JamdaniHomeSkyProps> = ({
             className="pointer-events-none absolute inset-x-0 top-[-14px] flex justify-center"
           >
             <div
-              className={`w-[184px] sm:w-[216px] ${calmMode ? '' : 'mj-verb-dheu-sway-center'}`}
+              className={`w-[162px] sm:w-[216px] 2xl:w-[258px] ${calmMode ? '' : 'mj-verb-dheu-sway-center'}`}
               style={{
                 opacity: dayMode ? mood.reflectionOpacity * 0.36 : mood.reflectionOpacity * 0.44,
                 filter: 'blur(1.2px)',
@@ -612,10 +612,10 @@ export const JamdaniHomeSky: React.FC<JamdaniHomeSkyProps> = ({
       <div className="mj-kantha-divider" aria-hidden="true" />
 
       {/* Focused Today's Firefly Memory Preview + Single Primary Link to নকশি কাঁথা */}
-      <section className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
-        <div className="lg:col-span-8 flex flex-col sm:flex-row sm:items-center gap-5">
+      <section className="grid grid-cols-1 lg:grid-cols-12 gap-5 sm:gap-8 items-center">
+        <div className="lg:col-span-8 flex flex-row items-center gap-4 sm:gap-5">
           <div
-            className="shrink-0 w-20 h-20 flex items-center justify-center border"
+            className="shrink-0 w-16 h-16 sm:w-20 sm:h-20 flex items-center justify-center border"
             style={{
               borderColor: dayMode ? 'rgba(141,103,32,0.34)' : 'rgba(201,164,92,0.32)',
               backgroundColor: dayMode ? 'rgba(236,229,214,0.6)' : 'rgba(16,35,58,0.65)',

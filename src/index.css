@@ -101,45 +101,47 @@
     --mj-t-base: 250ms;
     --mj-t-sig: 600ms;
 
-    /* কাগজবেলা — Warm Paper Day Theme */
-    --mj-bg: #F4F1E8;
-    --mj-sidebar: #ECE8DC;
-    --mj-panel: #EAE5D8;
+    /* শিউলি সাদা — Warm Cotton Paper Day Theme */
+    --mj-bg: #F6F1E7;
+    --mj-sidebar: #EFE9DC;
+    --mj-panel: #EBE4D5;
     --mj-surface: #FFFEF9;
-    --mj-elevated: #EFEBE0;
-    --mj-border: rgba(26, 34, 51, 0.13);
-    --mj-text: #1A2233;
-    --mj-text-muted: #56637A;
-    --mj-primary: #4F65D8;
-    --mj-primary-hover: #3F54C4;
-    --mj-primary-fg: #FFFFFF;
-    --mj-secondary: #1F9B8B;
-    --mj-accent: #B88024;
-    --mj-danger: #BF435E;
-    --mj-elev-1: 0 2px 8px -4px rgba(26, 34, 51, 0.12);
-    --mj-elev-2: 0 10px 28px -12px rgba(26, 34, 51, 0.18);
-    --mj-elev-3: 0 22px 54px -20px rgba(26, 34, 51, 0.24);
+    --mj-elevated: #ECE6D8;
+    --mj-border: rgba(141, 103, 32, 0.24);
+    --mj-text: #141B2D;
+    --mj-text-muted: #525B6F;
+    --mj-primary: #3F54C4;
+    --mj-primary-hover: #3244A6;
+    --mj-primary-fg: #F6F1E7;
+    --mj-secondary: #187569;
+    --mj-accent: #8D6720;
+    --mj-shiuli: #BA4D12;
+    --mj-danger: #B83E58;
+    --mj-elev-1: 0 2px 8px -4px rgba(20, 27, 45, 0.12);
+    --mj-elev-2: 0 10px 28px -12px rgba(20, 27, 45, 0.18);
+    --mj-elev-3: 0 22px 54px -20px rgba(20, 27, 45, 0.24);
   }
 
   .dark {
-    /* নিজের আকাশ — Calm Night Theme */
-    --mj-bg: #0A0F1C;
-    --mj-sidebar: #0E1526;
-    --mj-panel: #0F1627;
-    --mj-surface: #121A2B;
-    --mj-elevated: #1A243A;
-    --mj-border: rgba(140, 158, 255, 0.15);
-    --mj-text: #EDF0F7;
-    --mj-text-muted: #96A4C2;
+    /* নীল রাত — Midnight Jamdani Theme */
+    --mj-bg: #0B1026;
+    --mj-sidebar: #0D1631;
+    --mj-panel: #0E1B33;
+    --mj-surface: #10233A;
+    --mj-elevated: #172F4D;
+    --mj-border: rgba(201, 164, 92, 0.22);
+    --mj-text: #F6F1E7;
+    --mj-text-muted: rgba(246, 241, 231, 0.68);
     --mj-primary: #8C9EFF;
     --mj-primary-hover: #A4B3FF;
-    --mj-primary-fg: #0A0F1C;
-    --mj-secondary: #62D6C5;
-    --mj-accent: #EBC77C;
+    --mj-primary-fg: #0B1026;
+    --mj-secondary: #5FC9BC;
+    --mj-accent: #C9A45C;
+    --mj-shiuli: #F0803C;
     --mj-danger: #F28B9C;
-    --mj-elev-1: 0 2px 10px -4px rgba(0, 0, 0, 0.35);
-    --mj-elev-2: 0 12px 32px -16px rgba(0, 0, 0, 0.52);
-    --mj-elev-3: 0 26px 64px -24px rgba(0, 0, 0, 0.68);
+    --mj-elev-1: 0 2px 10px -4px rgba(0, 0, 0, 0.38);
+    --mj-elev-2: 0 12px 32px -16px rgba(0, 0, 0, 0.56);
+    --mj-elev-3: 0 26px 64px -24px rgba(0, 0, 0, 0.72);
   }
 
   html {
@@ -212,6 +214,12 @@
   }
 
   /* High-contrast Smart TV / Keyboard D-pad focus indicator */
+  html {
+    scroll-padding-top: 96px;
+    scroll-padding-bottom: 88px;
+    overflow-x: clip;
+  }
+
   :is(button, a, input, select, textarea, [tabindex]):focus-visible {
     outline: 2.5px solid var(--mj-secondary);
     outline-offset: 2px;
@@ -221,25 +229,36 @@
   /* Automatic fluid typography for Full HD (1080p) & 4K TV viewports */
   @media (min-width: 1680px) and (min-height: 900px) {
     html {
-      font-size: 17px;
+      font-size: 16.5px;
     }
   }
 
   @media (min-width: 2200px) and (min-height: 1100px) {
     html {
-      font-size: 19px;
+      font-size: 18.5px;
     }
   }
 
-  /* Manual TV / Couch mode: larger legible UI, stronger D-pad ring, lighter GPU load */
+  /* Manual TV / Couch mode: legible 10-foot UI, stronger D-pad ring, overscan comfort */
   html[data-tv-mode='on'] {
-    font-size: clamp(17.5px, 1.05vw, 21px);
+    font-size: clamp(16.5px, 0.96vw, 20px);
+    scroll-padding-top: 112px;
+    scroll-padding-bottom: 64px;
   }
 
   html[data-tv-mode='on'] :is(button, a, input, select, textarea, [tabindex]):focus-visible {
     outline: 3.5px solid var(--mj-accent);
     outline-offset: 3px;
     box-shadow: 0 0 0 8px color-mix(in srgb, var(--mj-accent) 26%, transparent);
+  }
+
+  html[data-tv-mode='on'] .mj-tv-main {
+    max-width: 1820px;
+    padding-inline: clamp(2rem, 3.6vw, 4.75rem);
+  }
+
+  html[data-tv-mode='on'] :is(button, [role='tab']) {
+    min-height: 44px;
   }
 
   html[data-tv-mode='on'] .mj-raindrop,
@@ -255,6 +274,7 @@
   body {
     margin: 0;
     min-height: 100vh;
+    overflow-x: clip;
     background-color: var(--mj-bg);
     color: var(--mj-text);
     transition: background-color 320ms cubic-bezier(0.16, 1, 0.3, 1), color 260ms ease;
@@ -1609,4 +1629,50 @@ button:hover .mj-folder-flap {
     animation: none !important;
   }
 }
+
+/* ============================================================
+   STEP 3 — Camera Flight (<900ms), Quick Mode & শান্ত মোড
+   ============================================================ */
+
+@keyframes mjFlightVeil {
+  0% { opacity: 0; }
+  22% { opacity: 1; }
+  74% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+@keyframes mjFlightDrift {
+  0% { transform: translate3d(0, 0, 0) scale(1); }
+  100% { transform: translate3d(var(--mj-drift-x, -80px), var(--mj-drift-y, -40px), 0) scale(1.06); }
+}
+
+@keyframes mjFlightTitle {
+  0% { opacity: 0; transform: translateY(10px); }
+  26% { opacity: 1; transform: translateY(0); }
+  78% { opacity: 1; transform: translateY(0); }
+  100% { opacity: 0; transform: translateY(-8px); }
+}
+
+/* Permanent Quick Mode: fast, flat daily-work surfaces with minimal transitions */
+html[data-quick-mode='on'] .mj-card-lively,
+html[data-quick-mode='on'] .mj-soft-glow-hover,
+html[data-quick-mode='on'] .mj-tilt-shine {
+  box-shadow: none !important;
+  transition-duration: 90ms !important;
+}
+
+html[data-quick-mode='on'] .mj-grain,
+html[data-quick-mode='on'] .mj-sky-glow {
+  display: none !important;
+}
+
+/* শান্ত মোড (Calm Mode): zero decorative motion, zero rain/clouds */
+html[data-calm-mode='on'] *,
+html[data-calm-mode='on'] *::before,
+html[data-calm-mode='on'] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 120ms !important;
+}
+
 

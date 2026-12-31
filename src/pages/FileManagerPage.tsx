@@ -49,7 +49,9 @@ import { getFolderBreadcrumbs, isSafeDownloadUrl } from '../utils/fileHelpers';
 import { filterFilesBySmartCriteria, parseSmartQuery, sortFiles } from '../utils/smartSearch';
 import { extractTopTags, matchesSmartLens, type SmartLensId } from '../utils/previewHelpers';
 import { FileTypeIcon } from '../components/FileTypeIcon';
-import { FOLDER_COLOR_CLASSES, FolderGlyph } from '../components/FolderGlyph';
+import { AlpanaCover } from '../components/AlpanaCover';
+import { describeAlpanaBn, generateFolderAlpana } from '../utils/alpanaGenerator';
+import { FOLDER_COLOR_CLASSES } from '../components/FolderGlyph';
 import { LivelyStarButton } from '../components/LivelyStarButton';
 import { getStaggerDelayMs } from '../utils/motionHelpers';
 
@@ -59,6 +61,7 @@ interface FileManagerPageProps {
   viewMode: ViewMode;
   files: FileItem[];
   folders: Folder[];
+  dayMode?: boolean;
   onChangeViewMode: (mode: ViewMode) => void;
   onSelectFolder: (folderId: string) => void;
   onUploadFiles: (fileList: FileList | File[], targetFolderId?: string) => void;
@@ -116,6 +119,7 @@ export const FileManagerPage: React.FC<FileManagerPageProps> = ({
   viewMode,
   files,
   folders,
+  dayMode = false,
   onChangeViewMode,
   onSelectFolder,
   onUploadFiles,
@@ -164,6 +168,30 @@ export const FileManagerPage: React.FC<FileManagerPageProps> = ({
 
   const activeFolders = useMemo(() => folders.filter((f) => !f.trashed), [folders]);
   const activeFiles = useMemo(() => files.filter((f) => !f.trashed), [files]);
+
+  const filesByFolder = useMemo(() => {
+    const map = new Map<string, FileItem[]>();
+    for (const file of activeFiles) {
+      if (!file.folderId) continue;
+      const list = map.get(file.folderId);
+      if (list) list.push(file);
+      else map.set(file.folderId, [file]);
+    }
+    return map;
+  }, [activeFiles]);
+
+  const currentFolder = useMemo(
+    () => (mode === 'files' && currentFolderId ? activeFolders.find((f) => f.id === currentFolderId) || null : null),
+    [activeFolders, currentFolderId, mode]
+  );
+
+  const currentFolderAlpana = useMemo(
+    () =>
+      currentFolder
+        ? generateFolderAlpana(currentFolder.id, filesByFolder.get(currentFolder.id) ?? [])
+        : null,
+    [currentFolder, filesByFolder]
+  );
 
   const topTags = useMemo(() => extractTopTags(activeFiles, 10), [activeFiles]);
   const detailsFile = useMemo(
@@ -479,58 +507,74 @@ export const FileManagerPage: React.FC<FileManagerPageProps> = ({
       }}
       onClick={() => openMenuId && setOpenMenuId(null)}
     >
-      {/* Editorial Header + Breadcrumbs */}
+      {/* Editorial Header + Breadcrumbs + Open Folder আলপনা Medallion */}
       <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4">
-        <div className="space-y-1.5">
-          <div className="flex items-center gap-2 flex-wrap">
-            {mode === 'files' ? (
-              <nav aria-label="খোপের পথ" className="flex items-center gap-1.5 text-sm flex-wrap">
-                <button
-                  type="button"
-                  onClick={() => onSelectFolder('')}
-                  className={`inline-flex items-center gap-2 hover:text-[var(--mj-primary)] transition cursor-pointer ${
-                    !currentFolderId
-                      ? 'mj-font-display text-3xl sm:text-4xl font-bold text-[var(--mj-text)] leading-tight'
-                      : 'text-[var(--mj-text-muted)]'
-                  }`}
-                >
-                  <Home className="w-4 h-4 shrink-0" />
-                  <span>আমার ঝাঁপি</span>
-                </button>
-                {breadcrumbs.map((crumb, idx) => (
-                  <React.Fragment key={crumb.id}>
-                    <ChevronRight className="w-4 h-4 text-[var(--mj-text-muted)]" />
-                    <button
-                      type="button"
-                      onClick={() => onSelectFolder(crumb.id)}
-                      className={`hover:text-[var(--mj-primary)] transition cursor-pointer ${
-                        idx === breadcrumbs.length - 1
-                          ? 'mj-font-display text-2xl sm:text-3xl font-bold text-[var(--mj-text)] leading-tight'
-                          : 'text-[var(--mj-text-muted)]'
-                      }`}
-                    >
-                      {crumb.name}
-                    </button>
-                  </React.Fragment>
-                ))}
-              </nav>
-            ) : (
-              <h1 className="mj-font-display text-3xl sm:text-4xl font-bold leading-tight">
-                {titleBn}
-              </h1>
-            )}
+        <div className="flex items-start gap-3.5 min-w-0">
+          {currentFolderAlpana && (
+            <AlpanaCover
+              spec={currentFolderAlpana}
+              size={64}
+              dayMode={dayMode}
+              className="hidden sm:block mt-0.5"
+            />
+          )}
+          <div className="space-y-1.5 min-w-0">
+            <div className="flex items-center gap-2 flex-wrap">
+              {mode === 'files' ? (
+                <nav aria-label="খোপের পথ" className="flex items-center gap-1.5 text-sm flex-wrap">
+                  <button
+                    type="button"
+                    onClick={() => onSelectFolder('')}
+                    className={`inline-flex items-center gap-2 hover:text-[var(--mj-primary)] transition cursor-pointer ${
+                      !currentFolderId
+                        ? 'mj-font-display text-3xl sm:text-4xl font-bold text-[var(--mj-text)] leading-tight'
+                        : 'text-[var(--mj-text-muted)]'
+                    }`}
+                  >
+                    <Home className="w-4 h-4 shrink-0" />
+                    <span>আমার ঝাঁপি</span>
+                  </button>
+                  {breadcrumbs.map((crumb, idx) => (
+                    <React.Fragment key={crumb.id}>
+                      <ChevronRight className="w-4 h-4 text-[var(--mj-text-muted)]" />
+                      <button
+                        type="button"
+                        onClick={() => onSelectFolder(crumb.id)}
+                        className={`hover:text-[var(--mj-primary)] transition cursor-pointer ${
+                          idx === breadcrumbs.length - 1
+                            ? 'mj-font-display text-2xl sm:text-3xl font-bold text-[var(--mj-text)] leading-tight'
+                            : 'text-[var(--mj-text-muted)]'
+                        }`}
+                      >
+                        {crumb.name}
+                      </button>
+                    </React.Fragment>
+                  ))}
+                </nav>
+              ) : (
+                <h1 className="mj-font-display text-3xl sm:text-4xl font-bold leading-tight">
+                  {titleBn}
+                </h1>
+              )}
+            </div>
+            <p className="text-xs text-[var(--mj-text-muted)] tabular-nums">
+              {mode === 'folders'
+                ? `${formatNumberBn(visibleFolders.length)} টি খোপ`
+                : `${formatNumberBn(visibleFolders.length)} টি খোপ · ${formatNumberBn(visibleFiles.length)} টি ফাইল`}
+              {currentFolderAlpana && !currentFolderAlpana.isEmpty && (
+                <>
+                  <span className="mx-1.5" aria-hidden="true">·</span>
+                  <span>{describeAlpanaBn(currentFolderAlpana)}</span>
+                </>
+              )}
+              {visibleFolders.length > 0 && mode !== 'folders' && (
+                <>
+                  <span className="mx-1.5 hidden sm:inline" aria-hidden="true">·</span>
+                  <span className="hidden sm:inline">ফাইল টেনে খোপের ওপর ছেড়ে সরাতে পারবেন</span>
+                </>
+              )}
+            </p>
           </div>
-          <p className="text-xs text-[var(--mj-text-muted)] tabular-nums">
-            {mode === 'folders'
-              ? `${formatNumberBn(visibleFolders.length)} টি খোপ`
-              : `${formatNumberBn(visibleFolders.length)} টি খোপ · ${formatNumberBn(visibleFiles.length)} টি ফাইল`}
-            {visibleFolders.length > 0 && mode !== 'folders' && (
-              <>
-                <span className="mx-1.5 hidden sm:inline" aria-hidden="true">·</span>
-                <span className="hidden sm:inline">ফাইল টেনে খোপের ওপর ছেড়ে সরাতে পারবেন</span>
-              </>
-            )}
-          </p>
         </div>
 
         <div className="flex items-center gap-2 shrink-0 flex-wrap">
@@ -752,7 +796,9 @@ export const FileManagerPage: React.FC<FileManagerPageProps> = ({
           )}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5">
             {visibleFolders.map((folder, idx) => {
-              const count = activeFiles.filter((f) => f.folderId === folder.id).length;
+              const folderFiles = filesByFolder.get(folder.id) ?? [];
+              const count = folderFiles.length;
+              const alpana = generateFolderAlpana(folder.id, folderFiles);
               const isDropTarget = dragOverFolderId === folder.id;
               const palette = FOLDER_COLOR_CLASSES[folder.color] || FOLDER_COLOR_CLASSES.indigo;
 
@@ -772,12 +818,12 @@ export const FileManagerPage: React.FC<FileManagerPageProps> = ({
                   className={`group mj-stagger-item relative flex flex-col justify-between gap-3 rounded-[18px] border overflow-hidden transition ${
                     isDropTarget
                       ? 'border-[var(--mj-secondary)] bg-[var(--mj-secondary)]/12 ring-2 ring-[var(--mj-secondary)]/35 scale-[1.02]'
-                      : 'border-[var(--mj-border)] bg-[var(--mj-surface)] hover:border-[var(--mj-primary)]/48'
+                      : 'border-[var(--mj-border)] bg-[var(--mj-surface)] hover:border-[var(--mj-accent)]/55'
                   }`}
                   style={{ '--mj-delay': `${getStaggerDelayMs(idx, 36, 260)}ms` } as React.CSSProperties}
                 >
                   {/* Tactile woven band on top */}
-                  <div className="h-2.5 w-full mj-weave-strip relative" aria-hidden="true">
+                  <div className="h-1.5 w-full mj-weave-strip relative" aria-hidden="true">
                     <span
                       className="absolute inset-0 opacity-35"
                       style={{ backgroundColor: palette.hex }}
@@ -789,7 +835,7 @@ export const FileManagerPage: React.FC<FileManagerPageProps> = ({
                     onClick={() => onSelectFolder(folder.id)}
                     className="flex items-start gap-3.5 min-w-0 w-full text-left cursor-pointer px-4 pt-1"
                   >
-                    <FolderGlyph color={folder.color} icon={folder.icon} size="md" />
+                    <AlpanaCover spec={alpana} size={48} dayMode={dayMode} />
                     <div className="min-w-0 flex-1 space-y-0.5">
                       <div className="text-sm font-semibold truncate">{folder.name}</div>
                       {folder.description && (
@@ -798,7 +844,9 @@ export const FileManagerPage: React.FC<FileManagerPageProps> = ({
                         </p>
                       )}
                       <div className="text-xs text-[var(--mj-text-muted)] tabular-nums pt-0.5">
-                        {isDropTarget ? 'এখানে ছেড়ে দিন' : `${formatNumberBn(count)} টি ফাইল`}
+                        {isDropTarget
+                          ? 'এখানে ছেড়ে দিন'
+                          : `${formatNumberBn(count)} টি ফাইল · ${alpana.ageLabelBn}`}
                       </div>
                     </div>
                   </button>
