@@ -120,6 +120,7 @@ export function validateUploadFile(file: { name: string; size: number }): { vali
 
 export function isSafeDownloadUrl(url: string | undefined): boolean {
   if (!url) return false;
+  if (url.startsWith('/') && !url.startsWith('//')) return true; // add this
   try {
     const parsed = new URL(url);
     return parsed.protocol === 'https:' || parsed.protocol === 'http:' || parsed.protocol === 'blob:';
