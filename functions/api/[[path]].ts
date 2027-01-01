@@ -35,6 +35,7 @@ import {
   B2_FILES_PREFIX,
   DEFAULT_QUOTA_BYTES,
   DOWNLOAD_TOKEN_TTL_MS,
+  STREAM_TOKEN_TTL_MS,
   MAX_PIN_FAILS,
   PIN_LOCK_DURATION_MS,
   SESSION_TTL_MS,
@@ -177,6 +178,7 @@ import {
   testGoogleDriveAccount,
   uploadGoogleDriveResumableChunk,
 } from '../../shared/googleDriveService';
+import { handleEdgeMediaStream } from '../../shared/mediaStream';
 
 function readCookieValue(cookieHeader: string | null, name: string): string {
   if (!cookieHeader) return '';
@@ -425,7 +427,7 @@ export async function onRequest(context: PagesContext): Promise<Response> {
     // & Public Single-File Postcard Share View
     // ============================================================
     const publicDlMatch = apiPath.match(/^\/public\/download\/([^/]+)$/);
-    if (publicDlMatch && method === 'GET') {
+    if (publicDlMatch && (method === 'GET' || method === 'HEAD')) {
       const dlToken = decodeURIComponent(publicDlMatch[1]);
       const payload = await verifyDownloadTokenWeb(dlToken, signingSecret);
       if (!payload) {
@@ -439,32 +441,15 @@ export async function onRequest(context: PagesContext): Promise<Response> {
       }
       const file = await getFileRecord(d1, payload.fileId);
       if (!file) return jsonResponse({ error: 'ফাইলটি পাওয়া যায়নি।' }, 404);
-      const rangeHeader = request.headers.get('range');
-      const isGdrive = file.storagePath.startsWith('gdrive:') && Boolean(file.storageId);
-      const b2Res = isGdrive
-        ? await readGoogleDriveFile(d1, env.STORAGE_MASTER_KEY as string | undefined, file.storageId!, file.storagePath, rangeHeader)
-        : await b2GetObject(b2, file.storagePath, rangeHeader);
-      if (!b2Res.ok && b2Res.status !== 206) {
-        return jsonResponse({ error: isGdrive ? 'Google Drive-এ ফাইলটি পাওয়া যায়নি।' : 'Backblaze B2-তে ফাইলটি পাওয়া যায়নি।' }, 404);
-      }
-      const activeUnsafe = ACTIVE_UNSAFE_EXTENSIONS.includes(file.extension.toLowerCase());
-      const forceDl = payload.download || url.searchParams.get('download') === '1' || activeUnsafe;
-      const respHeaders = new Headers();
-      respHeaders.set('Content-Type', activeUnsafe ? 'text/plain; charset=utf-8' : file.mimeType || 'application/octet-stream');
-      respHeaders.set('X-Content-Type-Options', 'nosniff');
-      respHeaders.set('Accept-Ranges', 'bytes');
-      respHeaders.set(
-        'Content-Disposition',
-        `${forceDl ? 'attachment' : 'inline'}; filename*=UTF-8''${encodeURIComponent(file.name)}`
-      );
-      const contentLen = b2Res.headers.get('content-length');
-      const contentRange = b2Res.headers.get('content-range');
-      if (contentLen) respHeaders.set('Content-Length', contentLen);
-      if (contentRange) respHeaders.set('Content-Range', contentRange);
-      respHeaders.set('Cache-Control', 'private, max-age=300');
-      return new Response(b2Res.body, {
-        status: b2Res.status === 206 ? 206 : 200,
-        headers: respHeaders,
+      const forceDl = payload.download || url.searchParams.get('download') === '1';
+      return handleEdgeMediaStream({
+        sql: d1,
+        primaryB2: b2,
+        masterKey: env.STORAGE_MASTER_KEY as string | undefined,
+        file,
+        rangeHeader: request.headers.get('range'),
+        forceDownload: forceDl,
+        isHead: method === 'HEAD',
       });
     }
 
@@ -1113,7 +1098,7 @@ export async function onRequest(context: PagesContext): Promise<Response> {
       if (!file) return jsonResponse({ error: 'ফাইলটি পাওয়া যায়নি।' }, 404);
       const body = (await readJsonBody<{ download?: unknown }>(request)) || {};
       const download = Boolean(body.download);
-      const exp = Date.now() + DOWNLOAD_TOKEN_TTL_MS;
+      const exp = Date.now() + (download ? DOWNLOAD_TOKEN_TTL_MS : STREAM_TOKEN_TTL_MS);
       const dlToken = await signDownloadTokenWeb(
         { sub: 'download', fileId: file.id, download, exp },
         signingSecret
@@ -1136,36 +1121,19 @@ export async function onRequest(context: PagesContext): Promise<Response> {
     }
 
     const fileContentMatch = apiPath.match(/^\/vault\/files\/([^/]+)\/content$/);
-    if (fileContentMatch && method === 'GET') {
+    if (fileContentMatch && (method === 'GET' || method === 'HEAD')) {
       const id = sanitizeId(decodeURIComponent(fileContentMatch[1]));
       const file = id ? await getFileRecord(d1, id) : null;
       if (!file) return jsonResponse({ error: 'ফাইলটি পাওয়া যায়নি।' }, 404);
-      const rangeHeader = request.headers.get('range');
-      const isGdrive = file.storagePath.startsWith('gdrive:') && Boolean(file.storageId);
-      const b2Res = isGdrive
-        ? await readGoogleDriveFile(d1, env.STORAGE_MASTER_KEY as string | undefined, file.storageId!, file.storagePath, rangeHeader)
-        : await b2GetObject(b2, file.storagePath, rangeHeader);
-      if (!b2Res.ok && b2Res.status !== 206) {
-        return jsonResponse({ error: isGdrive ? 'Google Drive-এ ফাইলটি পাওয়া যায়নি।' : 'Backblaze B2-তে ফাইলটি পাওয়া যায়নি।' }, 404);
-      }
-      const activeUnsafe = ACTIVE_UNSAFE_EXTENSIONS.includes(file.extension.toLowerCase());
       const download = url.searchParams.get('download') === '1';
-      const respHeaders = new Headers();
-      respHeaders.set('Content-Type', activeUnsafe ? 'text/plain; charset=utf-8' : file.mimeType || 'application/octet-stream');
-      respHeaders.set('X-Content-Type-Options', 'nosniff');
-      respHeaders.set('Accept-Ranges', 'bytes');
-      respHeaders.set(
-        'Content-Disposition',
-        `${activeUnsafe || download ? 'attachment' : 'inline'}; filename*=UTF-8''${encodeURIComponent(file.name)}`
-      );
-      const contentLen = b2Res.headers.get('content-length');
-      const contentRange = b2Res.headers.get('content-range');
-      if (contentLen) respHeaders.set('Content-Length', contentLen);
-      if (contentRange) respHeaders.set('Content-Range', contentRange);
-      respHeaders.set('Cache-Control', 'private, max-age=300');
-      return new Response(b2Res.body, {
-        status: b2Res.status === 206 ? 206 : 200,
-        headers: respHeaders,
+      return handleEdgeMediaStream({
+        sql: d1,
+        primaryB2: b2,
+        masterKey: env.STORAGE_MASTER_KEY as string | undefined,
+        file,
+        rangeHeader: request.headers.get('range'),
+        forceDownload: download,
+        isHead: method === 'HEAD',
       });
     }
 

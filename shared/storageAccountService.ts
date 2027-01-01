@@ -103,7 +103,8 @@ export async function resolveStorageProvider(
   sql: SqlDatabase,
   primaryB2: B2Config | null,
   masterKey: string | undefined,
-  storageId?: string | null
+  storageId?: string | null,
+  options?: { allowPaused?: boolean }
 ): Promise<StorageProvider> {
   const targetId = storageId && storageId.trim() ? storageId.trim() : PRIMARY_STORAGE_ID;
   if (targetId === PRIMARY_STORAGE_ID) {
@@ -126,7 +127,7 @@ export async function resolveStorageProvider(
   if (!account) {
     throw new Error('স্টোরেজ অ্যাকাউন্টটি পাওয়া যায়নি।');
   }
-  if (!account.enabled) {
+  if (!account.enabled && !options?.allowPaused) {
     throw new Error('এই স্টোরেজ অ্যাকাউন্টটি বর্তমানে বিরত (paused) আছে।');
   }
   if (!account.credentialsEnc) {

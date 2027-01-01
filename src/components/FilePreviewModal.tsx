@@ -8,15 +8,21 @@ import {
   Copy,
   Disc3,
   Download,
+  Eye,
+  EyeOff,
   FlipHorizontal2,
   FlipVertical2,
   HardDriveDownload,
   Info,
+  Loader2,
+  Maximize,
   Maximize2,
+  Minimize,
   Pause,
   Play,
   Plus,
   QrCode,
+  RefreshCw,
   RotateCw,
   Search,
   ShieldAlert,
@@ -42,6 +48,7 @@ import {
 } from '../utils/previewHelpers';
 import { FileTypeIcon } from './FileTypeIcon';
 import { AnimatedText } from './AnimatedText';
+import { VideoPlayerStage } from './VideoPlayerStage';
 import { extractDominantColorFromImage, isValidHexColor } from '../utils/thumbnailGenerator';
 
 interface FilePreviewModalProps {
@@ -90,16 +97,25 @@ export const FilePreviewModal: React.FC<FilePreviewModalProps> = ({
 
   // Image Studio state
   const [zoom, setZoom] = useState(1);
+  const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [isPanning, setIsPanning] = useState(false);
+  const [imgLoaded, setImgLoaded] = useState(false);
+  const [imgFailed, setImgFailed] = useState(false);
+  const [imgRetryTick, setImgRetryTick] = useState(0);
   const [rotation, setRotation] = useState(0);
   const [flipX, setFlipX] = useState(false);
   const [flipY, setFlipY] = useState(false);
   const [filterId, setFilterId] = useState<ImageFilterId>('original');
   const [exportingFiltered, setExportingFiltered] = useState(false);
   const [slideshowPlaying, setSlideshowPlaying] = useState(false);
+  const [slideshowMs, setSlideshowMs] = useState<3000 | 5000 | 8000>(5000);
   const [slideTick, setSlideTick] = useState(0);
+  const [minimalHud, setMinimalHud] = useState(false);
+  const [modalFullscreen, setModalFullscreen] = useState(false);
 
-  // Audio vinyl state
+  // Audio / Video playback state
   const [audioPlaying, setAudioPlaying] = useState(false);
+  const [videoPlaying, setVideoPlaying] = useState(false);
 
   // Editorial Document Reader state
   const [textContent, setTextContent] = useState<string | null>(null);
@@ -118,7 +134,9 @@ export const FilePreviewModal: React.FC<FilePreviewModalProps> = ({
   const [savingMeta, setSavingMeta] = useState(false);
   const [copiedHash, setCopiedHash] = useState(false);
 
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   const imgRef = useRef<HTMLImageElement | null>(null);
+  const panDragRef = useRef<{ startX: number; startY: number; originX: number; originY: number; pointerId: number } | null>(null);
   const swipeStartRef = useRef<{ x: number; y: number; pointerId: number } | null>(null);
   const [swipeOffsetX, setSwipeOffsetX] = useState(0);
   const [liveDominantColor, setLiveDominantColor] = useState<string | null>(null);
@@ -136,11 +154,17 @@ export const FilePreviewModal: React.FC<FilePreviewModalProps> = ({
     let active = true;
     let createdBlobUrl: string | null = null;
     setZoom(1);
+    setPan({ x: 0, y: 0 });
+    setIsPanning(false);
+    setImgLoaded(false);
+    setImgFailed(false);
+    setImgRetryTick(0);
     setRotation(0);
     setFlipX(false);
     setFlipY(false);
     setFilterId('original');
     setAudioPlaying(false);
+    setVideoPlaying(false);
     setTextContent(null);
     setDocSearch('');
     setShowQr(false);
@@ -192,25 +216,50 @@ export const FilePreviewModal: React.FC<FilePreviewModalProps> = ({
     };
   }, [file?.id, resolveUrl]);
 
+  // Track fullscreen & reset pan when zooming back to <= 1
+  useEffect(() => {
+    const onFs = () => setModalFullscreen(Boolean(document.fullscreenElement));
+    document.addEventListener('fullscreenchange', onFs);
+    return () => document.removeEventListener('fullscreenchange', onFs);
+  }, []);
+
+  useEffect(() => {
+    if (zoom <= 1) setPan({ x: 0, y: 0 });
+  }, [zoom]);
+
+  const toggleModalFullscreen = useCallback(async () => {
+    const el = dialogRef.current;
+    if (!el) return;
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen();
+      else if (el.requestFullscreen) await el.requestFullscreen();
+    } catch {
+      // ignore fullscreen denial
+    }
+  }, []);
+
   // Reset slideshow on close
   useEffect(() => {
-    if (!file) setSlideshowPlaying(false);
+    if (!file) {
+      setSlideshowPlaying(false);
+      setMinimalHud(false);
+    }
   }, [file]);
 
   const currentIdx = file ? files.findIndex((f) => f.id === file.id) : -1;
   const hasPrev = currentIdx > 0;
   const hasNext = currentIdx >= 0 && currentIdx < files.length - 1;
 
-  // Slideshow timer
+  // Slideshow timer (paused automatically while video or audio is playing)
   useEffect(() => {
-    if (!slideshowPlaying || !file || files.length <= 1) return;
+    if (!slideshowPlaying || !file || files.length <= 1 || videoPlaying || audioPlaying) return;
     setSlideTick((t) => t + 1);
     const timer = window.setTimeout(() => {
       const nextIdx = (currentIdx + 1) % files.length;
       onSelectFile(files[nextIdx]);
-    }, 4000);
+    }, slideshowMs);
     return () => window.clearTimeout(timer);
-  }, [slideshowPlaying, currentIdx, file, files, onSelectFile]);
+  }, [slideshowPlaying, slideshowMs, currentIdx, file, files, onSelectFile, videoPlaying, audioPlaying]);
 
   const handleExportTransformedImage = useCallback(async () => {
     if (!file || !imgRef.current) return;
@@ -247,32 +296,49 @@ export const FilePreviewModal: React.FC<FilePreviewModalProps> = ({
     }
   }, [file, filterId, flipX, flipY, rotation]);
 
-  // Keyboard shortcuts inside Preview
+  // Keyboard shortcuts inside Preview (video handles Space/K/J/L/←/→/M/F/P itself)
   useEffect(() => {
     if (!file) return;
+    const isVideoFile = file.category === 'video';
     const onKey = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement | null)?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA') {
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') {
         if (e.key === 'Escape') onClose();
         return;
       }
+      const lower = e.key.toLowerCase();
       if (e.key === 'Escape') onClose();
-      else if (e.key === 'ArrowRight' && currentIdx >= 0 && currentIdx < files.length - 1) {
+      else if (e.shiftKey && e.key === 'ArrowRight' && currentIdx >= 0 && currentIdx < files.length - 1) {
         onSelectFile(files[currentIdx + 1]);
-      } else if (e.key === 'ArrowLeft' && currentIdx > 0) {
+      } else if (e.shiftKey && e.key === 'ArrowLeft' && currentIdx > 0) {
         onSelectFile(files[currentIdx - 1]);
-      } else if (e.key.toLowerCase() === 'r' && file.category === 'image') {
+      } else if (!isVideoFile && e.key === 'ArrowRight' && currentIdx >= 0 && currentIdx < files.length - 1) {
+        onSelectFile(files[currentIdx + 1]);
+      } else if (!isVideoFile && e.key === 'ArrowLeft' && currentIdx > 0) {
+        onSelectFile(files[currentIdx - 1]);
+      } else if (lower === 'r' && file.category === 'image') {
         setRotation((r) => (r + 90) % 360);
-      } else if (e.key.toLowerCase() === 'i') {
+      } else if (lower === 'i') {
         setShowInspector((prev) => !prev);
-      } else if (e.key === ' ' && files.length > 1) {
+      } else if (lower === 'h' && file.category === 'image') {
+        setMinimalHud((prev) => !prev);
+      } else if (!isVideoFile && lower === 'f') {
+        void toggleModalFullscreen();
+      } else if (file.category === 'image' && (e.key === '+' || e.key === '=')) {
+        setZoom((z) => Math.min(4, Number((z + 0.25).toFixed(2))));
+      } else if (file.category === 'image' && e.key === '-') {
+        setZoom((z) => Math.max(0.5, Number((z - 0.25).toFixed(2))));
+      } else if (file.category === 'image' && e.key === '0') {
+        setZoom(1);
+        setPan({ x: 0, y: 0 });
+      } else if (!isVideoFile && e.key === ' ' && files.length > 1) {
         e.preventDefault();
         setSlideshowPlaying((p) => !p);
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [currentIdx, file, files, onClose, onSelectFile]);
+  }, [currentIdx, file, files, onClose, onSelectFile, toggleModalFullscreen]);
 
   const docStats = useMemo(() => (textContent !== null ? computeTextStats(textContent) : null), [textContent]);
   const readableBlocks = useMemo(
@@ -427,6 +493,7 @@ export const FilePreviewModal: React.FC<FilePreviewModalProps> = ({
 
   return (
     <div
+      ref={dialogRef}
       role="dialog"
       aria-modal="true"
       aria-label={`প্রিভিউ: ${file.name}`}
@@ -444,11 +511,12 @@ export const FilePreviewModal: React.FC<FilePreviewModalProps> = ({
       />
 
       {/* Slideshow top progress bar */}
-      {slideshowPlaying && (
+      {slideshowPlaying && !videoPlaying && !audioPlaying && (
         <div className="absolute top-0 left-0 right-0 h-[2px] z-30 bg-white/10">
           <div
-            key={`${file.id}-${slideTick}`}
+            key={`${file.id}-${slideTick}-${slideshowMs}`}
             className="h-full bg-gradient-to-r from-[#8C9EFF] via-[#62D6C5] to-[#EBC77C] mj-slideshow-bar"
+            style={{ animationDuration: `${slideshowMs}ms` }}
           />
         </div>
       )}
@@ -466,7 +534,11 @@ export const FilePreviewModal: React.FC<FilePreviewModalProps> = ({
       )}
 
       {/* Top toolbar */}
-      <div className="relative z-20 flex items-center justify-between gap-3 px-4 md:px-6 h-16 border-b border-white/10 bg-[#080D18]/75 backdrop-blur-md shrink-0">
+      <div
+        className={`relative z-20 flex items-center justify-between gap-3 px-4 md:px-6 h-16 border-b border-white/10 bg-[#080D18]/75 backdrop-blur-md shrink-0 transition-opacity duration-200 ${
+          minimalHud && isImage ? 'opacity-0 pointer-events-none hover:opacity-100 hover:pointer-events-auto' : 'opacity-100'
+        }`}
+      >
         <div className="flex items-center gap-3 min-w-0">
           <FileTypeIcon category={file.category} extension={file.extension} size="sm" />
           <div className="min-w-0">
@@ -496,20 +568,60 @@ export const FilePreviewModal: React.FC<FilePreviewModalProps> = ({
         </div>
 
         <div className="flex items-center gap-1 shrink-0">
-          {files.length > 1 && (
+          {files.length > 1 && !isVideo && (
+            <div className="hidden sm:inline-flex items-center gap-0.5 rounded-lg bg-white/5 p-0.5">
+              <button
+                type="button"
+                onClick={() => setSlideshowPlaying((p) => !p)}
+                aria-label={slideshowPlaying ? 'স্লাইডশো থামান' : 'স্লাইডশো চালান'}
+                title={slideshowPlaying ? 'স্লাইডশো থামান (Space)' : 'স্লাইডশো চালান (Space)'}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs transition cursor-pointer whitespace-nowrap ${
+                  slideshowPlaying
+                    ? 'bg-[#62D6C5]/20 text-[#62D6C5]'
+                    : 'hover:bg-white/10 text-slate-300'
+                }`}
+              >
+                {slideshowPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+                <span className="hidden lg:inline">{slideshowPlaying ? 'চলছে' : 'স্লাইডশো'}</span>
+              </button>
+              {slideshowPlaying && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setSlideshowMs((prev) => (prev === 3000 ? 5000 : prev === 5000 ? 8000 : 3000))
+                  }
+                  title="স্লাইডশোর সময় বদলান"
+                  className="px-1.5 py-1 rounded-md text-[10px] font-mono tabular-nums text-[#62D6C5] hover:bg-white/10 cursor-pointer"
+                >
+                  {formatNumberBn(slideshowMs / 1000)}s
+                </button>
+              )}
+            </div>
+          )}
+
+          {isImage && (
             <button
               type="button"
-              onClick={() => setSlideshowPlaying((p) => !p)}
-              aria-label={slideshowPlaying ? 'স্লাইডশো থামান' : 'স্লাইডশো চালান'}
-              title={slideshowPlaying ? 'স্লাইডশো থামান (Space)' : 'স্লাইডশো চালান (Space)'}
-              className={`hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs transition cursor-pointer whitespace-nowrap ${
-                slideshowPlaying
-                  ? 'bg-[#62D6C5]/20 text-[#62D6C5] border border-[#62D6C5]/40'
-                  : 'hover:bg-white/10 text-slate-300'
+              onClick={() => setMinimalHud((v) => !v)}
+              aria-label={minimalHud ? 'কন্ট্রোল দেখান' : 'পরিষ্কার দৃশ্য'}
+              title="পরিষ্কার দৃশ্য (H)"
+              className={`hidden sm:inline-flex p-2 rounded-lg transition cursor-pointer ${
+                minimalHud ? 'bg-white/18 text-[#EBC77C]' : 'hover:bg-white/10 text-slate-200'
               }`}
             >
-              {slideshowPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
-              <span className="hidden lg:inline">{slideshowPlaying ? 'চলছে' : 'স্লাইডশো'}</span>
+              {minimalHud ? <Eye className="w-4 h-4" /> : <EyeOff className="w-4 h-4" />}
+            </button>
+          )}
+
+          {!isVideo && (
+            <button
+              type="button"
+              onClick={() => void toggleModalFullscreen()}
+              aria-label={modalFullscreen ? 'ফুলস্ক্রিন বন্ধ করুন' : 'ফুলস্ক্রিন'}
+              title="ফুলস্ক্রিন (F)"
+              className="hidden sm:inline-flex p-2 rounded-lg hover:bg-white/10 text-slate-200 cursor-pointer"
+            >
+              {modalFullscreen ? <Minimize className="w-4 h-4" /> : <Maximize className="w-4 h-4" />}
             </button>
           )}
 
@@ -643,129 +755,225 @@ export const FilePreviewModal: React.FC<FilePreviewModalProps> = ({
 
             {!loading && !error && url && (
               <>
-                {/* Image Studio Stage */}
+                {/* Image Studio Stage (wheel zoom, drag-to-pan, double-click zoom, retry) */}
                 {isImage && (
-                  <div className="flex flex-col items-center gap-4 max-w-full max-h-full">
-                    <div className="flex items-center justify-center max-w-full overflow-hidden rounded-[10px] shadow-2xl">
-                      <img
-                        ref={imgRef}
-                        src={url}
-                        alt={file.name}
-                        draggable={false}
-                        referrerPolicy="no-referrer"
-                        onLoad={() => {
-                          if (!liveDominantColor && imgRef.current) {
-                            const extracted = extractDominantColorFromImage(imgRef.current);
-                            if (isValidHexColor(extracted)) setLiveDominantColor(extracted);
-                          }
-                        }}
-                        className="max-h-[62vh] max-w-full object-contain transition-all duration-300 ease-out select-none"
-                        style={{
-                          transform: `scale(${zoom}) rotate(${rotation}deg) scaleX(${flipX ? -1 : 1}) scaleY(${flipY ? -1 : 1})`,
-                          filter: getImageFilterCss(filterId),
-                        }}
-                      />
+                  <div className="flex flex-col items-center gap-4 max-w-full max-h-full w-full">
+                    <div
+                      onWheel={(e) => {
+                        if (Math.abs(e.deltaY) < 2) return;
+                        e.preventDefault();
+                        const step = e.deltaY < 0 ? 0.2 : -0.2;
+                        setZoom((z) => Math.max(0.5, Math.min(4, Number((z + step).toFixed(2)))));
+                      }}
+                      onDoubleClick={() => {
+                        if (zoom > 1.05) {
+                          setZoom(1);
+                          setPan({ x: 0, y: 0 });
+                        } else {
+                          setZoom(2.25);
+                        }
+                      }}
+                      onPointerDown={(e) => {
+                        if (zoom <= 1) return;
+                        e.stopPropagation();
+                        e.currentTarget.setPointerCapture(e.pointerId);
+                        panDragRef.current = {
+                          startX: e.clientX,
+                          startY: e.clientY,
+                          originX: pan.x,
+                          originY: pan.y,
+                          pointerId: e.pointerId,
+                        };
+                        setIsPanning(true);
+                      }}
+                      onPointerMove={(e) => {
+                        const drag = panDragRef.current;
+                        if (!drag || drag.pointerId !== e.pointerId) return;
+                        setPan({
+                          x: drag.originX + (e.clientX - drag.startX),
+                          y: drag.originY + (e.clientY - drag.startY),
+                        });
+                      }}
+                      onPointerUp={(e) => {
+                        if (panDragRef.current?.pointerId === e.pointerId) {
+                          e.currentTarget.releasePointerCapture(e.pointerId);
+                          panDragRef.current = null;
+                          setIsPanning(false);
+                        }
+                      }}
+                      onPointerCancel={() => {
+                        panDragRef.current = null;
+                        setIsPanning(false);
+                      }}
+                      className={`relative flex items-center justify-center max-w-full overflow-hidden rounded-[12px] shadow-2xl ${
+                        zoom > 1 ? (isPanning ? 'cursor-grabbing' : 'cursor-grab') : 'cursor-zoom-in'
+                      }`}
+                    >
+                      {!imgLoaded && !imgFailed && (
+                        <div className="flex items-center justify-center w-[min(76vw,720px)] h-[44vh] rounded-[12px] bg-white/5 border border-white/10">
+                          <Loader2 className="w-7 h-7 text-[#91A8FF] animate-spin" />
+                        </div>
+                      )}
+                      {imgFailed ? (
+                        <div className="flex flex-col items-center justify-center gap-3 w-[min(80vw,460px)] p-8 rounded-xl bg-[#111A2E]/90 border border-white/12 text-center">
+                          <ShieldAlert className="w-8 h-8 text-[#EBC77C]" />
+                          <p className="text-xs text-slate-300">ছবিটি লোড করা যায়নি। সংযোগ পরীক্ষা করে আবার চেষ্টা করুন।</p>
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setImgFailed(false);
+                                setImgLoaded(false);
+                                setImgRetryTick((t) => t + 1);
+                              }}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-white/20 bg-white/10 text-xs cursor-pointer"
+                            >
+                              <RefreshCw className="w-3.5 h-3.5" />
+                              আবার চেষ্টা
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void onDownload(file)}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#91A8FF] text-[#0C1220] text-xs font-semibold cursor-pointer"
+                            >
+                              <Download className="w-3.5 h-3.5" />
+                              নামিয়ে নিন
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <img
+                          key={`${file.id}-${imgRetryTick}`}
+                          ref={imgRef}
+                          src={url}
+                          alt={file.name}
+                          draggable={false}
+                          referrerPolicy="no-referrer"
+                          onLoad={() => {
+                            setImgLoaded(true);
+                            setImgFailed(false);
+                            if (!liveDominantColor && imgRef.current) {
+                              const extracted = extractDominantColorFromImage(imgRef.current);
+                              if (isValidHexColor(extracted)) setLiveDominantColor(extracted);
+                            }
+                          }}
+                          onError={() => {
+                            setImgLoaded(false);
+                            setImgFailed(true);
+                          }}
+                          className={`${minimalHud ? 'max-h-[84vh]' : 'max-h-[64vh]'} max-w-full object-contain select-none ${
+                            isPanning ? '' : 'transition-all duration-300 ease-out'
+                          } ${imgLoaded ? 'opacity-100' : 'opacity-0 absolute'}`}
+                          style={{
+                            transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom}) rotate(${rotation}deg) scaleX(${flipX ? -1 : 1}) scaleY(${flipY ? -1 : 1})`,
+                            filter: getImageFilterCss(filterId),
+                          }}
+                        />
+                      )}
                     </div>
 
                     {/* Floating Image Studio Dock */}
-                    <div className="flex items-center gap-2 flex-wrap justify-center px-3 py-2 rounded-xl border border-white/15 bg-[#0C1220]/82 backdrop-blur-md shadow-xl">
-                      {/* Zoom Controls */}
-                      <div className="flex items-center gap-1 pr-2 border-r border-white/12">
-                        <button
-                          type="button"
-                          onClick={() => setZoom((z) => Math.max(0.5, Number((z - 0.25).toFixed(2))))}
-                          aria-label="ছোট করুন"
-                          className="p-1.5 rounded-md hover:bg-white/12 cursor-pointer"
-                        >
-                          <ZoomOut className="w-3.5 h-3.5" />
-                        </button>
-                        <span className="text-[11px] font-mono tabular-nums w-10 text-center text-slate-300">
-                          {Math.round(zoom * 100)}%
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => setZoom((z) => Math.min(3, Number((z + 0.25).toFixed(2))))}
-                          aria-label="বড় করুন"
-                          className="p-1.5 rounded-md hover:bg-white/12 cursor-pointer"
-                        >
-                          <ZoomIn className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setZoom(1);
-                            setRotation(0);
-                            setFlipX(false);
-                            setFlipY(false);
-                            setFilterId('original');
-                          }}
-                          aria-label="রিসেট করুন"
-                          title="সব রিসেট করুন"
-                          className="p-1.5 rounded-md hover:bg-white/12 cursor-pointer"
-                        >
-                          <Maximize2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-
-                      {/* Rotate & Flip */}
-                      <div className="flex items-center gap-1 pr-2 border-r border-white/12">
-                        <button
-                          type="button"
-                          onClick={() => setRotation((r) => (r + 90) % 360)}
-                          aria-label="৯০ ডিগ্রি ঘোরান"
-                          title="ঘোরান (R)"
-                          className="p-1.5 rounded-md hover:bg-white/12 cursor-pointer"
-                        >
-                          <RotateCw className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setFlipX((v) => !v)}
-                          aria-label="আড়াআড়ি উল্টান"
-                          className={`p-1.5 rounded-md cursor-pointer ${flipX ? 'bg-[#91A8FF]/25 text-[#91A8FF]' : 'hover:bg-white/12'}`}
-                        >
-                          <FlipHorizontal2 className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setFlipY((v) => !v)}
-                          aria-label="উল্লম্বভাবে উল্টান"
-                          className={`p-1.5 rounded-md cursor-pointer ${flipY ? 'bg-[#91A8FF]/25 text-[#91A8FF]' : 'hover:bg-white/12'}`}
-                        >
-                          <FlipVertical2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-
-                      {/* Live Aesthetic Filter Presets */}
-                      <div className="flex items-center gap-1">
-                        {IMAGE_FILTER_PRESETS.map((preset) => (
+                    {!minimalHud && (
+                      <div className="flex items-center gap-2 flex-wrap justify-center px-3 py-2 rounded-xl border border-white/15 bg-[#0C1220]/82 backdrop-blur-md shadow-xl">
+                        {/* Zoom Controls */}
+                        <div className="flex items-center gap-1 pr-2 border-r border-white/12">
                           <button
-                            key={preset.id}
                             type="button"
-                            onClick={() => setFilterId(preset.id)}
-                            className={`px-2.5 py-1 rounded-md text-[11px] transition cursor-pointer whitespace-nowrap ${
-                              filterId === preset.id
-                                ? 'bg-[#91A8FF] text-[#0C1220] font-semibold'
-                                : 'text-slate-300 hover:bg-white/10'
-                            }`}
+                            onClick={() => setZoom((z) => Math.max(0.5, Number((z - 0.25).toFixed(2))))}
+                            aria-label="ছোট করুন"
+                            className="p-1.5 rounded-md hover:bg-white/12 cursor-pointer"
                           >
-                            {preset.labelBn}
+                            <ZoomOut className="w-3.5 h-3.5" />
                           </button>
-                        ))}
-                      </div>
+                          <span className="text-[11px] font-mono tabular-nums w-10 text-center text-slate-300">
+                            {Math.round(zoom * 100)}%
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setZoom((z) => Math.min(4, Number((z + 0.25).toFixed(2))))}
+                            aria-label="বড় করুন"
+                            className="p-1.5 rounded-md hover:bg-white/12 cursor-pointer"
+                          >
+                            <ZoomIn className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setZoom(1);
+                              setPan({ x: 0, y: 0 });
+                              setRotation(0);
+                              setFlipX(false);
+                              setFlipY(false);
+                              setFilterId('original');
+                            }}
+                            aria-label="রিসেট করুন"
+                            title="সব রিসেট করুন (0)"
+                            className="p-1.5 rounded-md hover:bg-white/12 cursor-pointer"
+                          >
+                            <Maximize2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
 
-                      {hasImageEdits && (
-                        <button
-                          type="button"
-                          disabled={exportingFiltered}
-                          onClick={() => void handleExportTransformedImage()}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[#62D6C5] text-[#0C1220] text-[11px] font-semibold cursor-pointer whitespace-nowrap disabled:opacity-60"
-                        >
-                          <Sparkles className="w-3 h-3" />
-                          <span>{exportingFiltered ? 'তৈরি হচ্ছে…' : 'সম্পাদিত PNG'}</span>
-                        </button>
-                      )}
-                    </div>
+                        {/* Rotate & Flip */}
+                        <div className="flex items-center gap-1 pr-2 border-r border-white/12">
+                          <button
+                            type="button"
+                            onClick={() => setRotation((r) => (r + 90) % 360)}
+                            aria-label="৯০ ডিগ্রি ঘোরান"
+                            title="ঘোরান (R)"
+                            className="p-1.5 rounded-md hover:bg-white/12 cursor-pointer"
+                          >
+                            <RotateCw className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setFlipX((v) => !v)}
+                            aria-label="আড়াআড়ি উল্টান"
+                            className={`p-1.5 rounded-md cursor-pointer ${flipX ? 'bg-[#91A8FF]/25 text-[#91A8FF]' : 'hover:bg-white/12'}`}
+                          >
+                            <FlipHorizontal2 className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setFlipY((v) => !v)}
+                            aria-label="উল্লম্বভাবে উল্টান"
+                            className={`p-1.5 rounded-md cursor-pointer ${flipY ? 'bg-[#91A8FF]/25 text-[#91A8FF]' : 'hover:bg-white/12'}`}
+                          >
+                            <FlipVertical2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+
+                        {/* Live Aesthetic Filter Presets */}
+                        <div className="flex items-center gap-1">
+                          {IMAGE_FILTER_PRESETS.map((preset) => (
+                            <button
+                              key={preset.id}
+                              type="button"
+                              onClick={() => setFilterId(preset.id)}
+                              className={`px-2.5 py-1 rounded-md text-[11px] transition cursor-pointer whitespace-nowrap ${
+                                filterId === preset.id
+                                  ? 'bg-[#91A8FF] text-[#0C1220] font-semibold'
+                                  : 'text-slate-300 hover:bg-white/10'
+                              }`}
+                            >
+                              {preset.labelBn}
+                            </button>
+                          ))}
+                        </div>
+
+                        {hasImageEdits && (
+                          <button
+                            type="button"
+                            disabled={exportingFiltered}
+                            onClick={() => void handleExportTransformedImage()}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[#62D6C5] text-[#0C1220] text-[11px] font-semibold cursor-pointer whitespace-nowrap disabled:opacity-60"
+                          >
+                            <Sparkles className="w-3 h-3" />
+                            <span>{exportingFiltered ? 'তৈরি হচ্ছে…' : 'সম্পাদিত PNG'}</span>
+                          </button>
+                        )}
+                      </div>
+                    )}
                   </div>
                 )}
 
@@ -778,13 +986,21 @@ export const FilePreviewModal: React.FC<FilePreviewModalProps> = ({
                   />
                 )}
 
-                {/* Video Viewer */}
+                {/* Cinema Video Player */}
                 {isVideo && (
-                  <video
+                  <VideoPlayerStage
+                    file={file}
                     src={url}
-                    controls
-                    playsInline
-                    className="max-h-[72vh] max-w-full rounded-xl border border-white/15 bg-black shadow-2xl"
+                    onDownload={onDownload}
+                    onPlayingChange={setVideoPlaying}
+                    onRefreshUrl={async () => {
+                      const next = await resolveUrl(file);
+                      if (isSafeDownloadUrl(next)) {
+                        setUrl(next);
+                        return next;
+                      }
+                      return null;
+                    }}
                   />
                 )}
 
@@ -1130,12 +1346,13 @@ export const FilePreviewModal: React.FC<FilePreviewModalProps> = ({
             )}
           </div>
 
-          {/* Bottom Filmstrip Rail */}
-          {filmstripSlice.length > 1 && (
-            <div className="border-t border-white/10 bg-[#080D18]/80 backdrop-blur-md px-4 py-2.5 shrink-0">
+          {/* Bottom Filmstrip Rail (real thumbnails when available) */}
+          {filmstripSlice.length > 1 && !(minimalHud && isImage) && (
+            <div className="border-t border-white/10 bg-[#080D18]/80 backdrop-blur-md px-4 py-2 shrink-0">
               <div className="flex items-center justify-center gap-2 overflow-x-auto">
                 {filmstripSlice.map((item) => {
                   const active = item.id === file.id;
+                  const hasThumb = Boolean(item.thumbDataUrl);
                   return (
                     <button
                       key={item.id}
@@ -1143,14 +1360,26 @@ export const FilePreviewModal: React.FC<FilePreviewModalProps> = ({
                       onClick={() => onSelectFile(item)}
                       title={item.name}
                       aria-label={`${item.name} প্রিভিউ খুলুন`}
-                      className={`group shrink-0 flex items-center gap-2 px-2.5 py-1.5 rounded-lg border text-left transition cursor-pointer max-w-[160px] ${
+                      className={`group shrink-0 flex items-center gap-2 rounded-lg border text-left transition cursor-pointer overflow-hidden ${
+                        hasThumb ? 'p-0.5 w-14 h-10 justify-center' : 'px-2.5 py-1.5 max-w-[160px]'
+                      } ${
                         active
-                          ? 'border-[#91A8FF] bg-[#91A8FF]/18 text-white scale-[1.03]'
-                          : 'border-white/10 bg-white/5 text-slate-300 hover:border-white/30'
+                          ? 'border-[#91A8FF] bg-[#91A8FF]/18 text-white scale-[1.05] shadow-md shadow-[#91A8FF]/20'
+                          : 'border-white/10 bg-white/5 text-slate-300 hover:border-white/35 opacity-80 hover:opacity-100'
                       }`}
                     >
-                      <FileTypeIcon category={item.category} extension={item.extension} size="sm" />
-                      <span className="text-[11px] truncate">{item.name}</span>
+                      {hasThumb ? (
+                        <img
+                          src={item.thumbDataUrl!}
+                          alt={item.name}
+                          className="w-full h-full object-cover rounded-[5px]"
+                        />
+                      ) : (
+                        <>
+                          <FileTypeIcon category={item.category} extension={item.extension} size="sm" />
+                          <span className="text-[11px] truncate">{item.name}</span>
+                        </>
+                      )}
                     </button>
                   );
                 })}

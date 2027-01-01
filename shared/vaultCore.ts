@@ -10,6 +10,7 @@ export const MAX_UPLOAD_BYTES_EDGE = 90 * 1024 * 1024; // 90 MB single-request C
 export const MIN_PIN_LENGTH = 4;
 export const MAX_PIN_LENGTH = 64;
 export const DOWNLOAD_TOKEN_TTL_MS = 15 * 60 * 1000; // 15 minutes
+export const STREAM_TOKEN_TTL_MS = 2 * 60 * 60 * 1000; // 2 hours for inline photo/video/audio playback
 export const SESSION_TTL_MS = 1000 * 60 * 60 * 12; // 12 hours
 export const MAX_PIN_FAILS = 5;
 export const PIN_LOCK_DURATION_MS = 15 * 60 * 1000;

@@ -35,6 +35,7 @@ import {
   B2_FILES_PREFIX,
   DEFAULT_QUOTA_BYTES,
   DOWNLOAD_TOKEN_TTL_MS,
+  STREAM_TOKEN_TTL_MS,
   MAX_PIN_FAILS,
   MAX_UPLOAD_BYTES_NODE,
   PIN_LOCK_DURATION_MS,
@@ -68,6 +69,12 @@ import {
   type TokenPayload,
   type VaultDb,
 } from './shared/vaultCore';
+import {
+  buildMediaResponseHeaders,
+  openMediaUpstream,
+  resolveStreamMimeType,
+  sanitizeRangeHeader,
+} from './shared/mediaStream';
 import {
   appendActivityRow,
   bulkMoveFileRecords,
@@ -1196,81 +1203,127 @@ app.post('/api/vault/files/text', requirePinSession, async (req: AuthedRequest, 
   }
 });
 
+function applyWebHeadersToExpress(res: Response, headers: Headers): void {
+  headers.forEach((value, key) => {
+    res.setHeader(key, value);
+  });
+}
+
+async function pipeWebStreamWithBackpressure(
+  req: Request,
+  res: Response,
+  body: ReadableStream<Uint8Array> | null
+): Promise<void> {
+  if (!body) {
+    res.end();
+    return;
+  }
+  const reader = body.getReader();
+  let aborted = false;
+  const onClose = () => {
+    aborted = true;
+    void reader.cancel().catch(() => undefined);
+  };
+  req.once('close', onClose);
+  try {
+    while (!aborted && !res.writableEnded) {
+      const { done, value } = await reader.read();
+      if (done || aborted) break;
+      const chunk = Buffer.from(value);
+      if (!res.write(chunk)) {
+        await new Promise<void>((resolve) => {
+          const doneWait = () => {
+            res.off('drain', doneWait);
+            res.off('close', doneWait);
+            resolve();
+          };
+          res.once('drain', doneWait);
+          res.once('close', doneWait);
+        });
+      }
+    }
+  } catch {
+    // Client aborted mid-stream or upstream reset — close cleanly without crashing.
+  } finally {
+    req.off('close', onClose);
+    void reader.cancel().catch(() => undefined);
+    if (!res.writableEnded) res.end();
+  }
+}
+
 async function streamFileWithRange(
   req: Request,
   res: Response,
   file: StoredFileItem,
-  forceDownload: boolean
+  forceDownload: boolean,
+  isHead = false
 ): Promise<void> {
   const activeUnsafe = ACTIVE_UNSAFE_EXTENSIONS.includes(file.extension.toLowerCase());
-  const rangeHeader = typeof req.headers.range === 'string' ? req.headers.range : undefined;
-  res.setHeader('Content-Type', activeUnsafe ? 'text/plain; charset=utf-8' : file.mimeType || 'application/octet-stream');
-  res.setHeader('X-Content-Type-Options', 'nosniff');
-  res.setHeader('Accept-Ranges', 'bytes');
-  res.setHeader(
-    'Content-Disposition',
-    `${activeUnsafe || forceDownload ? 'attachment' : 'inline'}; filename*=UTF-8''${encodeURIComponent(file.name)}`
-  );
+  const rawRange = typeof req.headers.range === 'string' ? req.headers.range : undefined;
+  const safeRange = sanitizeRangeHeader(rawRange);
+  const isRemote =
+    (file.storagePath.startsWith('gdrive:') && Boolean(file.storageId)) ||
+    Boolean(file.storageId && file.storageId !== 'acct_primary_b2') ||
+    Boolean(B2_CONFIG);
 
-  if (file.storagePath.startsWith('gdrive:') && file.storageId) {
-    const driveRes = await readGoogleDriveFile(
-      sqlDb,
-      process.env.STORAGE_MASTER_KEY,
-      file.storageId,
-      file.storagePath,
-      rangeHeader
-    );
-    if (!driveRes.ok && driveRes.status !== 206) {
-      res.status(404).json({ error: 'Google Drive-এ ফাইলটি পাওয়া যায়নি।' });
-      return;
-    }
-    const contentLen = driveRes.headers.get('content-length');
-    const contentRange = driveRes.headers.get('content-range');
-    if (contentLen) res.setHeader('Content-Length', contentLen);
-    if (contentRange) res.setHeader('Content-Range', contentRange);
-    res.status(driveRes.status === 206 ? 206 : 200);
-    if (driveRes.body) {
-      const reader = driveRes.body.getReader();
-      try {
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          res.write(Buffer.from(value));
-        }
-      } finally {
-        res.end();
-      }
-      return;
-    }
-    res.end();
-    return;
-  }
+  if (isRemote) {
+    const effectiveRange = isHead ? safeRange || 'bytes=0-0' : safeRange;
+    const { response: upstream, providerLabel } = await openMediaUpstream({
+      sql: sqlDb,
+      primaryB2: B2_CONFIG,
+      masterKey: process.env.STORAGE_MASTER_KEY,
+      file,
+      rangeHeader: effectiveRange,
+    });
 
-  if (B2_CONFIG) {
-    const b2Res = await b2GetObject(B2_CONFIG, file.storagePath, rangeHeader);
-    if (!b2Res.ok && b2Res.status !== 206) {
-      res.status(404).json({ error: 'Backblaze B2-তে ফাইলটি পাওয়া যায়নি।' });
+    if (upstream.status === 416) {
+      void upstream.body?.cancel().catch(() => undefined);
+      const cr = upstream.headers.get('content-range') || `bytes */${Math.max(0, file.size || 0)}`;
+      res.status(416).setHeader('Content-Range', cr);
+      res.setHeader('Accept-Ranges', 'bytes');
+      res.setHeader('Vary', 'Range');
+      res.end();
       return;
     }
-    const contentLen = b2Res.headers.get('content-length');
-    const contentRange = b2Res.headers.get('content-range');
-    if (contentLen) res.setHeader('Content-Length', contentLen);
-    if (contentRange) res.setHeader('Content-Range', contentRange);
-    res.status(b2Res.status === 206 ? 206 : 200);
-    if (b2Res.body) {
-      const reader = b2Res.body.getReader();
-      try {
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          res.write(Buffer.from(value));
-        }
-      } finally {
-        res.end();
+
+    if (!upstream.ok && upstream.status !== 206) {
+      void upstream.body?.cancel().catch(() => undefined);
+      res.status(upstream.status === 404 ? 404 : 502).json({
+        error:
+          upstream.status === 404
+            ? `${providerLabel}-এ ফাইলটি পাওয়া যায়নি।`
+            : `${providerLabel} থেকে ফাইলটি আনা যায়নি (${upstream.status})।`,
+      });
+      return;
+    }
+
+    const outStatus = isHead ? (safeRange ? 206 : 200) : upstream.status === 206 ? 206 : 200;
+    const outHeaders = buildMediaResponseHeaders({
+      file,
+      upstreamHeaders: upstream.headers,
+      status: outStatus,
+      forceDownload,
+    });
+
+    if (isHead) {
+      const cr = upstream.headers.get('content-range');
+      const totalMatch = cr?.match(/\/(\d+)$/);
+      if (!safeRange && totalMatch) {
+        outHeaders.set('Content-Length', totalMatch[1]);
+        outHeaders.delete('Content-Range');
+      } else if (!safeRange && file.size > 0) {
+        outHeaders.set('Content-Length', String(file.size));
+        outHeaders.delete('Content-Range');
       }
+      void upstream.body?.cancel().catch(() => undefined);
+      applyWebHeadersToExpress(res, outHeaders);
+      res.status(outStatus).end();
       return;
     }
-    res.end();
+
+    applyWebHeadersToExpress(res, outHeaders);
+    res.status(outStatus);
+    await pipeWebStreamWithBackpressure(req, res, upstream.body);
     return;
   }
 
@@ -1281,16 +1334,42 @@ async function streamFileWithRange(
   }
   const stat = fs.statSync(fullPath);
   const total = stat.size;
-  if (rangeHeader) {
-    const match = rangeHeader.match(/^bytes=(\d*)-(\d*)$/);
+  res.setHeader('Content-Type', resolveStreamMimeType(file));
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Accept-Ranges', 'bytes');
+  res.setHeader('Vary', 'Range');
+  res.setHeader(
+    'Cache-Control',
+    activeUnsafe || forceDownload ? 'private, no-store' : 'private, max-age=3600'
+  );
+  res.setHeader(
+    'Content-Disposition',
+    `${activeUnsafe || forceDownload ? 'attachment' : 'inline'}; filename*=UTF-8''${encodeURIComponent(file.name)}`
+  );
+  if (safeRange) {
+    const match = safeRange.match(/^bytes=(\d*)-(\d*)$/);
     if (match) {
-      const start = match[1] ? Number(match[1]) : 0;
-      const end = match[2] ? Math.min(total - 1, Number(match[2])) : total - 1;
+      let start: number;
+      let end: number;
+      if (!match[1] && match[2]) {
+        const suffix = Number(match[2]);
+        start = Math.max(0, total - suffix);
+        end = Math.max(0, total - 1);
+      } else {
+        start = match[1] ? Number(match[1]) : 0;
+        end = match[2] ? Math.min(total - 1, Number(match[2])) : total - 1;
+      }
       if (Number.isFinite(start) && Number.isFinite(end) && start <= end && start < total) {
         res.status(206);
         res.setHeader('Content-Range', `bytes ${start}-${end}/${total}`);
         res.setHeader('Content-Length', String(end - start + 1));
-        fs.createReadStream(fullPath, { start, end }).pipe(res);
+        if (isHead) {
+          res.end();
+          return;
+        }
+        const readStream = fs.createReadStream(fullPath, { start, end });
+        req.once('close', () => readStream.destroy());
+        readStream.pipe(res);
         return;
       }
       res.status(416).setHeader('Content-Range', `bytes */${total}`).end();
@@ -1298,11 +1377,17 @@ async function streamFileWithRange(
     }
   }
   res.setHeader('Content-Length', String(total));
-  fs.createReadStream(fullPath).pipe(res);
+  if (isHead) {
+    res.status(200).end();
+    return;
+  }
+  const readStream = fs.createReadStream(fullPath);
+  req.once('close', () => readStream.destroy());
+  readStream.pipe(res);
 }
 
-// Public signed streaming download (with HTTP Range) & public postcard share view
-app.get('/api/public/download/:token', async (req: Request, res: Response) => {
+// Public signed streaming download (with HTTP Range + HEAD) & public postcard share view
+async function handlePublicDownloadRoute(req: Request, res: Response, isHead: boolean): Promise<void> {
   try {
     const payload = await verifyDownloadTokenWeb(String(req.params.token || ''), SESSION_SECRET);
     if (!payload) {
@@ -1321,10 +1406,21 @@ app.get('/api/public/download/:token', async (req: Request, res: Response) => {
       res.status(404).json({ error: 'ফাইলটি পাওয়া যায়নি।' });
       return;
     }
-    await streamFileWithRange(req, res, file, payload.download || req.query.download === '1');
+    await streamFileWithRange(req, res, file, payload.download || req.query.download === '1', isHead);
   } catch {
-    res.status(502).json({ error: 'ফাইলটি আনা যায়নি।' });
+    if (!res.headersSent) {
+      res.status(502).json({ error: 'ফাইলটি আনা যায়নি।' });
+    } else if (!res.writableEnded) {
+      res.end();
+    }
   }
+}
+
+app.get('/api/public/download/:token', (req: Request, res: Response) => {
+  void handlePublicDownloadRoute(req, res, false);
+});
+app.head('/api/public/download/:token', (req: Request, res: Response) => {
+  void handlePublicDownloadRoute(req, res, true);
 });
 
 app.get('/api/public/share/:token', async (req: Request, res: Response) => {
@@ -1394,9 +1490,10 @@ app.post('/api/vault/files/:id/download-url', requirePinSession, async (req: Aut
       return;
     }
     const body = (req.body || {}) as { download?: unknown };
-    const exp = Date.now() + DOWNLOAD_TOKEN_TTL_MS;
+    const download = Boolean(body.download);
+    const exp = Date.now() + (download ? DOWNLOAD_TOKEN_TTL_MS : STREAM_TOKEN_TTL_MS);
     const dlToken = await signDownloadTokenWeb(
-      { sub: 'download', fileId: file.id, download: Boolean(body.download), exp },
+      { sub: 'download', fileId: file.id, download, exp },
       SESSION_SECRET
     );
     res.json({ url: `/api/public/download/${encodeURIComponent(dlToken)}`, expiresAt: exp });
@@ -1422,8 +1519,8 @@ app.post('/api/vault/files/:id/index-text', requirePinSession, async (req: Authe
   }
 });
 
-// Download / stream real file content with HTTP Range support
-app.get('/api/vault/files/:id/content', requirePinSession, async (req: AuthedRequest, res: Response) => {
+// Download / stream real file content with HTTP Range + HEAD support
+async function handleAuthedContentRoute(req: AuthedRequest, res: Response, isHead: boolean): Promise<void> {
   try {
     const id = sanitizeId(String(req.params.id || ''));
     const file = id ? await getFileRecord(sqlDb, id) : null;
@@ -1431,10 +1528,21 @@ app.get('/api/vault/files/:id/content', requirePinSession, async (req: AuthedReq
       res.status(404).json({ error: 'ফাইলটি পাওয়া যায়নি।' });
       return;
     }
-    await streamFileWithRange(req, res, file, req.query.download === '1');
+    await streamFileWithRange(req, res, file, req.query.download === '1', isHead);
   } catch {
-    res.status(502).json({ error: 'ফাইলটি আনা যায়নি।' });
+    if (!res.headersSent) {
+      res.status(502).json({ error: 'ফাইলটি আনা যায়নি।' });
+    } else if (!res.writableEnded) {
+      res.end();
+    }
   }
+}
+
+app.get('/api/vault/files/:id/content', requirePinSession, (req: AuthedRequest, res: Response) => {
+  void handleAuthedContentRoute(req, res, false);
+});
+app.head('/api/vault/files/:id/content', requirePinSession, (req: AuthedRequest, res: Response) => {
+  void handleAuthedContentRoute(req, res, true);
 });
 
 app.post('/api/vault/files/bulk-move', requirePinSession, async (req: AuthedRequest, res: Response) => {
