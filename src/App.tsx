@@ -1378,7 +1378,7 @@ const MeghjhanpiWorkspace: React.FC = () => {
       if (thumbBackfillAttemptedRef.current.has(f.id)) return false;
       const ext = f.extension.toLowerCase();
       if (ext === 'svg') return false;
-      return f.category === 'image' || f.category === 'video' || ext === 'pdf';
+      return f.size <= 8 * 1024 * 1024 && (f.category === 'image' || ext === 'pdf');
     });
     if (!candidate) return;
 
