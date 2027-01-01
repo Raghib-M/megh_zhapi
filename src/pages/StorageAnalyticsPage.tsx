@@ -278,7 +278,7 @@ export const StorageAnalyticsPage: React.FC<StorageAnalyticsPageProps> = ({
               className="inline-flex items-center gap-1.5 px-3 py-2 rounded-[10px] border border-[var(--mj-border)]/80 bg-[var(--mj-surface)] text-xs text-[var(--mj-text-muted)] hover:text-[var(--mj-secondary)] hover:border-[var(--mj-secondary)]/45 transition cursor-pointer whitespace-nowrap"
             >
               <Database className="w-3.5 h-3.5 shrink-0" />
-              <span className="hidden sm:inline">স্টোরেজ পুল</span>
+              <span className="hidden sm:inline">স্টোরেজ হাব</span>
             </button>
           )}
         </div>

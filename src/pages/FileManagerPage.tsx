@@ -45,6 +45,7 @@ import {
   formatDateTimeBn,
   formatNumberBn,
 } from '../utils/formatBn';
+import type { StorageAccountItem } from '../services/vaultApi';
 import { getFolderBreadcrumbs, isSafeDownloadUrl } from '../utils/fileHelpers';
 import { filterFilesBySmartCriteria, parseSmartQuery, sortFiles } from '../utils/smartSearch';
 import { extractTopTags, matchesSmartLens, type SmartLensId } from '../utils/previewHelpers';
@@ -61,6 +62,7 @@ interface FileManagerPageProps {
   viewMode: ViewMode;
   files: FileItem[];
   folders: Folder[];
+  storageAccounts?: StorageAccountItem[];
   dayMode?: boolean;
   onChangeViewMode: (mode: ViewMode) => void;
   onSelectFolder: (folderId: string) => void;
@@ -119,6 +121,7 @@ export const FileManagerPage: React.FC<FileManagerPageProps> = ({
   viewMode,
   files,
   folders,
+  storageAccounts = [],
   dayMode = false,
   onChangeViewMode,
   onSelectFolder,
@@ -146,11 +149,40 @@ export const FileManagerPage: React.FC<FileManagerPageProps> = ({
 }) => {
   const [searchText, setSearchText] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<FileCategory | 'all'>(initialCategory);
+  const [storageFilter, setStorageFilter] = useState<string>('all');
   const [smartLens, setSmartLens] = useState<SmartLensId>('all');
   const [activeTag, setActiveTag] = useState<string>('');
   const [sortField, setSortField] = useState<SortField>('createdAt');
   const [sortDirection, setSortDirection] = useState<SortDirection>('desc');
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+
+  const storageAccountMap = useMemo(() => {
+    const map = new Map<string, StorageAccountItem>();
+    for (const a of storageAccounts) map.set(a.id, a);
+    return map;
+  }, [storageAccounts]);
+
+  const getStorageBadgeLabel = (file: FileItem): string | null => {
+    const sid = file.storageId || (file.storagePath.startsWith('gdrive:') ? '' : 'acct_primary_b2');
+    const acct = sid ? storageAccountMap.get(sid) : undefined;
+    if (acct) {
+      switch (acct.provider) {
+        case 'google_drive':
+          return 'Drive';
+        case 'cloudflare_r2':
+          return 'R2';
+        case 'mega_s4':
+          return 'MEGA S4';
+        case 'custom_s3':
+          return 'S3';
+        default:
+          return 'B2';
+      }
+    }
+    if (file.storagePath.startsWith('gdrive:')) return 'Drive';
+    if (storageAccounts.length > 0) return 'B2';
+    return null;
+  };
 
   React.useEffect(() => {
     setCategoryFilter(initialCategory);
@@ -244,17 +276,22 @@ export const FileManagerPage: React.FC<FileManagerPageProps> = ({
     const filtered = filterFilesBySmartCriteria(activeFiles, activeFolders, mergedCriteria).filter((f) => {
       if (!matchesSmartLens(f, smartLens, nowMs)) return false;
       if (activeTag && !(f.tags || []).includes(activeTag)) return false;
+      if (storageFilter !== 'all') {
+        const sid = f.storageId || 'acct_primary_b2';
+        if (sid !== storageFilter) return false;
+      }
       return true;
     });
     const sorted = sortFiles(filtered, sortField, sortDirection);
     return mode === 'recent' ? sorted.slice(0, 40) : sorted;
-  }, [activeFiles, activeFolders, activeTag, categoryFilter, currentFolderId, mode, searchText, smartLens, sortDirection, sortField]);
+  }, [activeFiles, activeFolders, activeTag, categoryFilter, currentFolderId, mode, searchText, smartLens, sortDirection, sortField, storageFilter]);
 
-  const hasAnyFilter = Boolean(searchText.trim() || categoryFilter !== 'all' || smartLens !== 'all' || activeTag);
+  const hasAnyFilter = Boolean(searchText.trim() || categoryFilter !== 'all' || storageFilter !== 'all' || smartLens !== 'all' || activeTag);
 
   const resetAllFilters = () => {
     setSearchText('');
     setCategoryFilter('all');
+    setStorageFilter('all');
     setSmartLens('all');
     setActiveTag('');
   };
@@ -648,6 +685,22 @@ export const FileManagerPage: React.FC<FileManagerPageProps> = ({
 
           {mode !== 'folders' && (
             <div className="flex items-center gap-2 flex-wrap">
+              {storageAccounts.length > 0 && (
+                <select
+                  aria-label="স্টোরেজ অ্যাকাউন্ট ফিল্টার"
+                  value={storageFilter}
+                  onChange={(e) => setStorageFilter(e.target.value)}
+                  className="min-h-[40px] rounded-[10px] border border-[var(--mj-border)] bg-[var(--mj-surface)]/85 px-3 py-2 text-xs outline-none focus:border-[var(--mj-primary)] cursor-pointer max-w-[180px]"
+                >
+                  <option value="all">সব স্টোরেজ</option>
+                  {storageAccounts.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.name}
+                    </option>
+                  ))}
+                </select>
+              )}
+
               <select
                 aria-label="সাজানোর ধরন"
                 value={`${sortField}:${sortDirection}`}
@@ -1088,6 +1141,11 @@ export const FileManagerPage: React.FC<FileManagerPageProps> = ({
                             <span className="mx-1.5" aria-hidden="true">·</span>
                             {formatDateBn(file.capturedAt || file.createdAt)}
                           </span>
+                          {getStorageBadgeLabel(file) && (
+                            <span className="font-mono text-[9px] px-1 py-0.5 border border-[var(--mj-border)] rounded text-[var(--mj-text-muted)] shrink-0">
+                              {getStorageBadgeLabel(file)}
+                            </span>
+                          )}
                         </div>
                       </button>
 
@@ -1158,10 +1216,17 @@ export const FileManagerPage: React.FC<FileManagerPageProps> = ({
                           />
                           <div className="p-3.5 space-y-1">
                             <div className="mj-font-display text-base font-semibold leading-snug line-clamp-2">{file.name}</div>
-                            <div className="text-[11px] text-[var(--mj-text-muted)] tabular-nums">
-                              {formatBytesBn(file.size)}
-                              <span className="mx-1.5" aria-hidden="true">·</span>
-                              {formatDateBn(file.capturedAt || file.createdAt)}
+                            <div className="text-[11px] text-[var(--mj-text-muted)] tabular-nums flex items-center gap-1.5 flex-wrap">
+                              <span>
+                                {formatBytesBn(file.size)}
+                                <span className="mx-1.5" aria-hidden="true">·</span>
+                                {formatDateBn(file.capturedAt || file.createdAt)}
+                              </span>
+                              {getStorageBadgeLabel(file) && (
+                                <span className="font-mono text-[9px] px-1 py-0.5 border border-[var(--mj-border)] rounded">
+                                  {getStorageBadgeLabel(file)}
+                                </span>
+                              )}
                             </div>
                           </div>
                         </div>
@@ -1181,9 +1246,16 @@ export const FileManagerPage: React.FC<FileManagerPageProps> = ({
                               </p>
                             )}
                           </div>
-                          <div className="pt-2 border-t border-[var(--mj-border)]/50 flex items-center justify-between text-[11px] text-[var(--mj-text-muted)] tabular-nums">
+                          <div className="pt-2 border-t border-[var(--mj-border)]/50 flex items-center justify-between text-[11px] text-[var(--mj-text-muted)] tabular-nums gap-1.5">
                             <span>{formatBytesBn(file.size)}</span>
-                            <span>{formatDateBn(file.createdAt)}</span>
+                            <span className="inline-flex items-center gap-1.5">
+                              {getStorageBadgeLabel(file) && (
+                                <span className="font-mono text-[9px] px-1 py-0.5 border border-[var(--mj-border)] rounded">
+                                  {getStorageBadgeLabel(file)}
+                                </span>
+                              )}
+                              <span>{formatDateBn(file.createdAt)}</span>
+                            </span>
                           </div>
                         </div>
                       )}
@@ -1341,7 +1413,14 @@ export const FileManagerPage: React.FC<FileManagerPageProps> = ({
                           </button>
                         </td>
                         <td className="px-3 py-2.5 text-xs text-[var(--mj-text-muted)]">
-                          {CATEGORY_LABELS_BN[file.category]}
+                          <span className="inline-flex items-center gap-1.5">
+                            <span>{CATEGORY_LABELS_BN[file.category]}</span>
+                            {getStorageBadgeLabel(file) && (
+                              <span className="font-mono text-[9px] px-1 py-0.5 border border-[var(--mj-border)] rounded">
+                                {getStorageBadgeLabel(file)}
+                              </span>
+                            )}
+                          </span>
                         </td>
                         <td className="px-3 py-2.5 text-right text-xs tabular-nums text-[var(--mj-text-muted)]">
                           {formatBytesBn(file.size)}

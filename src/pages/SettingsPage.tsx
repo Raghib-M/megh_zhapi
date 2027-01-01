@@ -4,6 +4,7 @@ import {
   ChevronDown,
   CloudRain,
   Copy,
+  FileSearch,
   HardDrive,
   Keyboard,
   KeyRound,
@@ -15,10 +16,18 @@ import {
   Type,
   User,
 } from 'lucide-react';
-import type { AutoLockMinutes, BnFontStyle, StorageStats, ThemeMode, UserPreferences } from '../types/cloud';
-import { formatBytesBn, formatPercentBn } from '../utils/formatBn';
-import { isValidPinFormat, toAsciiDigits } from '../utils/phoneHelpers';
+import type { AutoLockMinutes, BnFontStyle, FileItem, StorageStats, ThemeMode, UserPreferences } from '../types/cloud';
+import { formatBytesBn, formatNumberBn, formatPercentBn } from '../utils/formatBn';
+import {
+  isValidPinOrPassphrase,
+  MAX_PIN_LENGTH,
+  MIN_PIN_LENGTH,
+  toAsciiDigits,
+  toBengaliDigits,
+} from '../utils/phoneHelpers';
+import { extractImageOcrText, extractPdfTextSnippet } from '../utils/findHelpers';
 import { PWAInstallButton } from '../components/PWAInstallButton';
+import { GoogleDriveSettingsCard } from '../components/GoogleDriveSettingsCard';
 import {
   MeghjhanpiWordmark,
   WORDMARK_STYLE_OPTIONS,
@@ -45,6 +54,13 @@ interface SettingsPageProps {
   onChangePin: (currentPin: string, newPin: string) => Promise<void>;
   onLockVault: () => Promise<void>;
   onFetchCorsConfig?: () => Promise<{ rules: Array<Record<string, unknown>>; bucket: string | null; configured: boolean }>;
+  files?: FileItem[];
+  onFetchFileBlob?: (fileId: string) => Promise<Blob>;
+  onSaveIndexedText?: (fileId: string, text: string) => Promise<void>;
+  token?: string;
+  onNotify?: (message: string, tone?: 'info' | 'success' | 'warning' | 'error') => void;
+  onError?: (err: unknown, fallback: string) => void;
+  onFileUploaded?: (file: FileItem) => void;
 }
 
 const FONT_GROUPS: Array<{
@@ -112,6 +128,13 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   onChangePin,
   onLockVault,
   onFetchCorsConfig,
+  files = [],
+  onFetchFileBlob,
+  onSaveIndexedText,
+  token,
+  onNotify,
+  onError,
+  onFileUploaded,
 }) => {
   const [nameDraft, setNameDraft] = useState(preferences.ownerDisplayName || '');
   const [savingName, setSavingName] = useState(false);
@@ -122,10 +145,55 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   const [pinBusy, setPinBusy] = useState(false);
   const [pinFeedback, setPinFeedback] = useState<{ tone: 'ok' | 'err'; text: string } | null>(null);
 
+  const [indexingBusy, setIndexingBusy] = useState(false);
+  const [indexingStatus, setIndexingStatus] = useState<string | null>(null);
+
   const [corsOpen, setCorsOpen] = useState(false);
   const [corsJson, setCorsJson] = useState('');
   const [corsCopied, setCorsCopied] = useState(false);
   const [corsLoading, setCorsLoading] = useState(false);
+
+  const indexableFiles = files.filter((f) => {
+    if (f.trashed) return false;
+    const ext = f.extension.toLowerCase();
+    return ext === 'pdf' || (f.category === 'image' && ext !== 'svg');
+  });
+  const unindexedFiles = indexableFiles.filter((f) => !f.indexedText);
+
+  const handleRunBatchIndex = async () => {
+    if (!onFetchFileBlob || !onSaveIndexedText || unindexedFiles.length === 0) return;
+    setIndexingBusy(true);
+    let done = 0;
+    let saved = 0;
+    try {
+      for (const file of unindexedFiles) {
+        done += 1;
+        const ext = file.extension.toLowerCase();
+        setIndexingStatus(
+          `প্রক্রিয়াকরণ চলছে (${formatNumberBn(done)}/${formatNumberBn(unindexedFiles.length)}): ${file.name}`
+        );
+        try {
+          const blob = await onFetchFileBlob(file.id);
+          const extracted =
+            ext === 'pdf'
+              ? await extractPdfTextSnippet(blob, 6)
+              : await extractImageOcrText(blob, 'ben+eng');
+          const clean = extracted.trim();
+          if (clean) {
+            await onSaveIndexedText(file.id, clean);
+            saved += 1;
+          }
+        } catch {
+          // continue indexing remaining files
+        }
+      }
+      setIndexingStatus(
+        `সম্পন্ন হয়েছে — ${formatNumberBn(done)} টি ফাইলের মধ্যে ${formatNumberBn(saved)} টি থেকে লেখা সংরক্ষণ করা হয়েছে।`
+      );
+    } finally {
+      setIndexingBusy(false);
+    }
+  };
 
   const buildFallbackCorsJson = () => {
     const origin = typeof window !== 'undefined' ? window.location.origin : 'https://megh-zhapi.pages.dev';
@@ -195,8 +263,11 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
     const nxt = toAsciiDigits(newPin).trim();
     const cfm = toAsciiDigits(confirmPin).trim();
 
-    if (!isValidPinFormat(cur) || !isValidPinFormat(nxt)) {
-      setPinFeedback({ tone: 'err', text: 'বর্তমান এবং নতুন পিন অবশ্যই ৪ সংখ্যার হতে হবে।' });
+    if (!isValidPinOrPassphrase(cur) || !isValidPinOrPassphrase(nxt)) {
+      setPinFeedback({
+        tone: 'err',
+        text: `বর্তমান এবং নতুন পিন/পাসফ্রেজ ${toBengaliDigits(MIN_PIN_LENGTH)} থেকে ${toBengaliDigits(MAX_PIN_LENGTH)} অক্ষরের মধ্যে হতে হবে।`,
+      });
       return;
     }
     if (nxt !== cfm) {
@@ -259,57 +330,60 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
         </form>
       </section>
 
-      {/* Change Security PIN */}
+      {/* Change Security PIN / Passphrase */}
       <section className="rounded-[24px] border border-[var(--mj-border)] bg-[var(--mj-surface)] p-5 sm:p-6 space-y-4">
         <div className="flex items-center gap-2 text-sm font-semibold">
           <KeyRound className="w-4 h-4 text-[var(--mj-primary)]" />
-          <h2>সিকিউরিটি পিন পরিবর্তন</h2>
+          <h2>সিকিউরিটি পিন / পাসফ্রেজ পরিবর্তন</h2>
         </div>
+        <p className="text-xs text-[var(--mj-text-muted)]">
+          ৪ সংখ্যার পিন অথবা ৪–৬৪ অক্ষরের নিরাপদ পাসফ্রেজ (বাংলা, ইংরেজি বা চিহ্নসহ) ব্যবহার করা যাবে।
+        </p>
         <form onSubmit={(e) => void handleChangePinSubmit(e)} className="space-y-3">
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div className="space-y-1">
               <label htmlFor="pin-current" className="text-xs text-[var(--mj-text-muted)]">
-                বর্তমান পিন
+                বর্তমান পিন / পাসফ্রেজ
               </label>
               <input
                 id="pin-current"
                 type="password"
-                inputMode="numeric"
-                maxLength={4}
+                autoComplete="current-password"
+                maxLength={MAX_PIN_LENGTH}
                 value={currentPin}
-                onChange={(e) => setCurrentPin(toAsciiDigits(e.target.value).replace(/\D/g, '').slice(0, 4))}
+                onChange={(e) => setCurrentPin(e.target.value.slice(0, MAX_PIN_LENGTH))}
                 placeholder="••••"
-                className="w-full rounded-lg border border-[var(--mj-border)] bg-[var(--mj-bg)] px-3 py-2 text-sm font-mono tracking-widest outline-none focus:border-[var(--mj-primary)]"
+                className="w-full rounded-lg border border-[var(--mj-border)] bg-[var(--mj-bg)] px-3 py-2 text-sm outline-none focus:border-[var(--mj-primary)]"
               />
             </div>
             <div className="space-y-1">
               <label htmlFor="pin-new" className="text-xs text-[var(--mj-text-muted)]">
-                নতুন ৪ সংখ্যার পিন
+                নতুন পিন / পাসফ্রেজ
               </label>
               <input
                 id="pin-new"
                 type="password"
-                inputMode="numeric"
-                maxLength={4}
+                autoComplete="new-password"
+                maxLength={MAX_PIN_LENGTH}
                 value={newPin}
-                onChange={(e) => setNewPin(toAsciiDigits(e.target.value).replace(/\D/g, '').slice(0, 4))}
-                placeholder="••••"
-                className="w-full rounded-lg border border-[var(--mj-border)] bg-[var(--mj-bg)] px-3 py-2 text-sm font-mono tracking-widest outline-none focus:border-[var(--mj-primary)]"
+                onChange={(e) => setNewPin(e.target.value.slice(0, MAX_PIN_LENGTH))}
+                placeholder="৪–৬৪ অক্ষর"
+                className="w-full rounded-lg border border-[var(--mj-border)] bg-[var(--mj-bg)] px-3 py-2 text-sm outline-none focus:border-[var(--mj-primary)]"
               />
             </div>
             <div className="space-y-1">
               <label htmlFor="pin-confirm" className="text-xs text-[var(--mj-text-muted)]">
-                নতুন পিন নিশ্চিত করুন
+                নতুন পিন / পাসফ্রেজ নিশ্চিত করুন
               </label>
               <input
                 id="pin-confirm"
                 type="password"
-                inputMode="numeric"
-                maxLength={4}
+                autoComplete="new-password"
+                maxLength={MAX_PIN_LENGTH}
                 value={confirmPin}
-                onChange={(e) => setConfirmPin(toAsciiDigits(e.target.value).replace(/\D/g, '').slice(0, 4))}
-                placeholder="••••"
-                className="w-full rounded-lg border border-[var(--mj-border)] bg-[var(--mj-bg)] px-3 py-2 text-sm font-mono tracking-widest outline-none focus:border-[var(--mj-primary)]"
+                onChange={(e) => setConfirmPin(e.target.value.slice(0, MAX_PIN_LENGTH))}
+                placeholder="আবার লিখুন"
+                className="w-full rounded-lg border border-[var(--mj-border)] bg-[var(--mj-bg)] px-3 py-2 text-sm outline-none focus:border-[var(--mj-primary)]"
               />
             </div>
           </div>
@@ -630,7 +704,43 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           />
         </div>
 
-        {/* Collapsible Backblaze B2 Direct Multipart CORS setup helper */}
+        {/* Real PDF text + Bangla/English image OCR indexing into D1 */}
+        {onFetchFileBlob && onSaveIndexedText && (
+          <div className="pt-3 mt-2 border-t border-[var(--mj-border)]/60 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs font-semibold text-[var(--mj-text)]">
+                <FileSearch className="w-4 h-4 text-[var(--mj-secondary)]" />
+                <span>PDF ও ছবির ভেতরের লেখা ইনডেক্স (বাংলা ও ইংরেজি OCR)</span>
+              </div>
+              <span className="text-[11px] text-[var(--mj-text-muted)] tabular-nums">
+                ইনডেক্স হয়েছে: {formatNumberBn(indexableFiles.length - unindexedFiles.length)} /{' '}
+                {formatNumberBn(indexableFiles.length)}
+              </span>
+            </div>
+            <p className="text-xs text-[var(--mj-text-muted)] leading-relaxed">
+              বিদ্যমান PDF ও ছবির ভেতরের লেখা ব্রাউজারে বের করে D1 ডেটাবেসে সংরক্ষণ করা হয়, যাতে Ctrl+K দিয়ে যেকোনো শব্দ খুঁজে পাওয়া যায়।
+            </p>
+            <div className="flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                disabled={indexingBusy || unindexedFiles.length === 0}
+                onClick={() => void handleRunBatchIndex()}
+                className="min-h-[36px] px-4 rounded-lg border border-[var(--mj-secondary)]/55 bg-[var(--mj-secondary)]/10 text-xs font-medium text-[var(--mj-text)] hover:bg-[var(--mj-secondary)]/20 disabled:opacity-50 cursor-pointer"
+              >
+                {indexingBusy
+                  ? 'ইনডেক্স হচ্ছে…'
+                  : unindexedFiles.length === 0
+                    ? 'সব ফাইল ইনডেক্স করা হয়েছে'
+                    : `বাকি ${formatNumberBn(unindexedFiles.length)} টি ফাইল ইনডেক্স করুন`}
+              </button>
+              {indexingStatus && (
+                <span className="text-xs text-[var(--mj-text-muted)]">{indexingStatus}</span>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Collapsible Backblaze B2 Streaming Multipart explanation (no CORS setup needed) */}
         <div className="pt-3 mt-2 border-t border-[var(--mj-border)]/60">
           <button
             type="button"
@@ -638,19 +748,19 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
             aria-expanded={corsOpen}
             className="w-full flex items-center justify-between gap-2 text-left text-xs font-medium text-[var(--mj-text)] hover:text-[var(--mj-primary)] transition cursor-pointer py-1"
           >
-            <span>সরাসরি Backblaze B2 আপলোড ও CORS সেটআপ</span>
+            <span>বড় ফাইল আপলোড ও Backblaze B2 সংযোগ (CORS ছাড়াই)</span>
             <ChevronDown
               className={`w-4 h-4 text-[var(--mj-text-muted)] transition-transform ${corsOpen ? 'rotate-180' : ''}`}
             />
           </button>
           {corsOpen && (
             <div className="mt-2.5 space-y-2.5">
-              <p className="text-xs text-[var(--mj-text-muted)] leading-relaxed">
-                ৫ এমবি বা তার বড় ফাইলগুলো ব্রাউজার থেকে সরাসরি B2-তে খণ্ড খণ্ড করে ও বিরতির পর আবার চালু করার সুবিধা নিয়ে আপলোড হয়। সিক্রেট B2 কী কখনোই ব্রাউজারে পাঠানো হয় না।
+              <p className="text-xs text-[var(--mj-secondary)] leading-relaxed">
+                ৫ এমবি বা তার বড় ফাইলগুলো এখন ১৬ MiB খণ্ডে আমাদের নিজস্ব Cloudflare Functions দিয়ে স্ট্রিম হয়ে B2-তে যায় (UNSIGNED-PAYLOAD, একসাথে ৩টি পার্ট ও অটো-রিট্রাই)। এর জন্য বাকেটে কোনো CORS সেটআপ করার প্রয়োজন নেই।
               </p>
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[11px] font-mono text-[var(--mj-text-muted)]">
-                  b2-cors.json (ETag expose সহ)
+                  ঐচ্ছিক রেফারেন্স: b2-cors.json
                 </span>
                 <button
                   type="button"
@@ -666,12 +776,22 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                 </button>
               </div>
               <pre className="max-h-56 overflow-auto rounded-[10px] border border-[var(--mj-border)] bg-[var(--mj-bg)] p-3 text-[11px] font-mono leading-relaxed text-[var(--mj-text)]">
-                {corsLoading ? 'CORS নিয়ম প্রস্তুত হচ্ছে…' : corsJson || buildFallbackCorsJson()}
+                {corsLoading ? 'তথ্য লোড হচ্ছে…' : corsJson || buildFallbackCorsJson()}
               </pre>
             </div>
           )}
         </div>
       </section>
+
+      {/* Google Drive OAuth & Connected Accounts */}
+      {token && onNotify && onError && (
+        <GoogleDriveSettingsCard
+          token={token}
+          onNotify={onNotify}
+          onError={onError}
+          onFileUploaded={onFileUploaded}
+        />
+      )}
 
       {/* Lock Vault */}
       <div className="pt-2">

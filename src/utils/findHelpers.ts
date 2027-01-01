@@ -203,3 +203,40 @@ export async function extractPdfTextSnippet(blob: Blob, maxPages = 4): Promise<s
     return '';
   }
 }
+
+/**
+ * Extracts Bangla + English text from an image Blob lazily using tesseract.js.
+ * Only loaded on demand so the main bundle stays under the performance budget.
+ */
+export async function extractImageOcrText(
+  blob: Blob,
+  lang = 'ben+eng',
+  onProgress?: (progress: number) => void
+): Promise<string> {
+  interface OcrWorker {
+    recognize: (input: Blob) => Promise<{ data?: { text?: string } }>;
+    terminate: () => Promise<unknown>;
+  }
+  let worker: OcrWorker | null = null;
+  try {
+    const tesseract = await import('tesseract.js');
+    const created = await tesseract.createWorker(lang, undefined, {
+      logger: (msg: { status?: string; progress?: number }) => {
+        if (msg?.status === 'recognizing text' && typeof msg.progress === 'number') {
+          onProgress?.(Math.round(msg.progress * 100));
+        }
+      },
+    });
+    worker = created as unknown as OcrWorker;
+    const res = await worker.recognize(blob);
+    const raw = typeof res?.data?.text === 'string' ? res.data.text : '';
+    return raw.replace(/\s+/g, ' ').trim().slice(0, 8000);
+  } catch {
+    return '';
+  } finally {
+    if (worker) {
+      await worker.terminate().catch(() => undefined);
+    }
+  }
+}
+

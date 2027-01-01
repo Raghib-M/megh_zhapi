@@ -5,8 +5,11 @@
  */
 
 export const DEFAULT_QUOTA_BYTES = 10 * 1024 * 1024 * 1024; // 10 GB (Backblaze B2 free tier)
-export const MAX_UPLOAD_BYTES_NODE = 100 * 1024 * 1024; // 100 MB on Express
-export const MAX_UPLOAD_BYTES_EDGE = 90 * 1024 * 1024; // 90 MB safe ceiling on Cloudflare free Workers
+export const MAX_UPLOAD_BYTES_NODE = 100 * 1024 * 1024; // 100 MB single-request Express ceiling
+export const MAX_UPLOAD_BYTES_EDGE = 90 * 1024 * 1024; // 90 MB single-request Cloudflare ceiling (multipart has NO 90/500 MB cap)
+export const MIN_PIN_LENGTH = 4;
+export const MAX_PIN_LENGTH = 64;
+export const DOWNLOAD_TOKEN_TTL_MS = 15 * 60 * 1000; // 15 minutes
 export const SESSION_TTL_MS = 1000 * 60 * 60 * 12; // 12 hours
 export const MAX_PIN_FAILS = 5;
 export const PIN_LOCK_DURATION_MS = 15 * 60 * 1000;
@@ -55,9 +58,189 @@ export interface StoredFileItem {
   dominantColor?: string;
   capturedAt?: string;
   offlinePinned?: boolean;
+  indexedText?: string;
+  storageId?: string;
   createdAt: string;
   updatedAt: string;
   trashedAt?: string | null;
+}
+
+export type StorageAccountStatus = 'connected' | 'error' | 'untested' | 'paused';
+export type StorageAccountSource = 'env_primary' | 'user';
+export type StorageAccountProvider =
+  | 'backblaze_b2'
+  | 'cloudflare_r2'
+  | 'mega_s4'
+  | 'custom_s3'
+  | 'google_drive';
+
+export interface StoredStorageAccount {
+  id: string;
+  name: string;
+  provider: StorageAccountProvider;
+  source: StorageAccountSource;
+  endpointHost: string;
+  region: string;
+  bucket: string;
+  pathPrefix: string;
+  quotaBytes: number;
+  enabled: boolean;
+  status: StorageAccountStatus;
+  lastError?: string | null;
+  lastTestedAt?: string | null;
+  usedBytesCache?: number | null;
+  credentialsEnc?: string | null;
+  hasCredentials: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** Public view of a storage account — NEVER contains credentials or encrypted blobs. */
+export interface PublicStorageAccount {
+  id: string;
+  name: string;
+  provider: StorageAccountProvider;
+  source: StorageAccountSource;
+  endpointHost: string;
+  region: string;
+  bucket: string;
+  pathPrefix: string;
+  quotaBytes: number;
+  enabled: boolean;
+  status: StorageAccountStatus;
+  lastError?: string | null;
+  lastTestedAt?: string | null;
+  usedBytesCache?: number | null;
+  hasCredentials: boolean;
+  fileCount: number;
+  usedBytesByFiles: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface StoredUploadSession {
+  id: string;
+  storageId: string;
+  storagePath: string;
+  uploadId: string;
+  fileName: string;
+  mimeType: string;
+  totalSize: number;
+  partSize: number;
+  totalParts: number;
+  partsJson: string;
+  folderId: string;
+  status: 'active' | 'paused' | 'completed' | 'aborted' | 'failed';
+  errorMessage?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface StoredTransferJob {
+  id: string;
+  kind: 'copy' | 'move' | 'backup';
+  fileId: string;
+  sourceStorageId: string;
+  targetStorageId: string;
+  sourcePath: string;
+  targetPath: string;
+  targetUploadId?: string | null;
+  totalSize: number;
+  partSize: number;
+  transferredBytes: number;
+  nextPartNumber: number;
+  partsJson: string;
+  status: 'pending' | 'running' | 'paused' | 'completed' | 'failed' | 'cancelled';
+  errorMessage?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export function toPublicStorageAccount(
+  account: StoredStorageAccount,
+  fileStats: { fileCount?: number; usedBytesByFiles?: number } = {}
+): PublicStorageAccount {
+  return {
+    id: account.id,
+    name: account.name,
+    provider: account.provider,
+    source: account.source,
+    endpointHost: account.endpointHost,
+    region: account.region,
+    bucket: account.bucket,
+    pathPrefix: account.pathPrefix,
+    quotaBytes: account.quotaBytes,
+    enabled: account.enabled,
+    status: account.enabled ? account.status : 'paused',
+    lastError: account.lastError ?? null,
+    lastTestedAt: account.lastTestedAt ?? null,
+    usedBytesCache: account.usedBytesCache ?? null,
+    hasCredentials: account.hasCredentials,
+    fileCount: fileStats.fileCount ?? 0,
+    usedBytesByFiles: fileStats.usedBytesByFiles ?? 0,
+    createdAt: account.createdAt,
+    updatedAt: account.updatedAt,
+  };
+}
+
+export interface StoredFileShare {
+  id: string;
+  token: string;
+  fileId: string;
+  title: string;
+  messageBn: string;
+  accentHex: string;
+  createdAt: string;
+  expiresAt: string;
+  revoked: boolean;
+}
+
+export interface StoredTimeCapsule {
+  id: string;
+  title: string;
+  letter: string;
+  fileIds: string[];
+  unlockDateIso: string; // YYYY-MM-DD
+  createdAt: string;
+  openedAt?: string | null;
+}
+
+export interface PublicTimeCapsuleView {
+  id: string;
+  title: string;
+  letter?: string;
+  fileIds: string[];
+  fileCount: number;
+  unlockDateIso: string;
+  unlocked: boolean;
+  createdAt: string;
+  openedAt?: string | null;
+}
+
+export interface StoredConstellationLine {
+  id: string;
+  name: string;
+  fromId: string;
+  toId: string;
+  fromLabel: string;
+  toLabel: string;
+  createdAt: string;
+}
+
+export interface StoredPdfBookmark {
+  id: string;
+  fileId: string;
+  pageNumber: number;
+  noteBn: string;
+  createdAt: string;
+}
+
+export interface DownloadTokenPayload {
+  sub: 'download';
+  fileId: string;
+  download: boolean;
+  exp: number;
+  shareToken?: string;
 }
 
 export interface StoredQuickNote {
@@ -521,6 +704,86 @@ export async function verifyTokenWeb(
       const device = db.devices.find((d) => d.id === payload.devId);
       if (device?.revoked) return null;
     }
+    return payload;
+  } catch {
+    return null;
+  }
+}
+
+export function isValidPinOrPassphrase(value: string): boolean {
+  if (typeof value !== 'string') return false;
+  const trimmed = value.trim();
+  return trimmed.length >= MIN_PIN_LENGTH && trimmed.length <= MAX_PIN_LENGTH;
+}
+
+export function isCapsuleUnlockDateReached(unlockDateIso: string, nowMs = Date.now()): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(unlockDateIso)) return false;
+  const unlockMs = Date.parse(`${unlockDateIso}T00:00:00.000Z`);
+  if (!Number.isFinite(unlockMs)) return false;
+  return nowMs >= unlockMs;
+}
+
+/**
+ * Strictly redacts a time capsule's letter and attached fileIds before its unlock date.
+ */
+export function redactTimeCapsule(
+  capsule: StoredTimeCapsule,
+  nowMs = Date.now()
+): PublicTimeCapsuleView {
+  const unlocked = isCapsuleUnlockDateReached(capsule.unlockDateIso, nowMs);
+  return {
+    id: capsule.id,
+    title: capsule.title,
+    ...(unlocked ? { letter: capsule.letter } : {}),
+    fileIds: unlocked ? capsule.fileIds : [],
+    fileCount: capsule.fileIds.length,
+    unlockDateIso: capsule.unlockDateIso,
+    unlocked,
+    createdAt: capsule.createdAt,
+    openedAt: capsule.openedAt ?? null,
+  };
+}
+
+export async function signDownloadTokenWeb(
+  payload: DownloadTokenPayload,
+  secret: string
+): Promise<string> {
+  const encoded = toBase64Url(TEXT_ENCODER.encode(JSON.stringify(payload)));
+  const key = await importHmacKey(secret);
+  const sig = await crypto.subtle.sign('HMAC', key, TEXT_ENCODER.encode(encoded) as BufferSource);
+  return `${encoded}.${toBase64Url(new Uint8Array(sig))}`;
+}
+
+export async function verifyDownloadTokenWeb(
+  token: string,
+  secret: string,
+  nowMs = Date.now()
+): Promise<DownloadTokenPayload | null> {
+  const parts = token.split('.');
+  if (parts.length !== 2) return null;
+  const [encoded, sigB64] = parts;
+  if (!encoded || !sigB64) return null;
+  const providedSig = fromBase64Url(sigB64);
+  if (!providedSig) return null;
+  try {
+    const key = await importHmacKey(secret);
+    const expectedSig = new Uint8Array(
+      await crypto.subtle.sign('HMAC', key, TEXT_ENCODER.encode(encoded) as BufferSource)
+    );
+    if (!timingSafeEqualBytes(providedSig, expectedSig)) return null;
+    const payloadBytes = fromBase64Url(encoded);
+    if (!payloadBytes) return null;
+    const payload = JSON.parse(TEXT_DECODER.decode(payloadBytes)) as DownloadTokenPayload;
+    if (
+      !payload ||
+      payload.sub !== 'download' ||
+      typeof payload.fileId !== 'string' ||
+      !sanitizeId(payload.fileId) ||
+      typeof payload.exp !== 'number'
+    ) {
+      return null;
+    }
+    if (nowMs > payload.exp) return null;
     return payload;
   } catch {
     return null;

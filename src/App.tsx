@@ -8,6 +8,7 @@ import {
   ChevronDown,
   Clock,
   CloudRain,
+  Database,
   Droplets,
   Feather,
   Flower2,
@@ -94,8 +95,8 @@ const StorageHubPage = React.lazy(() =>
 const DevicesPage = React.lazy(() => import('./pages/DevicesPage').then((m) => ({ default: m.DevicesPage })));
 const SettingsPage = React.lazy(() => import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })));
 const KanthaPage = React.lazy(() => import('./pages/KanthaPage').then((m) => ({ default: m.KanthaPage })));
-const MidnightJamdaniPrototype = React.lazy(() =>
-  import('./pages/MidnightJamdaniPrototype').then((m) => ({ default: m.MidnightJamdaniPrototype }))
+const PublicShareView = React.lazy(() =>
+  import('./components/PublicShareView').then((m) => ({ default: m.PublicShareView }))
 );
 import { SkyCameraFlight } from './components/SkyCameraFlight';
 import {
@@ -126,9 +127,15 @@ import {
   fetchFileBlob,
   fetchFileBlobUrl,
   fetchPublicConfig,
+  fetchSignedDownloadUrl,
+  fetchStorageAccounts,
   fetchVaultState,
   getLocalDeviceId,
+  importB2MigrationToD1,
+  listPendingMultipartResumeRecords,
+  removeMultipartResumeRecord,
   revokeVaultDevice,
+  saveFileIndexedText,
   saveVaultPreferences,
   UnauthorizedError,
   updateQuickNote,
@@ -136,7 +143,9 @@ import {
   updateVaultFolder,
   uploadVaultFile,
   type MigrationNeededInfo,
+  type StorageAccountItem,
 } from './services/vaultApi';
+import { extractDroppedEntries, type PendingResumeEntry } from './utils/uploadResilience';
 import type {
   ActivityLog,
   AutoLockMinutes,
@@ -197,6 +206,7 @@ const HISAB_SUB_TABS: Array<{
   icon: React.FC<{ className?: string }>;
 }> = [
   { id: 'storage', label: 'জলঘর', icon: BarChart3 },
+  { id: 'storage-pools', label: 'স্টোরেজ হাব', icon: Database },
   { id: 'map', label: 'তারামণ্ডল', icon: Network },
 ];
 
@@ -207,7 +217,7 @@ const FONT_QUICK_OPTIONS: Array<{ id: BnFontStyle; label: string }> = [
 ];
 
 const JHANPI_SECTIONS = new Set<NavSection>(['files', 'folders', 'recent', 'favourites']);
-const HISAB_SECTIONS = new Set<NavSection>(['storage']);
+const HISAB_SECTIONS = new Set<NavSection>(['storage', 'storage-pools']);
 
 function getActivePrimaryNav(section: NavSection): NavSection {
   if (JHANPI_SECTIONS.has(section)) return 'files';
@@ -224,8 +234,7 @@ function getActivePrimaryNav(section: NavSection): NavSection {
   return 'dashboard';
 }
 
-// Storage Pools stays hidden until files are routed to secondary buckets.
-const ENABLE_STORAGE_POOLS_UI = false;
+const ENABLE_STORAGE_POOLS_UI = true;
 
 const MOBILE_TABS: Array<{ id: NavSection; label: string; icon: React.FC<{ className?: string }> }> = [
   { id: 'dashboard', label: 'আকাশ', icon: Home },
@@ -247,7 +256,7 @@ const PAGE_TITLES: Record<NavSection, string> = {
   activity: 'কাজের ইতিহাস',
   trash: 'শিউলিতলা',
   storage: 'জলঘর',
-  'storage-pools': 'স্টোরেজ পুল',
+  'storage-pools': 'স্টোরেজ হাব',
   devices: 'আমার ডিভাইস',
   settings: 'সেটিংস',
 };
@@ -354,10 +363,12 @@ const MeghjhanpiWorkspace: React.FC = () => {
   const [notes, setNotes] = useState<QuickNote[]>([]);
   const [activities, setActivities] = useState<ActivityLog[]>([]);
   const [devices, setDevices] = useState<DeviceSession[]>([]);
+  const [storageAccounts, setStorageAccounts] = useState<StorageAccountItem[]>([]);
   const [preferences, setPreferences] = useState<UserPreferences | null>(null);
   const [dataLoading, setDataLoading] = useState(false);
   const [dataError, setDataError] = useState<string | null>(null);
   const [migrationNeeded, setMigrationNeeded] = useState<MigrationNeededInfo | null>(null);
+  const [migratingB2, setMigratingB2] = useState(false);
   const [storageBackend, setStorageBackend] = useState<'b2' | 'local' | 'unconfigured'>('local');
   const [currentDeviceId] = useState(() => getLocalDeviceId());
 
@@ -371,6 +382,9 @@ const MeghjhanpiWorkspace: React.FC = () => {
 
   const [uploads, setUploads] = useState<UploadTask[]>([]);
   const [uploadMinimized, setUploadMinimized] = useState(false);
+  const [pendingResumes, setPendingResumes] = useState<PendingResumeEntry[]>(() =>
+    listPendingMultipartResumeRecords()
+  );
 
   const [folderModalOpen, setFolderModalOpen] = useState(false);
   const [editingFolder, setEditingFolder] = useState<Folder | null>(null);
@@ -387,7 +401,7 @@ const MeghjhanpiWorkspace: React.FC = () => {
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const folderInputRef = useRef<HTMLInputElement | null>(null);
-  const activeUploadHandles = useRef<Map<string, () => void>>(new Map());
+  const activeUploadHandles = useRef<Map<string, { cancel: () => void; pause: () => void }>>(new Map());
   const lastActivityRef = useRef<number>(Date.now());
   const thumbBackfillAttemptedRef = useRef<Set<string>>(new Set());
   const thumbBackfillBusyRef = useRef(false);
@@ -431,6 +445,9 @@ const MeghjhanpiWorkspace: React.FC = () => {
         setTheme(state.preferences.theme);
         setMigrationNeeded(state.migrationNeeded || null);
         setDataError(null);
+        void fetchStorageAccounts(token)
+          .then((res) => setStorageAccounts(res.accounts))
+          .catch(() => undefined);
       } catch (err) {
         if (showSpinner) {
           setDataError(err instanceof Error ? err.message : 'ভল্টের তথ্য লোড করা যায়নি।');
@@ -718,6 +735,10 @@ const MeghjhanpiWorkspace: React.FC = () => {
     }
   };
 
+  const refreshPendingResumes = useCallback(() => {
+    setPendingResumes(listPendingMultipartResumeRecords());
+  }, []);
+
   // Real authenticated upload pipeline
   const enqueueUploadTask = useCallback(
     (file: File, targetFolderId: string, existingTaskId?: string) => {
@@ -727,18 +748,19 @@ const MeghjhanpiWorkspace: React.FC = () => {
       const existingNames = files
         .filter((f) => !f.trashed && f.folderId === targetFolderId)
         .map((f) => f.name);
-      const resolvedName = resolveDuplicateName(file.name, existingNames);
+      const existingTask = existingTaskId ? uploads.find((t) => t.id === existingTaskId) : undefined;
+      const resolvedName = existingTask?.resolvedName || resolveDuplicateName(file.name, existingNames);
 
       const newTask: UploadTask = {
         id: taskId,
         file,
         targetFolderId,
         resolvedName,
-        progress: 0,
-        bytesTransferred: 0,
+        progress: existingTask?.status === 'paused' ? existingTask.progress : 0,
+        bytesTransferred: existingTask?.status === 'paused' ? existingTask.bytesTransferred : 0,
         totalBytes: file.size,
         status: 'uploading',
-        createdAt: Date.now(),
+        createdAt: existingTask?.createdAt || Date.now(),
       };
 
       setUploadMinimized(false);
@@ -770,11 +792,12 @@ const MeghjhanpiWorkspace: React.FC = () => {
         { useMultipart: storageBackend === 'b2' }
       );
 
-      activeUploadHandles.current.set(taskId, handle.cancel);
+      activeUploadHandles.current.set(taskId, { cancel: handle.cancel, pause: handle.pause });
 
       handle.promise
         .then((savedFile) => {
           activeUploadHandles.current.delete(taskId);
+          refreshPendingResumes();
           setUploads((prev) =>
             prev.map((t) => (t.id === taskId ? { ...t, progress: 100, status: 'completed' } : t))
           );
@@ -814,12 +837,14 @@ const MeghjhanpiWorkspace: React.FC = () => {
         })
         .catch((err) => {
           activeUploadHandles.current.delete(taskId);
+          refreshPendingResumes();
           if (err instanceof UnauthorizedError) {
             forceExpireSession();
             pushToast(err.message, 'warning');
             return;
           }
           const code = (err as { code?: string })?.code;
+          const isPaused = code === 'upload/paused';
           const isCancelled = code === 'upload/canceled';
           const message = err instanceof Error ? err.message : 'আপলোড ব্যর্থ হয়েছে।';
           setUploads((prev) =>
@@ -827,17 +852,26 @@ const MeghjhanpiWorkspace: React.FC = () => {
               t.id === taskId
                 ? {
                     ...t,
-                    status: isCancelled ? 'cancelled' : 'error',
-                    errorMessage: isCancelled ? undefined : message,
-                    errorCode: code,
+                    status: isPaused ? 'paused' : isCancelled ? 'cancelled' : 'error',
+                    errorMessage: isPaused || isCancelled ? undefined : message,
+                    errorCode: isPaused ? undefined : code,
                   }
                 : t
             )
           );
-          if (!isCancelled) pushToast(message, 'error');
+          if (!isCancelled && !isPaused) pushToast(message, 'error');
         });
     },
-    [files, forceExpireSession, pushToast, refreshVault, session?.token, storageBackend]
+    [
+      files,
+      forceExpireSession,
+      pushToast,
+      refreshPendingResumes,
+      refreshVault,
+      session?.token,
+      storageBackend,
+      uploads,
+    ]
   );
 
   const handleUploadFiles = useCallback(
@@ -848,12 +882,10 @@ const MeghjhanpiWorkspace: React.FC = () => {
     [currentFolderId, enqueueUploadTask, section]
   );
 
-  const handleFolderUpload = useCallback(
-    async (fileList: FileList | File[]) => {
+  const uploadWithFolderPaths = useCallback(
+    async (entries: Array<{ file: File; folderSegments: string[] }>) => {
       const token = session?.token;
-      if (!token) return;
-      const arr = Array.from(fileList);
-      if (arr.length === 0) return;
+      if (!token || entries.length === 0) return;
 
       const baseParentId = section === 'files' ? currentFolderId : '';
       const folderIdCache = new Map<string, string>();
@@ -893,19 +925,45 @@ const MeghjhanpiWorkspace: React.FC = () => {
         return parentId;
       };
 
-      pushToast(`${formatNumberBn(arr.length)} টি ফাইল ফোল্ডার কাঠামোসহ আপলোড শুরু হয়েছে।`, 'info');
-      for (const file of arr) {
-        const relPath = (file as File & { webkitRelativePath?: string }).webkitRelativePath || '';
-        const segments = parseRelativeFolderPath(relPath);
+      pushToast(`${formatNumberBn(entries.length)} টি ফাইল ফোল্ডার কাঠামোসহ আপলোড শুরু হয়েছে।`, 'info');
+      for (const entry of entries) {
         try {
-          const destFolderId = segments.length > 0 ? await ensureFolderPath(segments) : baseParentId;
-          enqueueUploadTask(file, destFolderId);
+          const destFolderId =
+            entry.folderSegments.length > 0 ? await ensureFolderPath(entry.folderSegments) : baseParentId;
+          enqueueUploadTask(entry.file, destFolderId);
         } catch (err) {
           handleApiError(err, 'ফোল্ডার তৈরি করা যায়নি।');
         }
       }
     },
     [currentFolderId, enqueueUploadTask, folders, handleApiError, pushToast, section, session?.token]
+  );
+
+  const handleFolderUpload = useCallback(
+    async (fileList: FileList | File[]) => {
+      const arr = Array.from(fileList);
+      if (arr.length === 0) return;
+      const entries = arr.map((file) => {
+        const relPath = (file as File & { webkitRelativePath?: string }).webkitRelativePath || '';
+        return { file, folderSegments: parseRelativeFolderPath(relPath) };
+      });
+      await uploadWithFolderPaths(entries);
+    },
+    [uploadWithFolderPaths]
+  );
+
+  const handleDropDataTransfer = useCallback(
+    async (dataTransfer: DataTransfer | null | undefined) => {
+      if (!dataTransfer) return;
+      const entries = await extractDroppedEntries(dataTransfer);
+      if (entries.length === 0) return;
+      if (entries.some((item) => item.folderSegments.length > 0)) {
+        await uploadWithFolderPaths(entries);
+      } else {
+        handleUploadFiles(entries.map((item) => item.file));
+      }
+    },
+    [handleUploadFiles, uploadWithFolderPaths]
   );
 
   // Global paste-to-upload listener (ignores text inputs)
@@ -998,8 +1056,29 @@ const MeghjhanpiWorkspace: React.FC = () => {
   }, [dataLoading, enqueueUploadTask, pushToast, session?.token]);
 
   const handleCancelUpload = (taskId: string) => {
-    const cancel = activeUploadHandles.current.get(taskId);
-    if (cancel) cancel();
+    const handle = activeUploadHandles.current.get(taskId);
+    if (handle) {
+      handle.cancel();
+      return;
+    }
+    const task = uploads.find((t) => t.id === taskId);
+    if (task && task.status === 'paused') {
+      const resumeKey = `${task.file.name}|${task.file.size}|${task.file.lastModified}|${task.targetFolderId || ''}`;
+      removeMultipartResumeRecord(resumeKey);
+      refreshPendingResumes();
+    }
+    setUploads((prev) => prev.map((t) => (t.id === taskId ? { ...t, status: 'cancelled' } : t)));
+  };
+
+  const handlePauseUpload = (taskId: string) => {
+    const handle = activeUploadHandles.current.get(taskId);
+    if (handle) handle.pause();
+  };
+
+  const handleResumeUpload = (taskId: string) => {
+    const task = uploads.find((t) => t.id === taskId);
+    if (!task) return;
+    enqueueUploadTask(task.file, task.targetFolderId, taskId);
   };
 
   const handleRetryUpload = (taskId: string) => {
@@ -1007,6 +1086,102 @@ const MeghjhanpiWorkspace: React.FC = () => {
     if (!task) return;
     enqueueUploadTask(task.file, task.targetFolderId, taskId);
   };
+
+  const handleResumePendingFile = (entry: PendingResumeEntry, file: File) => {
+    if (file.name !== entry.name || file.size !== entry.size) {
+      pushToast(`সঠিক ফাইলটি বেছে নিন: "${entry.name}" (${formatBytesBn(entry.size)})।`, 'warning');
+      return;
+    }
+    if (file.lastModified !== entry.lastModified) {
+      pushToast('ফাইলটি পরিবর্তিত মনে হচ্ছে—সুরক্ষার জন্য একই মূল ফাইল বেছে নিন।', 'warning');
+      return;
+    }
+    enqueueUploadTask(file, entry.folderId);
+    refreshPendingResumes();
+  };
+
+  const handleDismissPending = (resumeKey: string) => {
+    removeMultipartResumeRecord(resumeKey);
+    refreshPendingResumes();
+  };
+
+  const hasActiveUpload = uploads.some((t) => t.status === 'uploading' || t.status === 'queued');
+  const hasPausedUpload = uploads.some((t) => t.status === 'paused');
+
+  // Keep screen awake during active uploads (mobile & tablet resilience)
+  useEffect(() => {
+    if (!hasActiveUpload || typeof navigator === 'undefined') return;
+    const wakeLockApi = (
+      navigator as Navigator & {
+        wakeLock?: { request: (type: 'screen') => Promise<{ release: () => Promise<void> }> };
+      }
+    ).wakeLock;
+    if (!wakeLockApi) return;
+
+    let sentinel: { release: () => Promise<void> } | null = null;
+    let disposed = false;
+
+    const acquire = async () => {
+      try {
+        if (disposed || document.visibilityState !== 'visible') return;
+        sentinel = await wakeLockApi.request('screen');
+      } catch {
+        // unsupported or denied by battery saver
+      }
+    };
+
+    void acquire();
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') void acquire();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      disposed = true;
+      document.removeEventListener('visibilitychange', onVisibility);
+      if (sentinel) void sentinel.release().catch(() => {});
+    };
+  }, [hasActiveUpload]);
+
+  // Warn before closing or reloading tab during active uploads
+  useEffect(() => {
+    if (!hasActiveUpload) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [hasActiveUpload]);
+
+  // Auto-pause active uploads when connection drops; notify when back online
+  useEffect(() => {
+    const onOffline = () => {
+      if (activeUploadHandles.current.size === 0) return;
+      activeUploadHandles.current.forEach((handle) => handle.pause());
+      pushToast('ইন্টারনেট সংযোগ বিচ্ছিন্ন হয়েছে—আপলোড বিরতিতে রাখা হয়েছে।', 'warning');
+    };
+    const onOnline = () => {
+      if (hasPausedUpload) {
+        pushToast('সংযোগ ফিরেছে। আপলোড কিউ থেকে বিরত থাকা ফাইলগুলো চালু করতে পারেন।', 'info');
+      }
+    };
+    window.addEventListener('offline', onOffline);
+    window.addEventListener('online', onOnline);
+    return () => {
+      window.removeEventListener('offline', onOffline);
+      window.removeEventListener('online', onOnline);
+    };
+  }, [hasPausedUpload, pushToast]);
+
+  const visiblePendingResumes = useMemo(() => {
+    if (pendingResumes.length === 0) return [];
+    const activeKeys = new Set(
+      uploads
+        .filter((t) => t.status === 'uploading' || t.status === 'queued' || t.status === 'paused')
+        .map((t) => `${t.file.name}|${t.file.size}|${t.file.lastModified}|${t.targetFolderId || ''}`)
+    );
+    return pendingResumes.filter((entry) => !activeKeys.has(entry.resumeKey));
+  }, [pendingResumes, uploads]);
 
   const handleNavigate = (next: NavSection, folderId?: string, category?: FileCategory) => {
     const allowFlight = shouldAnimateCameraFlight({
@@ -1177,7 +1352,16 @@ const MeghjhanpiWorkspace: React.FC = () => {
   const resolvePreviewUrl = useCallback(
     async (file: FileItem) => {
       if (!session?.token) throw new UnauthorizedError();
-      return fetchFileBlobUrl(session.token, file.id);
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        return fetchFileBlobUrl(session.token, file.id);
+      }
+      try {
+        const { url } = await fetchSignedDownloadUrl(session.token, file.id, false);
+        return url;
+      } catch (err) {
+        if (err instanceof UnauthorizedError) throw err;
+        return fetchFileBlobUrl(session.token, file.id);
+      }
     },
     [session?.token]
   );
@@ -1345,9 +1529,7 @@ const MeghjhanpiWorkspace: React.FC = () => {
         }
         if (e.target === e.currentTarget || (e.target as HTMLElement)?.closest('[data-global-drop]')) {
           e.preventDefault();
-          if (e.dataTransfer?.files?.length) {
-            handleUploadFiles(e.dataTransfer.files);
-          }
+          void handleDropDataTransfer(e.dataTransfer);
         }
       }}
     >
@@ -1374,9 +1556,7 @@ const MeghjhanpiWorkspace: React.FC = () => {
               e.preventDefault();
               dragDepthRef.current = 0;
               setGlobalDragOver(false);
-              if (e.dataTransfer?.files?.length) {
-                handleUploadFiles(e.dataTransfer.files);
-              }
+              void handleDropDataTransfer(e.dataTransfer);
             }}
             className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-[var(--mj-bg)]/82 backdrop-blur-lg p-6"
           >
@@ -1944,28 +2124,45 @@ const MeghjhanpiWorkspace: React.FC = () => {
                 </div>
               </div>
 
-              <div className="space-y-2">
-                <p className="text-xs font-semibold text-[var(--mj-text)]">
-                  মাইগ্রেশনের ধাপ (মূল B2 ফাইলটি ডিলিট করবেন না):
-                </p>
-                <pre className="overflow-x-auto rounded-[10px] border border-[var(--mj-border)] bg-[var(--mj-bg)] p-4 text-xs leading-relaxed text-[var(--mj-text)] select-all">
-{`# ১. B2 থেকে _meghjhanpi/vault-db.json ডাউনলোড করুন
-b2 file download b2://<YOUR_BUCKET_NAME>/_meghjhanpi/vault-db.json data/vault-db.json
-
-# ২. ব্যাকআপসহ SQL ফাইল তৈরি ও যাচাই করুন
-npx tsx scripts/migrate-vault-to-d1.ts --source data/vault-db.json --emit-sql data/backups/d1-import.sql
-
-# ৩. Cloudflare D1 স্কিমা প্রয়োগ করে রেকর্ড ইম্পোর্ট করুন
-npx wrangler d1 migrations apply meghjhanpi-db --remote
-npx wrangler d1 execute meghjhanpi-db --remote --file=data/backups/d1-import.sql`}
-                </pre>
-              </div>
+              <p className="text-xs text-[var(--mj-secondary)] leading-relaxed">
+                নিচের বোতামে চাপ দিলে <code className="text-[var(--mj-text)]">{migrationNeeded.sourceKey}</code> থেকে শুধু অনুপস্থিত রেকর্ডগুলো Cloudflare D1-এ স্বয়ংক্রিয়ভাবে যোগ হবে। মূল JSON ফাইলটি কখনোই মোছা হবে না।
+              </p>
 
               <div className="flex flex-wrap items-center gap-3 pt-1">
                 <button
                   type="button"
+                  disabled={migratingB2}
+                  onClick={async () => {
+                    setMigratingB2(true);
+                    try {
+                      const res = await importB2MigrationToD1(session.token);
+                      const added =
+                        res.imported.files +
+                        res.imported.folders +
+                        res.imported.notes +
+                        res.imported.storagePools;
+                      pushToast(
+                        added > 0
+                          ? `মাইগ্রেশন সম্পন্ন — ${formatNumberBn(res.imported.files)} ফাইল ও ${formatNumberBn(res.imported.folders)} খোপ D1-এ যুক্ত হয়েছে।`
+                          : 'সব রেকর্ড আগেই D1-এ সংরক্ষিত আছে।',
+                        'success'
+                      );
+                      await refreshVault(session.token, true);
+                    } catch (err) {
+                      handleApiError(err, 'স্বয়ংক্রিয় মাইগ্রেশন সম্পন্ন করা যায়নি।');
+                    } finally {
+                      setMigratingB2(false);
+                    }
+                  }}
+                  className="min-h-[42px] inline-flex items-center justify-center px-5 py-2.5 rounded-[10px] bg-[var(--mj-primary)] text-[var(--mj-primary-fg)] font-semibold text-sm hover:opacity-90 disabled:opacity-60 transition cursor-pointer"
+                >
+                  {migratingB2 ? 'ইম্পোর্ট হচ্ছে…' : 'স্বয়ংক্রিয়ভাবে D1-এ ইম্পোর্ট করুন'}
+                </button>
+                <button
+                  type="button"
+                  disabled={migratingB2}
                   onClick={() => void refreshVault(session.token, true)}
-                  className="min-h-[42px] inline-flex items-center justify-center px-5 py-2.5 rounded-[10px] bg-[var(--mj-primary)] text-[var(--mj-primary-fg)] font-semibold text-sm hover:opacity-90 transition cursor-pointer"
+                  className="min-h-[42px] inline-flex items-center justify-center px-4 py-2.5 rounded-[10px] border border-[var(--mj-border)] text-sm text-[var(--mj-text)] hover:bg-[var(--mj-elevated)] disabled:opacity-60 transition cursor-pointer"
                 >
                   আবার যাচাই করুন
                 </button>
@@ -2101,6 +2298,7 @@ npx wrangler d1 execute meghjhanpi-db --remote --file=data/backups/d1-import.sql
                   viewMode={preferences?.defaultView || 'grid'}
                   files={files}
                   folders={folders}
+                  storageAccounts={storageAccounts}
                   dayMode={theme === 'light'}
                   onChangeViewMode={(mode) => void handleUpdateViewMode(mode)}
                   onSelectFolder={(fid) => {
@@ -2242,6 +2440,7 @@ npx wrangler d1 execute meghjhanpi-db --remote --file=data/backups/d1-import.sql
 
               {section === 'map' && (
                 <ConstellationMapPage
+                  token={session.token}
                   files={files}
                   folders={folders}
                   onOpenFolder={(fid) => handleNavigate('files', fid)}
@@ -2317,6 +2516,7 @@ npx wrangler d1 execute meghjhanpi-db --remote --file=data/backups/d1-import.sql
                   notes={notes}
                   activities={activities}
                   stats={stats}
+                  showStoragePools={ENABLE_STORAGE_POOLS_UI}
                   onPreviewFile={(file) => setPreviewState({ file, list: files.filter((f) => !f.trashed) })}
                   onOpenCategory={(cat) => handleNavigate('files', '', cat)}
                   onNavigate={handleNavigate}
@@ -2363,6 +2563,9 @@ npx wrangler d1 execute meghjhanpi-db --remote --file=data/backups/d1-import.sql
                 <StorageHubPage
                   token={session.token}
                   stats={stats}
+                  files={files}
+                  folders={folders}
+                  onVaultChanged={() => void refreshVault(session.token)}
                   onNotify={pushToast}
                   onError={handleApiError}
                 />
@@ -2440,6 +2643,19 @@ npx wrangler d1 execute meghjhanpi-db --remote --file=data/backups/d1-import.sql
                     pushToast('ভল্ট লক করা হয়েছে।', 'info');
                   }}
                   onFetchCorsConfig={() => fetchB2CorsConfig(session.token)}
+                  files={files}
+                  onFetchFileBlob={(fileId) => fetchFileBlob(session.token, fileId, false)}
+                  token={session.token}
+                  onNotify={pushToast}
+                  onError={handleApiError}
+                  onFileUploaded={(saved) => {
+                    setFiles((prev) => [saved, ...prev]);
+                    void refreshVault(session.token);
+                  }}
+                  onSaveIndexedText={async (fileId, text) => {
+                    const updated = await saveFileIndexedText(session.token, fileId, text);
+                    setFiles((prev) => prev.map((f) => (f.id === fileId ? updated : f)));
+                  }}
                 />
               )}
               </motion.div>
@@ -2523,10 +2739,15 @@ npx wrangler d1 execute meghjhanpi-db --remote --file=data/backups/d1-import.sql
       {/* Overlays & Modals */}
       <UploadQueueDrawer
         tasks={uploads}
+        pendingResumes={visiblePendingResumes}
         minimized={uploadMinimized}
         onToggleMinimize={() => setUploadMinimized((p) => !p)}
+        onPause={handlePauseUpload}
+        onResume={handleResumeUpload}
         onCancel={handleCancelUpload}
         onRetry={handleRetryUpload}
+        onResumePendingFile={handleResumePendingFile}
+        onDismissPending={handleDismissPending}
         onClearFinished={() => setUploads((prev) => prev.filter((t) => t.status !== 'completed'))}
         onClose={() => setUploads([])}
       />
@@ -2592,6 +2813,7 @@ npx wrangler d1 execute meghjhanpi-db --remote --file=data/backups/d1-import.sql
           <RoomsStudioModal
             open={roomsOpen}
             onClose={() => setRoomsOpen(false)}
+            token={session.token}
             files={files}
             onApplyMetadata={async (file, patch) => {
               const updated = await updateVaultFile(session.token, file.id, patch);
@@ -2679,61 +2901,24 @@ npx wrangler d1 execute meghjhanpi-db --remote --file=data/backups/d1-import.sql
 };
 
 export default function App() {
-  const [protoTab, setProtoTab] = useState<'sky' | 'kantha' | 'places' | 'step6' | 'step7' | 'step8' | null>(() => {
+  const shareToken = useMemo(() => {
     if (typeof window === 'undefined') return null;
-    const param = new URLSearchParams(window.location.search).get('prototype');
-    if (param === 'jamdani' || param === 'sky') return 'sky';
-    if (param === 'kantha') return 'kantha';
-    if (param === 'places') return 'places';
-    if (param === 'step6') return 'step6';
-    if (param === 'step7') return 'step7';
-    if (param === 'step8') return 'step8';
-    return null;
-  });
-
-  useEffect(() => {
-    const onOpenProto = (e: Event) => {
-      const detail = (e as CustomEvent<'sky' | 'kantha' | 'places' | 'step6' | 'step7' | 'step8'>).detail;
-      setProtoTab(
-        detail === 'kantha'
-          ? 'kantha'
-          : detail === 'places'
-          ? 'places'
-          : detail === 'step6'
-          ? 'step6'
-          : detail === 'step7'
-          ? 'step7'
-          : detail === 'step8'
-          ? 'step8'
-          : 'sky'
-      );
-    };
-    window.addEventListener('meghjhanpi:open-prototype', onOpenProto);
-    return () => window.removeEventListener('meghjhanpi:open-prototype', onOpenProto);
+    const raw = new URLSearchParams(window.location.search).get('share')?.trim() || '';
+    return /^[a-f0-9]{24,128}$/i.test(raw) ? raw : null;
   }, []);
 
-  if (protoTab) {
+  if (shareToken) {
     return (
       <MotionConfig reducedMotion="user">
         <ErrorBoundary>
           <React.Suspense
             fallback={
               <div className="min-h-screen flex items-center justify-center bg-[#0B1026] text-[#F6F1E7] text-sm">
-                নীল রাত ও নকশি কাঁথা তৈরি হচ্ছে…
+                পোস্টকার্ড খোলা হচ্ছে…
               </div>
             }
           >
-            <MidnightJamdaniPrototype
-              initialTab={protoTab}
-              onExit={() => {
-                setProtoTab(null);
-                if (typeof window !== 'undefined' && window.location.search.includes('prototype=')) {
-                  const url = new URL(window.location.href);
-                  url.searchParams.delete('prototype');
-                  window.history.replaceState({}, '', url.toString());
-                }
-              }}
-            />
+            <PublicShareView shareToken={shareToken} />
           </React.Suspense>
         </ErrorBoundary>
       </MotionConfig>

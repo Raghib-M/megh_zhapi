@@ -163,7 +163,7 @@ export function filterFilesBySmartCriteria(
 
     if (criteria.text) {
       const folderName = folderNameById.get(file.folderId) || '';
-      const indexedContent = textIndex[file.id] || '';
+      const indexedContent = [file.indexedText || '', textIndex[file.id] || ''].filter(Boolean).join(' ');
       const haystack = [
         file.name,
         file.originalName,

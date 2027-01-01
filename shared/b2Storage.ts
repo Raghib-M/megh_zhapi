@@ -117,14 +117,17 @@ async function deriveSigningKey(secretKey: string, dateStamp: string, region: st
   return hmacSha256(kService, 'aws4_request');
 }
 
-async function signedB2Fetch(
+export async function signedB2Fetch(
   cfg: B2Config,
   method: 'GET' | 'PUT' | 'POST' | 'DELETE' | 'HEAD',
   key: string,
   options: {
-    body?: Uint8Array;
+    body?: Uint8Array | ReadableStream<Uint8Array> | null;
     contentType?: string;
+    contentLength?: number;
     query?: Record<string, string>;
+    range?: string;
+    unsignedPayload?: boolean;
   } = {}
 ): Promise<Response> {
   const cleanKey = key.replace(/^\/+/, '');
@@ -133,10 +136,17 @@ async function signedB2Fetch(
   const url = `https://${cfg.host}${encodedPath}${canonicalQuery ? `?${canonicalQuery}` : ''}`;
 
   const { amzDate, dateStamp } = formatAmzDate(new Date());
-  const payloadHash =
-    (method === 'PUT' || method === 'POST') && options.body
-      ? await sha256Hex(options.body)
-      : await sha256Hex('');
+  const isStreamBody =
+    options.body !== undefined &&
+    options.body !== null &&
+    !(options.body instanceof Uint8Array);
+  const useUnsigned = Boolean(options.unsignedPayload || isStreamBody);
+
+  const payloadHash = useUnsigned
+    ? 'UNSIGNED-PAYLOAD'
+    : (method === 'PUT' || method === 'POST') && options.body instanceof Uint8Array
+    ? await sha256Hex(options.body)
+    : await sha256Hex('');
 
   const headerPairs: Array<[string, string]> = [
     ['host', cfg.host],
@@ -178,12 +188,41 @@ async function signedB2Fetch(
   if ((method === 'PUT' || method === 'POST') && options.contentType) {
     headers.set('Content-Type', options.contentType);
   }
+  if ((method === 'PUT' || method === 'POST') && typeof options.contentLength === 'number' && options.contentLength >= 0) {
+    headers.set('Content-Length', String(Math.floor(options.contentLength)));
+  }
+  if (method === 'GET' && options.range && /^bytes=\d*-\d*(,\s*\d*-\d*)*$/.test(options.range.trim())) {
+    headers.set('Range', options.range.trim());
+  }
 
-  return fetch(url, {
+  const init: RequestInit & { duplex?: 'half' } = {
     method,
     headers,
     body: (method === 'PUT' || method === 'POST') && options.body ? (options.body as BodyInit) : undefined,
+  };
+  if (isStreamBody) {
+    init.duplex = 'half';
+  }
+  return fetch(url, init);
+}
+
+export async function b2PutObjectStream(
+  cfg: B2Config,
+  key: string,
+  body: ReadableStream<Uint8Array> | Uint8Array,
+  contentType: string,
+  contentLength?: number
+): Promise<void> {
+  const res = await signedB2Fetch(cfg, 'PUT', key, {
+    body,
+    contentType: contentType || 'application/octet-stream',
+    contentLength,
+    unsignedPayload: true,
   });
+  if (!res.ok) {
+    const detail = (await res.text().catch(() => '')).slice(0, 200);
+    throw new Error(`Backblaze B2 upload failed (${res.status}): ${detail}`);
+  }
 }
 
 function encodeRfc3986(value: string): string {
@@ -215,8 +254,14 @@ export async function b2PutObject(
   }
 }
 
-export async function b2GetObject(cfg: B2Config, key: string): Promise<Response> {
-  return signedB2Fetch(cfg, 'GET', key);
+export async function b2GetObject(
+  cfg: B2Config,
+  key: string,
+  rangeHeader?: string | null
+): Promise<Response> {
+  return signedB2Fetch(cfg, 'GET', key, {
+    ...(rangeHeader ? { range: rangeHeader } : {}),
+  });
 }
 
 export async function b2DeleteObject(cfg: B2Config, key: string): Promise<void> {
@@ -252,8 +297,63 @@ export interface B2MultipartPart {
   size?: number;
 }
 
-export const B2_MULTIPART_PART_SIZE = 5 * 1024 * 1024; // 5 MiB (S3/B2 minimum part size except last)
-export const B2_MULTIPART_THRESHOLD = 5 * 1024 * 1024; // Use direct multipart for files >= 5 MiB
+export const DEFAULT_MULTIPART_PART_SIZE = 16 * 1024 * 1024; // 16 MiB default chunk
+export const MAX_MULTIPART_PART_SIZE = 90 * 1024 * 1024; // 90 MiB ceiling (under Cloudflare 100 MB request body limit)
+export const MAX_S3_PARTS = 10_000; // S3/B2 multipart hard limit
+export const B2_MULTIPART_PART_SIZE = DEFAULT_MULTIPART_PART_SIZE;
+export const B2_MULTIPART_THRESHOLD = 5 * 1024 * 1024; // Use proxy-streamed multipart for files >= 5 MiB
+
+/**
+ * Computes optimal S3/B2 multipart upload plan:
+ * - Starts at 16 MiB parts
+ * - Scales up in 1 MiB steps if file would exceed 10,000 parts
+ * - Never exceeds 90 MiB per part (fits Cloudflare Free 100 MB body limit)
+ * - No artificial 90 MB or 500 MB file-size cap
+ */
+export function computeMultipartPlan(sizeBytes: number): { partSize: number; totalParts: number } {
+  const safeSize = Math.max(1, Math.floor(sizeBytes));
+  let partSize = DEFAULT_MULTIPART_PART_SIZE;
+  const minNeededPartSize = Math.ceil(safeSize / MAX_S3_PARTS);
+  if (minNeededPartSize > partSize) {
+    const mib = 1024 * 1024;
+    partSize = Math.ceil(minNeededPartSize / mib) * mib;
+  }
+  if (partSize > MAX_MULTIPART_PART_SIZE) {
+    throw new Error('ফাইলের আকার ১০,০০০ খণ্ডে সর্বোচ্চ ৯০ এমবি সীমা অতিক্রম করেছে।');
+  }
+  const totalParts = Math.max(1, Math.ceil(safeSize / partSize));
+  return { partSize, totalParts };
+}
+
+/**
+ * Streams a single multipart chunk directly to B2/S3 using UNSIGNED-PAYLOAD.
+ * Never buffers or SHA-256 hashes the chunk in Worker memory.
+ */
+export async function b2UploadPartStream(
+  cfg: B2Config,
+  key: string,
+  uploadId: string,
+  partNumber: number,
+  body: ReadableStream<Uint8Array> | Uint8Array,
+  contentLength?: number
+): Promise<B2MultipartPart> {
+  const safePart = Math.max(1, Math.min(MAX_S3_PARTS, Math.floor(partNumber)));
+  const res = await signedB2Fetch(cfg, 'PUT', key, {
+    query: { partNumber: String(safePart), uploadId },
+    body,
+    contentLength,
+    unsignedPayload: true,
+  });
+  if (!res.ok) {
+    const detail = (await res.text().catch(() => '')).slice(0, 220);
+    throw new Error(`Backblaze B2 part ${safePart} upload failed (${res.status}): ${detail}`);
+  }
+  const etag = (res.headers.get('etag') || res.headers.get('ETag') || '').trim().replace(/^"|"$/g, '');
+  if (!etag) {
+    throw new Error(`Backblaze B2 part ${safePart} response missing ETag.`);
+  }
+  return { partNumber: safePart, etag, size: contentLength };
+}
 
 function extractXmlTag(xml: string, tag: string): string {
   const match = xml.match(new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`, 'i'));
@@ -421,6 +521,82 @@ export async function b2AbortMultipartUpload(
     const detail = (await res.text().catch(() => '')).slice(0, 200);
     throw new Error(`Backblaze B2 abort multipart failed (${res.status}): ${detail}`);
   }
+}
+
+export interface S3ListedObject {
+  key: string;
+  size: number;
+  lastModified?: string;
+  etag?: string;
+}
+
+export interface S3ListResult {
+  objects: S3ListedObject[];
+  isTruncated: boolean;
+  nextContinuationToken?: string;
+}
+
+function unescapeXml(value: string): string {
+  return value
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&amp;/g, '&');
+}
+
+/**
+ * Lists objects via S3 ListObjectsV2 (works on Backblaze B2, Cloudflare R2, MEGA S4, and custom S3).
+ */
+export async function b2ListObjectsV2(
+  cfg: B2Config,
+  options: { prefix?: string; continuationToken?: string; maxKeys?: number } = {}
+): Promise<S3ListResult> {
+  const query: Record<string, string> = {
+    'list-type': '2',
+    'max-keys': String(Math.max(1, Math.min(1000, Math.floor(options.maxKeys || 1000)))),
+  };
+  if (options.prefix) query.prefix = options.prefix.replace(/^\/+/, '');
+  if (options.continuationToken) query['continuation-token'] = options.continuationToken;
+
+  const res = await signedB2Fetch(cfg, 'GET', '', { query });
+  const xml = await res.text().catch(() => '');
+  if (!res.ok) {
+    throw new Error(`S3 list failed (${res.status}): ${xml.slice(0, 220)}`);
+  }
+
+  const objects: S3ListedObject[] = [];
+  const blocks = xml.match(/<Contents>[\s\S]*?<\/Contents>/gi) || [];
+  for (const block of blocks) {
+    const key = unescapeXml(extractXmlTag(block, 'Key'));
+    if (!key) continue;
+    const size = Math.max(0, Number(extractXmlTag(block, 'Size') || 0));
+    const lastModified = extractXmlTag(block, 'LastModified') || undefined;
+    const etag = extractXmlTag(block, 'ETag').replace(/^"|"$/g, '') || undefined;
+    objects.push({ key, size, lastModified, etag });
+  }
+  const truncatedRaw = extractXmlTag(xml, 'IsTruncated').toLowerCase();
+  const isTruncated = truncatedRaw === 'true';
+  const nextContinuationToken = isTruncated
+    ? unescapeXml(extractXmlTag(xml, 'NextContinuationToken')) || undefined
+    : undefined;
+
+  return { objects, isTruncated, nextContinuationToken };
+}
+
+export async function b2HeadObject(
+  cfg: B2Config,
+  key: string
+): Promise<{ exists: boolean; size: number; contentType?: string; etag?: string }> {
+  const res = await signedB2Fetch(cfg, 'HEAD', key);
+  if (res.status === 404) return { exists: false, size: 0 };
+  if (!res.ok) {
+    throw new Error(`S3 HEAD failed (${res.status})`);
+  }
+  const size = Math.max(0, Number(res.headers.get('content-length') || 0));
+  const contentType = res.headers.get('content-type') || undefined;
+  const etag = (res.headers.get('etag') || '').replace(/^"|"$/g, '') || undefined;
+  return { exists: true, size, contentType, etag };
 }
 
 /**

@@ -3,11 +3,11 @@ import express, { type Request, type Response, type NextFunction } from 'express
 import crypto from 'crypto';
 import path from 'path';
 import fs from 'fs';
+import { Readable } from 'stream';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI } from '@google/genai';
 import {
-  B2_MULTIPART_PART_SIZE,
   b2AbortMultipartUpload,
   b2CompleteMultipartUpload,
   b2CreateMultipartUpload,
@@ -17,7 +17,9 @@ import {
   b2PresignPartUpload,
   b2PutObject,
   b2ReadJson,
+  b2UploadPartStream,
   buildB2CorsRules,
+  computeMultipartPlan,
   readB2Config,
   type B2MultipartPart,
 } from './shared/b2Storage';
@@ -32,6 +34,7 @@ import {
   B2_DB_KEY,
   B2_FILES_PREFIX,
   DEFAULT_QUOTA_BYTES,
+  DOWNLOAD_TOKEN_TTL_MS,
   MAX_PIN_FAILS,
   MAX_UPLOAD_BYTES_NODE,
   PIN_LOCK_DURATION_MS,
@@ -42,16 +45,26 @@ import {
   detectUnimportedB2Migration,
   generateId,
   getExt,
+  isCapsuleUnlockDateReached,
   isPbkdf2PinHash,
+  isValidPinOrPassphrase,
   normalizeVaultDb,
+  randomHex,
+  redactTimeCapsule,
   safeFileName,
   sanitizeExternalUrl,
   sanitizeId,
+  signDownloadTokenWeb,
+  verifyDownloadTokenWeb,
   verifyPinWeb,
+  type StoredConstellationLine,
   type StoredFileItem,
+  type StoredFileShare,
   type StoredFolder,
+  type StoredPdfBookmark,
   type StoredQuickNote,
   type StoredStoragePool,
+  type StoredTimeCapsule,
   type TokenPayload,
   type VaultDb,
 } from './shared/vaultCore';
@@ -61,44 +74,110 @@ import {
   bulkTrashFileRecords,
   checkPinLockSql,
   clearActivitiesRows,
+  clearConstellationLines,
   clearPinLockSql,
+  deleteConstellationLine,
   deleteFileRecord,
   deleteFolderRecord,
   deleteNoteRecord,
+  deletePdfBookmark,
   deleteStoragePoolRecord,
+  deleteTimeCapsule,
   ensureSchema,
   exportSqlToVaultJson,
   folderExists,
   getFileRecord,
+  getFileShareByToken,
   getFolderRecord,
   getNoteRecord,
   getPinHash,
-  getVaultEntityCounts,
-  purgeExpiredTrashRecords,
   getPreferencesRecord,
   getStoragePoolRecord,
+  getTimeCapsuleById,
+  getVaultEntityCounts,
+  getVaultMetaValue,
   getVaultState,
+  importVaultJsonAdditive,
   importVaultJsonToSql,
+  insertConstellationLine,
   insertFileRecord,
+  insertFileShare,
   insertFolderRecord,
   insertNoteRecord,
   insertStoragePoolRecord,
+  insertTimeCapsule,
   isDeviceRevoked,
   isNonceRevoked,
   listActiveFolders,
+  listConstellationLines,
+  listFileShares,
+  listPdfBookmarks,
   listStoragePools,
+  listTimeCapsules,
+  listUploadSessions,
+  markTimeCapsuleOpened,
+  purgeExpiredTrashRecords,
   purgeTrashRecords,
   recordPinFailSql,
   revokeDeviceRecord,
+  revokeFileShare,
   revokeNonce,
   savePreferencesRecord,
   setPinHash,
+  updateFileIndexedText,
   updateFileRecord,
   updateFolderRecord,
   updateNoteRecord,
+  getStorageAccountById,
+  getAppSetting,
+  setAppSetting,
+  updateUploadSessionStatusByUploadId,
   upsertDeviceRecord,
+  upsertPdfBookmark,
+  upsertUploadSession,
   verifyMigrationParity,
 } from './shared/vaultRepository';
+import {
+  createEncryptedStorageAccount,
+  isServiceError,
+  listPublicStorageAccounts,
+  removeStorageAccountSafe,
+  testDraftStorageAccount,
+  testSavedStorageAccount,
+  updateEncryptedStorageAccount,
+} from './shared/storageAccountService';
+import {
+  DEFAULT_ROUTING_CONFIG,
+  ROUTING_SETTING_KEY,
+  sanitizeRoutingConfig,
+  selectUploadDestination,
+  type UploadRoutingConfig,
+} from './shared/storageRouting';
+import {
+  cancelTransferJob,
+  createTransferJob,
+  listPublicTransferJobs,
+  pauseTransferJob,
+  stepTransferJob,
+} from './shared/transferJobService';
+import {
+  importOrphanObjects,
+  scanStorageAccount,
+  type ImportOrphanRequestItem,
+} from './shared/storageScanService';
+import {
+  GOOGLE_OAUTH_NONCE_COOKIE,
+  abortGoogleDriveResumableUpload,
+  buildOAuthCallbackHtml,
+  completeGoogleOAuthCallback,
+  getGoogleOAuthSettings,
+  initGoogleDriveResumableUpload,
+  readGoogleDriveFile,
+  saveGoogleOAuthSettings,
+  startGoogleOAuthFlow,
+  testGoogleDriveAccount,
+  uploadGoogleDriveResumableChunk,
+} from './shared/googleDriveService';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -324,6 +403,7 @@ app.post(
         checksum,
         width: widthHdr > 0 && widthHdr < 50000 ? Math.round(widthHdr) : undefined,
         height: heightHdr > 0 && heightHdr < 50000 ? Math.round(heightHdr) : undefined,
+        storageId: 'acct_primary_b2',
         createdAt: now,
         updatedAt: now,
         trashedAt: null,
@@ -344,6 +424,96 @@ app.post(
     }
   }
 );
+
+// Proxy-streamed multipart part upload (registered BEFORE express.json)
+app.post(
+  '/api/vault/files/multipart/upload-part',
+  requirePinSession,
+  express.raw({ type: '*/*', limit: '95mb' }),
+  async (req: AuthedRequest, res: Response) => {
+    if (!B2_CONFIG) {
+      res.status(503).json({ error: 'Backblaze B2 সংযুক্ত নয়।' });
+      return;
+    }
+    const storagePath = String(req.query.storagePath || '');
+    const uploadId = String(req.query.uploadId || '').trim();
+    const partNumber = Math.floor(Number(req.query.partNumber || 0));
+    if (
+      !storagePath.startsWith(B2_FILES_PREFIX) ||
+      storagePath.includes('..') ||
+      storagePath.includes('\\') ||
+      storagePath.length > 512 ||
+      !uploadId ||
+      partNumber < 1 ||
+      partNumber > 10000
+    ) {
+      res.status(400).json({ error: 'মাল্টিপার্ট অনুরোধটি সঠিক নয়।' });
+      return;
+    }
+    const body = req.body as Buffer;
+    if (!Buffer.isBuffer(body) || body.length === 0) {
+      res.status(400).json({ error: 'ফাঁকা খণ্ড আপলোড করা যাবে না।' });
+      return;
+    }
+    try {
+      const uploaded = await b2UploadPartStream(
+        B2_CONFIG,
+        storagePath,
+        uploadId,
+        partNumber,
+        new Uint8Array(body),
+        body.length
+      );
+      res.json({ partNumber: uploaded.partNumber, etag: uploaded.etag });
+    } catch (err) {
+      console.error('Multipart upload-part error:', err instanceof Error ? err.message : String(err));
+      res.status(502).json({ error: 'খণ্ড আপলোড ব্যর্থ হয়েছে।' });
+    }
+  }
+);
+
+// Streamed Google Drive resumable upload chunk (registered BEFORE express.json)
+app.put('/api/google-drive/upload/chunk', requirePinSession, async (req: AuthedRequest, res: Response) => {
+  try {
+    const accountId = sanitizeId(String(req.query.accountId || '')) || '';
+    const fileId = sanitizeId(String(req.query.fileId || '')) || '';
+    const sessionUrl = String(req.query.sessionUrl || '');
+    const name = String(req.query.name || 'file').trim().slice(0, 240);
+    const mimeType = String(req.query.mimeType || 'application/octet-stream');
+    const folderId = String(req.query.folderId || '');
+    const start = Math.max(0, Math.floor(Number(req.query.start || 0)));
+    const totalSize = Math.max(0, Math.floor(Number(req.query.totalSize || 0)));
+    const chunkLength = Math.max(
+      0,
+      Math.floor(Number(req.headers['content-length'] || req.query.chunkLength || 0))
+    );
+    if (!accountId || !sessionUrl) {
+      res.status(400).json({ error: 'অসম্পূর্ণ Google Drive খণ্ড আপলোড অনুরোধ।' });
+      return;
+    }
+    const webStream = Readable.toWeb(req) as unknown as ReadableStream<Uint8Array>;
+    const result = await uploadGoogleDriveResumableChunk(sqlDb, process.env.STORAGE_MASTER_KEY, {
+      accountId,
+      fileId,
+      sessionUrl,
+      name,
+      mimeType,
+      folderId,
+      start,
+      totalSize,
+      chunkLength,
+      body: webStream,
+    });
+    if (isServiceError(result)) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    res.json(result);
+  } catch (err) {
+    console.error('Google Drive chunk upload error:', err instanceof Error ? err.message : String(err));
+    res.status(500).json({ error: 'Google Drive খণ্ড আপলোড ব্যর্থ হয়েছে।' });
+  }
+});
 
 app.use(express.json({ limit: '2mb' }));
 
@@ -380,8 +550,8 @@ app.post('/api/auth/pin-login', rateLimit(15), async (req: Request, res: Respons
       deviceId?: unknown;
     };
 
-    if (typeof pin !== 'string' || !/^\d{4,8}$/.test(pin.trim())) {
-      res.status(400).json({ error: 'অনুগ্রহ করে ৪ সংখ্যার সঠিক সিকিউরিটি পিন লিখুন।' });
+    if (typeof pin !== 'string' || !isValidPinOrPassphrase(pin.trim())) {
+      res.status(400).json({ error: 'অনুগ্রহ করে ৪ থেকে ৬৪ অক্ষরের সঠিক সিকিউরিটি পিন বা পাসফ্রেজ লিখুন।' });
       return;
     }
 
@@ -469,21 +639,21 @@ app.post('/api/auth/change-pin', requirePinSession, rateLimit(10), async (req: A
       res.status(400).json({ error: 'বর্তমান এবং নতুন পিন লিখুন।' });
       return;
     }
-    if (!/^\d{4}$/.test(newPin.trim())) {
-      res.status(400).json({ error: 'নতুন সিকিউরিটি পিন অবশ্যই ৪ সংখ্যার হতে হবে।' });
+    if (!isValidPinOrPassphrase(newPin.trim())) {
+      res.status(400).json({ error: 'নতুন পিন বা পাসফ্রেজ অবশ্যই ৪ থেকে ৬৪ অক্ষরের হতে হবে।' });
       return;
     }
     if (!(await checkConfiguredPin(currentPin.trim()))) {
-      res.status(401).json({ error: 'বর্তমান সিকিউরিটি পিনটি সঠিক নয়।' });
+      res.status(401).json({ error: 'বর্তমান সিকিউরিটি পিন বা পাসফ্রেজ সঠিক নয়।' });
       return;
     }
 
     await setPinHash(sqlDb, hashPin(newPin.trim()));
     await appendActivityRow(sqlDb, {
       action: 'pin_change',
-      targetName: 'সিকিউরিটি পিন',
+      targetName: 'সিকিউরিটি পিন / পাসফ্রেজ',
       targetType: 'security',
-      details: 'নতুন ৪ সংখ্যার পিন সংরক্ষিত হয়েছে',
+      details: 'নতুন সিকিউরিটি পিন/পাসফ্রেজ সংরক্ষিত হয়েছে',
     });
 
     res.json({ ok: true });
@@ -525,7 +695,8 @@ app.get('/api/vault/state', requirePinSession, async (_req: AuthedRequest, res: 
     }
     const state = await getVaultState(sqlDb, DEFAULT_QUOTA);
     let migrationNeeded = null;
-    if (B2_CONFIG && state.folders.length === 0 && state.files.length === 0 && state.notes.length === 0) {
+    const migrationDone = await getVaultMetaValue(sqlDb, 'b2_migration_done').catch(() => null);
+    if (!migrationDone && B2_CONFIG && state.folders.length === 0 && state.files.length === 0 && state.notes.length === 0) {
       const counts = await getVaultEntityCounts(sqlDb).catch(() => ({
         folders: 0,
         files: 0,
@@ -541,6 +712,31 @@ app.get('/api/vault/state', requirePinSession, async (_req: AuthedRequest, res: 
   } catch (err) {
     console.error('Vault state error:', err instanceof Error ? err.message : String(err));
     res.status(500).json({ error: 'তথ্য লোড করা যায়নি।' });
+  }
+});
+
+app.post('/api/vault/migration/import-b2', requirePinSession, async (_req: AuthedRequest, res: Response) => {
+  try {
+    if (!B2_CONFIG) {
+      res.status(400).json({ error: 'Backblaze B2 যুক্ত করা নেই।' });
+      return;
+    }
+    const legacyDb = await b2ReadJson<Partial<VaultDb>>(B2_CONFIG, B2_DB_KEY).catch(() => null);
+    if (!legacyDb) {
+      res.status(404).json({ error: `B2 বাকেটে ${B2_DB_KEY} ফাইলটি পাওয়া যায়নি।` });
+      return;
+    }
+    const summary = await importVaultJsonAdditive(sqlDb, legacyDb, DEFAULT_QUOTA);
+    await appendActivityRow(sqlDb, {
+      action: 'upload',
+      targetName: B2_DB_KEY,
+      targetType: 'security',
+      details: `স্বয়ংক্রিয় SQL ইম্পোর্ট সম্পন্ন (${summary.files} ফাইল, ${summary.folders} খোপ, ${summary.notes} নোট যোগ হয়েছে)`,
+    });
+    res.json({ ok: true, imported: summary, preservedSourceKey: B2_DB_KEY });
+  } catch (err) {
+    console.error('B2 migration import error:', err instanceof Error ? err.message : String(err));
+    res.status(500).json({ error: 'পুরোনো রেকর্ড ইম্পোর্ট করা যায়নি।' });
   }
 });
 
@@ -699,8 +895,6 @@ app.delete('/api/vault/folders/:id', requirePinSession, async (req: AuthedReques
 // Direct-to-B2 Multipart Upload & CORS Helper Routes
 // ============================================================
 
-const MAX_MULTIPART_UPLOAD_BYTES = 500 * 1024 * 1024; // 500 MB
-
 function isValidMultipartStoragePath(storagePath: string): boolean {
   return (
     storagePath.startsWith(B2_FILES_PREFIX) &&
@@ -728,6 +922,15 @@ app.get('/api/vault/storage/cors-config', requirePinSession, (req: AuthedRequest
   });
 });
 
+app.get('/api/vault/files/multipart/sessions', requirePinSession, async (_req: AuthedRequest, res: Response) => {
+  try {
+    const all = await listUploadSessions(sqlDb);
+    res.json({ sessions: all.filter((s) => s.status === 'active' || s.status === 'paused') });
+  } catch {
+    res.status(500).json({ error: 'অসমাপ্ত আপলোড তালিকা আনা যায়নি।' });
+  }
+});
+
 app.post('/api/vault/files/multipart/init', requirePinSession, async (req: AuthedRequest, res: Response) => {
   if (!B2_CONFIG) {
     res.json({ mode: 'direct-fallback' });
@@ -738,30 +941,45 @@ app.post('/api/vault/files/multipart/init', requirePinSession, async (req: Authe
     const rawName = typeof body.name === 'string' ? body.name.trim() : '';
     const size = Number(body.size || 0);
     const mimeType = typeof body.mimeType === 'string' ? body.mimeType.slice(0, 128) : 'application/octet-stream';
+    const folderId = typeof body.folderId === 'string' ? body.folderId.slice(0, 128) : '';
     if (!rawName || !Number.isFinite(size) || size <= 0) {
       res.status(400).json({ error: 'সঠিক ফাইলের নাম ও আকার দিন।' });
       return;
     }
-    if (size > MAX_MULTIPART_UPLOAD_BYTES) {
-      res.status(413).json({ error: 'ফাইলের আকার ৫০০ এমবি সীমা অতিক্রম করেছে।' });
-      return;
-    }
+    const plan = computeMultipartPlan(size);
     const fileId = generateId('fil');
     const safeDiskName = safeFileName(rawName);
     const storagePath = `${B2_FILES_PREFIX}${fileId}/${safeDiskName}`;
     const uploadId = await b2CreateMultipartUpload(B2_CONFIG, storagePath, mimeType);
-    const totalParts = Math.max(1, Math.ceil(size / B2_MULTIPART_PART_SIZE));
+    const now = new Date().toISOString();
+    await upsertUploadSession(sqlDb, {
+      id: fileId,
+      storageId: 'acct_primary_b2',
+      storagePath,
+      uploadId,
+      fileName: rawName.slice(0, 255),
+      mimeType,
+      totalSize: size,
+      partSize: plan.partSize,
+      totalParts: plan.totalParts,
+      partsJson: '[]',
+      folderId,
+      status: 'active',
+      errorMessage: null,
+      createdAt: now,
+      updatedAt: now,
+    }).catch(() => undefined);
     res.json({
-      mode: 'b2-multipart',
+      mode: 'proxy-multipart',
       fileId,
       uploadId,
       storagePath,
-      partSize: B2_MULTIPART_PART_SIZE,
-      totalParts,
+      partSize: plan.partSize,
+      totalParts: plan.totalParts,
     });
   } catch (err) {
     console.error('Multipart init error:', err instanceof Error ? err.message : String(err));
-    res.status(502).json({ error: 'সরাসরি আপলোড শুরু করা যায়নি।' });
+    res.status(502).json({ error: 'আপলোড শুরু করা যায়নি।' });
   }
 });
 
@@ -841,10 +1059,6 @@ app.post('/api/vault/files/multipart/complete', requirePinSession, async (req: A
       res.status(400).json({ error: 'মাল্টিপার্ট সম্পন্ন করার তথ্য অসম্পূর্ণ।' });
       return;
     }
-    if (size > MAX_MULTIPART_UPLOAD_BYTES) {
-      res.status(413).json({ error: 'ফাইলের আকার ৫০০ এমবি সীমা অতিক্রম করেছে।' });
-      return;
-    }
 
     await b2CompleteMultipartUpload(B2_CONFIG, storagePath, uploadId, parts);
 
@@ -870,12 +1084,14 @@ app.post('/api/vault/files/multipart/complete', requirePinSession, async (req: A
       tags: [],
       width: widthVal > 0 && widthVal < 50000 ? Math.round(widthVal) : undefined,
       height: heightVal > 0 && heightVal < 50000 ? Math.round(heightVal) : undefined,
+      storageId: 'acct_primary_b2',
       createdAt: now,
       updatedAt: now,
       trashedAt: null,
     };
 
     await insertFileRecord(sqlDb, item);
+    await updateUploadSessionStatusByUploadId(sqlDb, uploadId, 'completed').catch(() => undefined);
     await appendActivityRow(sqlDb, {
       action: 'upload',
       targetName: item.name,
@@ -905,6 +1121,7 @@ app.post('/api/vault/files/multipart/abort', requirePinSession, async (req: Auth
       return;
     }
     await b2AbortMultipartUpload(B2_CONFIG, storagePath, uploadId);
+    await updateUploadSessionStatusByUploadId(sqlDb, uploadId, 'aborted').catch(() => undefined);
     res.json({ ok: true });
   } catch (err) {
     console.error('Multipart abort error:', err instanceof Error ? err.message : String(err));
@@ -959,6 +1176,7 @@ app.post('/api/vault/files/text', requirePinSession, async (req: AuthedRequest, 
       trashed: false,
       tags: ['নোট'],
       checksum: crypto.createHash('sha256').update(buf).digest('hex'),
+      storageId: 'acct_primary_b2',
       createdAt: now,
       updatedAt: now,
       trashedAt: null,
@@ -978,42 +1196,244 @@ app.post('/api/vault/files/text', requirePinSession, async (req: AuthedRequest, 
   }
 });
 
-// Download / stream real file content (authenticated via Bearer header)
+async function streamFileWithRange(
+  req: Request,
+  res: Response,
+  file: StoredFileItem,
+  forceDownload: boolean
+): Promise<void> {
+  const activeUnsafe = ACTIVE_UNSAFE_EXTENSIONS.includes(file.extension.toLowerCase());
+  const rangeHeader = typeof req.headers.range === 'string' ? req.headers.range : undefined;
+  res.setHeader('Content-Type', activeUnsafe ? 'text/plain; charset=utf-8' : file.mimeType || 'application/octet-stream');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Accept-Ranges', 'bytes');
+  res.setHeader(
+    'Content-Disposition',
+    `${activeUnsafe || forceDownload ? 'attachment' : 'inline'}; filename*=UTF-8''${encodeURIComponent(file.name)}`
+  );
+
+  if (file.storagePath.startsWith('gdrive:') && file.storageId) {
+    const driveRes = await readGoogleDriveFile(
+      sqlDb,
+      process.env.STORAGE_MASTER_KEY,
+      file.storageId,
+      file.storagePath,
+      rangeHeader
+    );
+    if (!driveRes.ok && driveRes.status !== 206) {
+      res.status(404).json({ error: 'Google Drive-এ ফাইলটি পাওয়া যায়নি।' });
+      return;
+    }
+    const contentLen = driveRes.headers.get('content-length');
+    const contentRange = driveRes.headers.get('content-range');
+    if (contentLen) res.setHeader('Content-Length', contentLen);
+    if (contentRange) res.setHeader('Content-Range', contentRange);
+    res.status(driveRes.status === 206 ? 206 : 200);
+    if (driveRes.body) {
+      const reader = driveRes.body.getReader();
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          res.write(Buffer.from(value));
+        }
+      } finally {
+        res.end();
+      }
+      return;
+    }
+    res.end();
+    return;
+  }
+
+  if (B2_CONFIG) {
+    const b2Res = await b2GetObject(B2_CONFIG, file.storagePath, rangeHeader);
+    if (!b2Res.ok && b2Res.status !== 206) {
+      res.status(404).json({ error: 'Backblaze B2-তে ফাইলটি পাওয়া যায়নি।' });
+      return;
+    }
+    const contentLen = b2Res.headers.get('content-length');
+    const contentRange = b2Res.headers.get('content-range');
+    if (contentLen) res.setHeader('Content-Length', contentLen);
+    if (contentRange) res.setHeader('Content-Range', contentRange);
+    res.status(b2Res.status === 206 ? 206 : 200);
+    if (b2Res.body) {
+      const reader = b2Res.body.getReader();
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          res.write(Buffer.from(value));
+        }
+      } finally {
+        res.end();
+      }
+      return;
+    }
+    res.end();
+    return;
+  }
+
+  const fullPath = safeResolveVaultFile(file.storagePath);
+  if (!fullPath || !fs.existsSync(fullPath)) {
+    res.status(404).json({ error: 'সার্ভারে ফাইলটির মূল ডেটা পাওয়া যায়নি।' });
+    return;
+  }
+  const stat = fs.statSync(fullPath);
+  const total = stat.size;
+  if (rangeHeader) {
+    const match = rangeHeader.match(/^bytes=(\d*)-(\d*)$/);
+    if (match) {
+      const start = match[1] ? Number(match[1]) : 0;
+      const end = match[2] ? Math.min(total - 1, Number(match[2])) : total - 1;
+      if (Number.isFinite(start) && Number.isFinite(end) && start <= end && start < total) {
+        res.status(206);
+        res.setHeader('Content-Range', `bytes ${start}-${end}/${total}`);
+        res.setHeader('Content-Length', String(end - start + 1));
+        fs.createReadStream(fullPath, { start, end }).pipe(res);
+        return;
+      }
+      res.status(416).setHeader('Content-Range', `bytes */${total}`).end();
+      return;
+    }
+  }
+  res.setHeader('Content-Length', String(total));
+  fs.createReadStream(fullPath).pipe(res);
+}
+
+// Public signed streaming download (with HTTP Range) & public postcard share view
+app.get('/api/public/download/:token', async (req: Request, res: Response) => {
+  try {
+    const payload = await verifyDownloadTokenWeb(String(req.params.token || ''), SESSION_SECRET);
+    if (!payload) {
+      res.status(403).json({ error: 'ডাউনলোড লিংকের মেয়াদ শেষ হয়েছে বা লিংকটি অবৈধ।' });
+      return;
+    }
+    if (payload.shareToken) {
+      const share = await getFileShareByToken(sqlDb, payload.shareToken);
+      if (!share || share.revoked || Date.now() > Date.parse(share.expiresAt) || share.fileId !== payload.fileId) {
+        res.status(403).json({ error: 'এই শেয়ার লিংকটি বাতিল বা মেয়াদোত্তীর্ণ হয়েছে।' });
+        return;
+      }
+    }
+    const file = await getFileRecord(sqlDb, payload.fileId);
+    if (!file) {
+      res.status(404).json({ error: 'ফাইলটি পাওয়া যায়নি।' });
+      return;
+    }
+    await streamFileWithRange(req, res, file, payload.download || req.query.download === '1');
+  } catch {
+    res.status(502).json({ error: 'ফাইলটি আনা যায়নি।' });
+  }
+});
+
+app.get('/api/public/share/:token', async (req: Request, res: Response) => {
+  try {
+    const shareToken = String(req.params.token || '');
+    if (!/^[a-fA-F0-9]{24,128}$/.test(shareToken)) {
+      res.status(404).json({ error: 'শেয়ার লিংকটি সঠিক নয়।' });
+      return;
+    }
+    const share = await getFileShareByToken(sqlDb, shareToken);
+    if (!share) {
+      res.status(404).json({ error: 'শেয়ার লিংকটি পাওয়া যায়নি।' });
+      return;
+    }
+    if (share.revoked) {
+      res.status(410).json({ error: 'এই শেয়ার লিংকটি বাতিল করা হয়েছে।', revoked: true });
+      return;
+    }
+    if (Date.now() > Date.parse(share.expiresAt)) {
+      res.status(410).json({ error: 'এই শেয়ার লিংকের মেয়াদ শেষ হয়ে গেছে।', expired: true });
+      return;
+    }
+    const file = await getFileRecord(sqlDb, share.fileId);
+    if (!file || file.trashed) {
+      res.status(404).json({ error: 'শেয়ার করা ফাইলটি আর পাওয়া যাচ্ছে না।' });
+      return;
+    }
+    const exp = Math.min(Date.now() + DOWNLOAD_TOKEN_TTL_MS, Date.parse(share.expiresAt));
+    const previewToken = await signDownloadTokenWeb(
+      { sub: 'download', fileId: file.id, download: false, exp, shareToken: share.token },
+      SESSION_SECRET
+    );
+    const downloadToken = await signDownloadTokenWeb(
+      { sub: 'download', fileId: file.id, download: true, exp, shareToken: share.token },
+      SESSION_SECRET
+    );
+    res.json({
+      share: {
+        title: share.title,
+        messageBn: share.messageBn,
+        accentHex: share.accentHex,
+        createdAt: share.createdAt,
+        expiresAt: share.expiresAt,
+      },
+      file: {
+        id: file.id,
+        name: file.name,
+        extension: file.extension,
+        category: file.category,
+        mimeType: file.mimeType,
+        size: file.size,
+      },
+      previewUrl: `/api/public/download/${encodeURIComponent(previewToken)}`,
+      downloadUrl: `/api/public/download/${encodeURIComponent(downloadToken)}`,
+    });
+  } catch {
+    res.status(500).json({ error: 'শেয়ার তথ্য আনা যায়নি।' });
+  }
+});
+
+app.post('/api/vault/files/:id/download-url', requirePinSession, async (req: AuthedRequest, res: Response) => {
+  try {
+    const id = sanitizeId(String(req.params.id || ''));
+    const file = id ? await getFileRecord(sqlDb, id) : null;
+    if (!file) {
+      res.status(404).json({ error: 'ফাইলটি পাওয়া যায়নি।' });
+      return;
+    }
+    const body = (req.body || {}) as { download?: unknown };
+    const exp = Date.now() + DOWNLOAD_TOKEN_TTL_MS;
+    const dlToken = await signDownloadTokenWeb(
+      { sub: 'download', fileId: file.id, download: Boolean(body.download), exp },
+      SESSION_SECRET
+    );
+    res.json({ url: `/api/public/download/${encodeURIComponent(dlToken)}`, expiresAt: exp });
+  } catch {
+    res.status(500).json({ error: 'ডাউনলোড লিংক তৈরি করা যায়নি।' });
+  }
+});
+
+app.post('/api/vault/files/:id/index-text', requirePinSession, async (req: AuthedRequest, res: Response) => {
+  try {
+    const id = sanitizeId(String(req.params.id || ''));
+    const file = id ? await getFileRecord(sqlDb, id) : null;
+    if (!file) {
+      res.status(404).json({ error: 'ফাইলটি পাওয়া যায়নি।' });
+      return;
+    }
+    const body = (req.body || {}) as { text?: unknown };
+    const text = typeof body.text === 'string' ? body.text : '';
+    await updateFileIndexedText(sqlDb, file.id, text);
+    res.json({ ok: true, fileId: file.id, indexedLength: text.trim().length });
+  } catch {
+    res.status(500).json({ error: 'টেক্সট ইনডেক্স সংরক্ষণ করা যায়নি।' });
+  }
+});
+
+// Download / stream real file content with HTTP Range support
 app.get('/api/vault/files/:id/content', requirePinSession, async (req: AuthedRequest, res: Response) => {
   try {
     const id = sanitizeId(String(req.params.id || ''));
     const file = id ? await getFileRecord(sqlDb, id) : null;
     if (!file) {
-      res.status(404).json({ error: 'ফাইলটি পাওয়া যায়নি।' });
+      res.status(404).json({ error: 'ফাইলটি পাওয়া যায়নি।' });
       return;
     }
-    const activeUnsafe = ACTIVE_UNSAFE_EXTENSIONS.includes(file.extension.toLowerCase());
-    res.setHeader('Content-Type', activeUnsafe ? 'text/plain; charset=utf-8' : file.mimeType || 'application/octet-stream');
-    res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader(
-      'Content-Disposition',
-      `${activeUnsafe || req.query.download === '1' ? 'attachment' : 'inline'}; filename*=UTF-8''${encodeURIComponent(file.name)}`
-    );
-
-    if (B2_CONFIG) {
-      const b2Res = await b2GetObject(B2_CONFIG, file.storagePath);
-      if (!b2Res.ok) {
-        res.status(404).json({ error: 'Backblaze B2-তে ফাইলটি পাওয়া যায়নি।' });
-        return;
-      }
-      const ab = await b2Res.arrayBuffer();
-      res.send(Buffer.from(ab));
-      return;
-    }
-
-    const fullPath = safeResolveVaultFile(file.storagePath);
-    if (!fullPath || !fs.existsSync(fullPath)) {
-      res.status(404).json({ error: 'সার্ভারে ফাইলটির মূল ডেটা পাওয়া যায়নি।' });
-      return;
-    }
-    fs.createReadStream(fullPath).pipe(res);
+    await streamFileWithRange(req, res, file, req.query.download === '1');
   } catch {
-    res.status(502).json({ error: 'ফাইলটি আনা যায়নি।' });
+    res.status(502).json({ error: 'ফাইলটি আনা যায়নি।' });
   }
 });
 
@@ -1339,12 +1759,274 @@ app.post('/api/vault/devices/:id/revoke', requirePinSession, async (req: AuthedR
     const id = sanitizeId(String(req.params.id || ''));
     const revoked = id ? await revokeDeviceRecord(sqlDb, id) : false;
     if (!revoked) {
-      res.status(404).json({ error: 'ডিভাইসটি পাওয়া যায়নি।' });
+      res.status(404).json({ error: 'ডিভাইসটি পাওয়া যায়নি।' });
       return;
     }
     res.json({ ok: true });
   } catch {
-    res.status(500).json({ error: 'ডিভাইসটি বিচ্ছিন্ন করা যায়নি।' });
+    res.status(500).json({ error: 'ডিভাইসটি বিচ্ছিন্ন করা যায়নি।' });
+  }
+});
+
+// ============================================================
+// Phase 1 Real Features: Shares, Time Capsules, Constellations, Bookmarks
+// ============================================================
+app.get('/api/vault/shares', requirePinSession, async (_req: AuthedRequest, res: Response) => {
+  try {
+    const shares = await listFileShares(sqlDb);
+    res.json({ shares });
+  } catch {
+    res.status(500).json({ error: 'শেয়ার তালিকা আনা যায়নি।' });
+  }
+});
+
+app.post('/api/vault/shares', requirePinSession, async (req: AuthedRequest, res: Response) => {
+  try {
+    const body = (req.body || {}) as Record<string, unknown>;
+    const fileId = typeof body.fileId === 'string' ? sanitizeId(body.fileId) : null;
+    const file = fileId ? await getFileRecord(sqlDb, fileId) : null;
+    if (!file || file.trashed) {
+      res.status(400).json({ error: 'শেয়ার করার জন্য একটি বৈধ ফাইল নির্বাচন করুন।' });
+      return;
+    }
+    const rawDays = Number(body.expiryDays || 7);
+    const expiryDays = rawDays === 1 ? 1 : rawDays === 30 ? 30 : 7;
+    const now = new Date();
+    const expiresAt = new Date(now.getTime() + expiryDays * 24 * 60 * 60 * 1000).toISOString();
+    const accentHex =
+      typeof body.accentHex === 'string' && /^#[0-9a-fA-F]{6}$/.test(body.accentHex)
+        ? body.accentHex
+        : '#5FC9BC';
+    const share: StoredFileShare = {
+      id: generateId('shr'),
+      token: randomHex(24),
+      fileId: file.id,
+      title: typeof body.title === 'string' && body.title.trim() ? body.title.trim().slice(0, 140) : file.name,
+      messageBn:
+        typeof body.messageBn === 'string' && body.messageBn.trim()
+          ? body.messageBn.trim().slice(0, 600)
+          : 'মেঘঝাঁপি থেকে পাঠানো একটি স্মৃতি।',
+      accentHex,
+      createdAt: now.toISOString(),
+      expiresAt,
+      revoked: false,
+    };
+    await insertFileShare(sqlDb, share);
+    res.status(201).json({ share, publicPath: `/?share=${share.token}` });
+  } catch {
+    res.status(500).json({ error: 'শেয়ার লিংক তৈরি করা যায়নি।' });
+  }
+});
+
+app.post('/api/vault/shares/:id/revoke', requirePinSession, async (req: AuthedRequest, res: Response) => {
+  try {
+    const id = sanitizeId(String(req.params.id || ''));
+    const ok = id ? await revokeFileShare(sqlDb, id) : false;
+    if (!ok) {
+      res.status(404).json({ error: 'শেয়ার লিংকটি পাওয়া যায়নি।' });
+      return;
+    }
+    res.json({ ok: true });
+  } catch {
+    res.status(500).json({ error: 'শেয়ার লিংক বাতিল করা যায়নি।' });
+  }
+});
+
+app.get('/api/vault/capsules', requirePinSession, async (_req: AuthedRequest, res: Response) => {
+  try {
+    const rawCapsules = await listTimeCapsules(sqlDb);
+    const nowMs = Date.now();
+    res.json({ capsules: rawCapsules.map((c) => redactTimeCapsule(c, nowMs)) });
+  } catch {
+    res.status(500).json({ error: 'সময়-সিন্দুকের তালিকা আনা যায়নি।' });
+  }
+});
+
+app.post('/api/vault/capsules', requirePinSession, async (req: AuthedRequest, res: Response) => {
+  try {
+    const body = (req.body || {}) as Record<string, unknown>;
+    const title = typeof body.title === 'string' ? body.title.trim().slice(0, 140) : '';
+    const letter = typeof body.letter === 'string' ? body.letter.trim().slice(0, 5000) : '';
+    const unlockDateIso = typeof body.unlockDateIso === 'string' ? body.unlockDateIso.trim() : '';
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(unlockDateIso)) {
+      res.status(400).json({ error: 'খোলার একটি সঠিক তারিখ (YYYY-MM-DD) দিন।' });
+      return;
+    }
+    if (!title && !letter) {
+      res.status(400).json({ error: 'সিন্দুকের নাম বা চিঠির লেখা লিখুন।' });
+      return;
+    }
+    const rawFileIds = Array.isArray(body.fileIds) ? body.fileIds : [];
+    const fileIds: string[] = [];
+    for (const rawId of rawFileIds.slice(0, 20)) {
+      if (typeof rawId !== 'string') continue;
+      const cleanId = sanitizeId(rawId);
+      if (!cleanId) continue;
+      const exists = await getFileRecord(sqlDb, cleanId);
+      if (exists && !exists.trashed && !fileIds.includes(cleanId)) fileIds.push(cleanId);
+    }
+    const capsule: StoredTimeCapsule = {
+      id: generateId('cap'),
+      title: title || 'ভবিষ্যতের চিঠি',
+      letter,
+      fileIds,
+      unlockDateIso,
+      createdAt: new Date().toISOString(),
+      openedAt: null,
+    };
+    await insertTimeCapsule(sqlDb, capsule);
+    res.status(201).json({ capsule: redactTimeCapsule(capsule) });
+  } catch {
+    res.status(500).json({ error: 'সময়-সিন্দুক সংরক্ষণ করা যায়নি।' });
+  }
+});
+
+app.post('/api/vault/capsules/:id/open', requirePinSession, async (req: AuthedRequest, res: Response) => {
+  try {
+    const id = sanitizeId(String(req.params.id || ''));
+    const capsule = id ? await getTimeCapsuleById(sqlDb, id) : null;
+    if (!capsule) {
+      res.status(404).json({ error: 'সময়-সিন্দুকটি পাওয়া যায়নি।' });
+      return;
+    }
+    if (!isCapsuleUnlockDateReached(capsule.unlockDateIso)) {
+      res.status(403).json({ error: 'খোলার তারিখ এখনো আসেনি — সিন্দুকটি সিল করা আছে।' });
+      return;
+    }
+    const openedAt = capsule.openedAt || new Date().toISOString();
+    if (!capsule.openedAt) await markTimeCapsuleOpened(sqlDb, capsule.id, openedAt);
+    res.json({ capsule: redactTimeCapsule({ ...capsule, openedAt }) });
+  } catch {
+    res.status(500).json({ error: 'সময়-সিন্দুক খোলা যায়নি।' });
+  }
+});
+
+app.delete('/api/vault/capsules/:id', requirePinSession, async (req: AuthedRequest, res: Response) => {
+  try {
+    const id = sanitizeId(String(req.params.id || ''));
+    const ok = id ? await deleteTimeCapsule(sqlDb, id) : false;
+    if (!ok) {
+      res.status(404).json({ error: 'সময়-সিন্দুকটি পাওয়া যায়নি।' });
+      return;
+    }
+    res.json({ ok: true });
+  } catch {
+    res.status(500).json({ error: 'সময়-সিন্দুক মুছে ফেলা যায়নি।' });
+  }
+});
+
+app.get('/api/vault/constellations', requirePinSession, async (_req: AuthedRequest, res: Response) => {
+  try {
+    const lines = await listConstellationLines(sqlDb);
+    res.json({ lines });
+  } catch {
+    res.status(500).json({ error: 'তারা-সংগ্রহ আনা যায়নি।' });
+  }
+});
+
+app.post('/api/vault/constellations', requirePinSession, async (req: AuthedRequest, res: Response) => {
+  try {
+    const body = (req.body || {}) as Record<string, unknown>;
+    const fromId = typeof body.fromId === 'string' ? body.fromId.trim().slice(0, 128) : '';
+    const toId = typeof body.toId === 'string' ? body.toId.trim().slice(0, 128) : '';
+    const fromLabel = typeof body.fromLabel === 'string' ? body.fromLabel.trim().slice(0, 160) : '';
+    const toLabel = typeof body.toLabel === 'string' ? body.toLabel.trim().slice(0, 160) : '';
+    if (!fromId || !toId || fromId === toId) {
+      res.status(400).json({ error: 'দুটি আলাদা তারা নির্বাচন করুন।' });
+      return;
+    }
+    const line: StoredConstellationLine = {
+      id: generateId('cst'),
+      name:
+        typeof body.name === 'string' && body.name.trim()
+          ? body.name.trim().slice(0, 160)
+          : `${fromLabel} ↔ ${toLabel}`.slice(0, 160),
+      fromId,
+      toId,
+      fromLabel: fromLabel || fromId,
+      toLabel: toLabel || toId,
+      createdAt: new Date().toISOString(),
+    };
+    await insertConstellationLine(sqlDb, line);
+    res.status(201).json({ line });
+  } catch {
+    res.status(500).json({ error: 'তারা-সংগ্রহ সংরক্ষণ করা যায়নি।' });
+  }
+});
+
+app.delete('/api/vault/constellations', requirePinSession, async (_req: AuthedRequest, res: Response) => {
+  try {
+    await clearConstellationLines(sqlDb);
+    res.json({ ok: true });
+  } catch {
+    res.status(500).json({ error: 'তারা-সংগ্রহ মুছে ফেলা যায়নি।' });
+  }
+});
+
+app.delete('/api/vault/constellations/:id', requirePinSession, async (req: AuthedRequest, res: Response) => {
+  try {
+    const id = sanitizeId(String(req.params.id || ''));
+    const ok = id ? await deleteConstellationLine(sqlDb, id) : false;
+    if (!ok) {
+      res.status(404).json({ error: 'সংগ্রহটি পাওয়া যায়নি।' });
+      return;
+    }
+    res.json({ ok: true });
+  } catch {
+    res.status(500).json({ error: 'সংগ্রহটি মুছে ফেলা যায়নি।' });
+  }
+});
+
+app.get('/api/vault/bookmarks', requirePinSession, async (_req: AuthedRequest, res: Response) => {
+  try {
+    const bookmarks = await listPdfBookmarks(sqlDb);
+    res.json({ bookmarks });
+  } catch {
+    res.status(500).json({ error: 'বুকমার্ক তালিকা আনা যায়নি।' });
+  }
+});
+
+app.post('/api/vault/bookmarks', requirePinSession, async (req: AuthedRequest, res: Response) => {
+  try {
+    const body = (req.body || {}) as Record<string, unknown>;
+    const fileId = typeof body.fileId === 'string' ? sanitizeId(body.fileId) : null;
+    const pageNumber = Math.max(1, Math.min(100000, Math.round(Number(body.pageNumber || 1))));
+    if (!fileId) {
+      res.status(400).json({ error: 'একটি PDF ফাইল নির্বাচন করুন।' });
+      return;
+    }
+    const file = await getFileRecord(sqlDb, fileId);
+    if (!file || file.trashed) {
+      res.status(404).json({ error: 'নির্বাচিত PDF ফাইলটি পাওয়া যায়নি।' });
+      return;
+    }
+    const saved = await upsertPdfBookmark(sqlDb, {
+      id: generateId('bmk'),
+      fileId: file.id,
+      pageNumber,
+      noteBn:
+        typeof body.noteBn === 'string' && body.noteBn.trim()
+          ? body.noteBn.trim().slice(0, 300)
+          : `পৃষ্ঠা ${pageNumber}`,
+      createdAt: new Date().toISOString(),
+    });
+    res.status(201).json({ bookmark: saved });
+  } catch {
+    res.status(500).json({ error: 'বুকমার্ক সংরক্ষণ করা যায়নি।' });
+  }
+});
+
+app.delete('/api/vault/bookmarks/:id', requirePinSession, async (req: AuthedRequest, res: Response) => {
+  try {
+    const id = sanitizeId(String(req.params.id || ''));
+    const ok = id ? await deletePdfBookmark(sqlDb, id) : false;
+    if (!ok) {
+      res.status(404).json({ error: 'বুকমার্কটি পাওয়া যায়নি।' });
+      return;
+    }
+    res.json({ ok: true });
+  } catch {
+    res.status(500).json({ error: 'বুকমার্ক মুছে ফেলা যায়নি।' });
   }
 });
 
@@ -1365,6 +2047,540 @@ function sanitizeQuotaBytes(raw: unknown, fallback = DEFAULT_QUOTA): number {
   if (!Number.isFinite(num)) return fallback;
   return Math.max(MIN_POOL_QUOTA_BYTES, Math.min(MAX_POOL_QUOTA_BYTES, Math.round(num)));
 }
+
+// ============================================================
+// Phase 2 Storage Core: Encrypted S3-Compatible Accounts
+// ============================================================
+app.get('/api/storage-accounts', requirePinSession, async (_req: AuthedRequest, res: Response) => {
+  try {
+    const payload = await listPublicStorageAccounts(
+      sqlDb,
+      B2_CONFIG,
+      process.env.STORAGE_MASTER_KEY,
+      DEFAULT_QUOTA
+    );
+    res.json(payload);
+  } catch (err) {
+    console.error('List storage accounts error:', err instanceof Error ? err.message : String(err));
+    res.status(500).json({ error: 'স্টোরেজ অ্যাকাউন্টের তালিকা আনা যায়নি।' });
+  }
+});
+
+app.post('/api/storage-accounts/test-draft', requirePinSession, async (req: AuthedRequest, res: Response) => {
+  try {
+    const result = await testDraftStorageAccount((req.body || {}) as Record<string, unknown>);
+    if (isServiceError(result)) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    res.json(result);
+  } catch (err) {
+    console.error('Test draft storage account error:', err instanceof Error ? err.message : String(err));
+    res.status(500).json({ error: 'সংযোগ পরীক্ষা করা যায়নি।' });
+  }
+});
+
+app.post('/api/storage-accounts', requirePinSession, async (req: AuthedRequest, res: Response) => {
+  try {
+    const result = await createEncryptedStorageAccount(
+      sqlDb,
+      process.env.STORAGE_MASTER_KEY,
+      (req.body || {}) as Record<string, unknown>
+    );
+    if (isServiceError(result)) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    await appendActivityRow(sqlDb, {
+      action: 'storage_pool_create',
+      targetName: result.account.name,
+      targetId: result.account.id,
+      targetType: 'security',
+      details: `স্টোরেজ অ্যাকাউন্ট যুক্ত (${result.account.provider})`,
+    });
+    res.status(201).json(result);
+  } catch (err) {
+    console.error('Create storage account error:', err instanceof Error ? err.message : String(err));
+    res.status(500).json({ error: 'স্টোরেজ অ্যাকাউন্ট সংরক্ষণ করা যায়নি।' });
+  }
+});
+
+app.post('/api/storage-accounts/:id/test', requirePinSession, async (req: AuthedRequest, res: Response) => {
+  try {
+    const id = sanitizeId(String(req.params.id || ''));
+    if (!id) {
+      res.status(400).json({ error: 'সঠিক অ্যাকাউন্ট আইডি দিন।' });
+      return;
+    }
+    const targetAcct = await getStorageAccountById(sqlDb, id);
+    const result =
+      targetAcct?.provider === 'google_drive'
+        ? await testGoogleDriveAccount(sqlDb, process.env.STORAGE_MASTER_KEY, id)
+        : await testSavedStorageAccount(sqlDb, B2_CONFIG, process.env.STORAGE_MASTER_KEY, id);
+    if (isServiceError(result)) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    res.json(result);
+  } catch (err) {
+    console.error('Test saved storage account error:', err instanceof Error ? err.message : String(err));
+    res.status(500).json({ error: 'সংযোগ পরীক্ষা করা যায়নি।' });
+  }
+});
+
+// ============================================================
+// Phase 4: Google Drive Settings, OAuth Popup Flow & Resumable Uploads
+// ============================================================
+
+function getServerAppOrigin(): string {
+  const raw = (process.env.APP_URL || '').trim().replace(/\/+$/, '');
+  if (raw && /^https?:\/\//i.test(raw)) return raw;
+  return `http://localhost:${PORT}`;
+}
+
+function parseCookieHeader(header: string | undefined, name: string): string {
+  if (!header) return '';
+  for (const part of header.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx <= 0) continue;
+    if (part.slice(0, idx).trim() === name) {
+      return decodeURIComponent(part.slice(idx + 1).trim());
+    }
+  }
+  return '';
+}
+
+function setGoogleNonceCookie(res: Response, value: string, maxAgeSeconds: number, origin: string): void {
+  const isHttps = origin.startsWith('https://');
+  const attrs = [
+    `${GOOGLE_OAUTH_NONCE_COOKIE}=${encodeURIComponent(value)}`,
+    'HttpOnly',
+    isHttps ? 'Secure' : '',
+    isHttps ? 'SameSite=None' : 'SameSite=Lax',
+    'Path=/api/google-drive/oauth/callback',
+    `Max-Age=${maxAgeSeconds}`,
+  ].filter(Boolean);
+  res.setHeader('Set-Cookie', attrs.join('; '));
+}
+
+app.get('/api/google-drive/settings', requirePinSession, async (_req: AuthedRequest, res: Response) => {
+  try {
+    const redirectUri = `${getServerAppOrigin()}/api/google-drive/oauth/callback`;
+    const settings = await getGoogleOAuthSettings(sqlDb, process.env.STORAGE_MASTER_KEY, redirectUri);
+    res.json(settings);
+  } catch (err) {
+    console.error('Google Drive settings error:', err instanceof Error ? err.message : String(err));
+    res.status(500).json({ error: 'Google Drive সেটিংস পড়া যায়নি।' });
+  }
+});
+
+app.put('/api/google-drive/settings', requirePinSession, async (req: AuthedRequest, res: Response) => {
+  try {
+    const redirectUri = `${getServerAppOrigin()}/api/google-drive/oauth/callback`;
+    const result = await saveGoogleOAuthSettings(
+      sqlDb,
+      process.env.STORAGE_MASTER_KEY,
+      (req.body || {}) as Record<string, unknown>,
+      redirectUri
+    );
+    if (isServiceError(result)) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    res.json(result);
+  } catch (err) {
+    console.error('Save Google Drive settings error:', err instanceof Error ? err.message : String(err));
+    res.status(500).json({ error: 'Google Drive সেটিংস সংরক্ষণ করা যায়নি।' });
+  }
+});
+
+app.post('/api/google-drive/oauth/start', requirePinSession, async (req: AuthedRequest, res: Response) => {
+  try {
+    const origin = getServerAppOrigin();
+    const redirectUri = `${origin}/api/google-drive/oauth/callback`;
+    const label = typeof req.body?.label === 'string' ? req.body.label : undefined;
+    const result = await startGoogleOAuthFlow(sqlDb, process.env.STORAGE_MASTER_KEY, {
+      redirectUri,
+      origin,
+      label,
+    });
+    if (isServiceError(result)) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    setGoogleNonceCookie(res, result.nonce, 600, origin);
+    res.json({ url: result.url });
+  } catch (err) {
+    console.error('Start Google OAuth error:', err instanceof Error ? err.message : String(err));
+    res.status(500).json({ error: 'Google সংযোগ শুরু করা যায়নি।' });
+  }
+});
+
+app.post('/api/google-drive/accounts/:id/reconnect', requirePinSession, async (req: AuthedRequest, res: Response) => {
+  try {
+    const id = sanitizeId(String(req.params.id || ''));
+    if (!id) {
+      res.status(400).json({ error: 'সঠিক অ্যাকাউন্ট আইডি দিন।' });
+      return;
+    }
+    const origin = getServerAppOrigin();
+    const redirectUri = `${origin}/api/google-drive/oauth/callback`;
+    const result = await startGoogleOAuthFlow(sqlDb, process.env.STORAGE_MASTER_KEY, {
+      redirectUri,
+      origin,
+      reconnectAccountId: id,
+    });
+    if (isServiceError(result)) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    setGoogleNonceCookie(res, result.nonce, 600, origin);
+    res.json({ url: result.url });
+  } catch (err) {
+    console.error('Reconnect Google Drive error:', err instanceof Error ? err.message : String(err));
+    res.status(500).json({ error: 'পুনঃসংযোগ শুরু করা যায়নি।' });
+  }
+});
+
+const handleGoogleOAuthCallback = async (req: Request, res: Response) => {
+  const origin = getServerAppOrigin();
+  const redirectUri = `${origin}/api/google-drive/oauth/callback`;
+  setGoogleNonceCookie(res, '', 0, origin);
+  res.setHeader('Content-Type', 'text/html; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-store');
+  try {
+    const oauthErr = typeof req.query.error === 'string' ? req.query.error : '';
+    if (oauthErr) {
+      res.status(400).send(
+        buildOAuthCallbackHtml({
+          type: 'MJ_GDRIVE_OAUTH_ERROR',
+          error: `Google অনুমোদন বাতিল হয়েছে: ${oauthErr}`,
+        })
+      );
+      return;
+    }
+    const code = typeof req.query.code === 'string' ? req.query.code : '';
+    const state = typeof req.query.state === 'string' ? req.query.state : '';
+    const cookieNonce = parseCookieHeader(req.headers.cookie, GOOGLE_OAUTH_NONCE_COOKIE);
+    const result = await completeGoogleOAuthCallback(sqlDb, process.env.STORAGE_MASTER_KEY, {
+      code,
+      state,
+      cookieNonce,
+      redirectUri,
+    });
+    if (!result.ok) {
+      res.status(result.status >= 500 ? 500 : 400).send(
+        buildOAuthCallbackHtml({ type: 'MJ_GDRIVE_OAUTH_ERROR', error: result.error })
+      );
+      return;
+    }
+    await appendActivityRow(sqlDb, {
+      action: 'storage_pool_create',
+      targetName: result.account.name,
+      targetId: result.account.id,
+      targetType: 'security',
+      details: 'Google Drive OAuth সংযুক্ত হয়েছে (drive.file)',
+    });
+    res.status(200).send(buildOAuthCallbackHtml({ type: 'MJ_GDRIVE_OAUTH_SUCCESS' }));
+  } catch (err) {
+    console.error('Google OAuth callback error:', err instanceof Error ? err.message : String(err));
+    res.status(500).send(
+      buildOAuthCallbackHtml({
+        type: 'MJ_GDRIVE_OAUTH_ERROR',
+        error: 'Google সংযোগ সম্পন্ন করা যায়নি।',
+      })
+    );
+  }
+};
+
+app.get('/api/google-drive/oauth/callback', handleGoogleOAuthCallback);
+app.get('/api/google-drive/oauth/callback/', handleGoogleOAuthCallback);
+
+app.post('/api/google-drive/accounts/:id/test', requirePinSession, async (req: AuthedRequest, res: Response) => {
+  try {
+    const id = sanitizeId(String(req.params.id || ''));
+    if (!id) {
+      res.status(400).json({ error: 'সঠিক অ্যাকাউন্ট আইডি দিন।' });
+      return;
+    }
+    const result = await testGoogleDriveAccount(sqlDb, process.env.STORAGE_MASTER_KEY, id);
+    if (isServiceError(result)) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    res.json(result);
+  } catch (err) {
+    console.error('Test Google Drive account error:', err instanceof Error ? err.message : String(err));
+    res.status(500).json({ error: 'Google Drive পরীক্ষা ব্যর্থ হয়েছে।' });
+  }
+});
+
+app.post('/api/google-drive/upload/init', requirePinSession, async (req: AuthedRequest, res: Response) => {
+  try {
+    const body = (req.body || {}) as Record<string, unknown>;
+    const accountId = typeof body.accountId === 'string' ? sanitizeId(body.accountId) : null;
+    const name = typeof body.name === 'string' ? body.name.trim().slice(0, 240) : '';
+    if (!accountId || !name) {
+      res.status(400).json({ error: 'Google Drive অ্যাকাউন্ট ও ফাইলের নাম দিন।' });
+      return;
+    }
+    const result = await initGoogleDriveResumableUpload(sqlDb, process.env.STORAGE_MASTER_KEY, {
+      accountId,
+      name,
+      mimeType: typeof body.mimeType === 'string' ? body.mimeType : 'application/octet-stream',
+      totalSize: Number(body.totalSize || 0),
+      folderId: typeof body.folderId === 'string' ? body.folderId : '',
+      preferredChunkBytes: body.chunkSize != null ? Number(body.chunkSize) : undefined,
+    });
+    if (isServiceError(result)) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    res.json(result);
+  } catch (err) {
+    console.error('Google Drive upload init error:', err instanceof Error ? err.message : String(err));
+    res.status(500).json({ error: 'Google Drive আপলোড শুরু করা যায়নি।' });
+  }
+});
+
+app.post('/api/google-drive/upload/abort', requirePinSession, async (req: AuthedRequest, res: Response) => {
+  try {
+    const body = (req.body || {}) as Record<string, unknown>;
+    const accountId = typeof body.accountId === 'string' ? sanitizeId(body.accountId) : null;
+    const sessionUrl = typeof body.sessionUrl === 'string' ? body.sessionUrl : '';
+    if (accountId && sessionUrl) {
+      await abortGoogleDriveResumableUpload(sqlDb, process.env.STORAGE_MASTER_KEY, accountId, sessionUrl);
+    }
+    res.json({ ok: true });
+  } catch {
+    res.json({ ok: true });
+  }
+});
+
+app.patch('/api/storage-accounts/:id', requirePinSession, async (req: AuthedRequest, res: Response) => {
+  try {
+    const id = sanitizeId(String(req.params.id || ''));
+    if (!id) {
+      res.status(400).json({ error: 'সঠিক অ্যাকাউন্ট আইডি দিন।' });
+      return;
+    }
+    const result = await updateEncryptedStorageAccount(
+      sqlDb,
+      process.env.STORAGE_MASTER_KEY,
+      id,
+      (req.body || {}) as Record<string, unknown>
+    );
+    if (isServiceError(result)) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    res.json(result);
+  } catch (err) {
+    console.error('Update storage account error:', err instanceof Error ? err.message : String(err));
+    res.status(500).json({ error: 'অ্যাকাউন্ট হালনাগাদ করা যায়নি।' });
+  }
+});
+
+app.delete('/api/storage-accounts/:id', requirePinSession, async (req: AuthedRequest, res: Response) => {
+  try {
+    const id = sanitizeId(String(req.params.id || ''));
+    if (!id) {
+      res.status(400).json({ error: 'সঠিক অ্যাকাউন্ট আইডি দিন।' });
+      return;
+    }
+    const confirmUnlink = Boolean((req.body as Record<string, unknown> | undefined)?.confirmUnlink);
+    const result = await removeStorageAccountSafe(sqlDb, id, confirmUnlink);
+    if (isServiceError(result)) {
+      res.status(result.status).json({
+        error: result.error,
+        ...(result.requiresConfirmation ? { requiresConfirmation: true, fileCount: result.fileCount } : {}),
+      });
+      return;
+    }
+    await appendActivityRow(sqlDb, {
+      action: 'storage_pool_delete',
+      targetName: id,
+      targetId: id,
+      targetType: 'security',
+      details: result.unlinkedFiles > 0 ? `${result.unlinkedFiles} টি ফাইল আনলিংক হয়েছে (ফাইল মোছা হয়নি)` : undefined,
+    });
+    res.json(result);
+  } catch (err) {
+    console.error('Delete storage account error:', err instanceof Error ? err.message : String(err));
+    res.status(500).json({ error: 'অ্যাকাউন্ট সরানো যায়নি।' });
+  }
+});
+
+// ============================================================
+// Phase 6: Storage Routing, Folder Backups, Transfer Jobs & Scanner
+// ============================================================
+app.get('/api/storage-routing', requirePinSession, async (_req: AuthedRequest, res: Response) => {
+  try {
+    const saved = await getAppSetting<UploadRoutingConfig>(sqlDb, ROUTING_SETTING_KEY);
+    res.json({ config: sanitizeRoutingConfig(saved || DEFAULT_ROUTING_CONFIG) });
+  } catch (err) {
+    res.status(500).json({ error: 'রাউটিং নিয়ম লোড করা যায়নি।' });
+  }
+});
+
+app.put('/api/storage-routing', requirePinSession, async (req: AuthedRequest, res: Response) => {
+  try {
+    const body = (req.body || {}) as Record<string, unknown>;
+    const sanitized = sanitizeRoutingConfig(body.config ?? body);
+    await setAppSetting(sqlDb, ROUTING_SETTING_KEY, sanitized);
+    res.json({ config: sanitized });
+  } catch (err) {
+    res.status(500).json({ error: 'রাউটিং নিয়ম সংরক্ষণ করা যায়নি।' });
+  }
+});
+
+app.post('/api/storage-routing/resolve', requirePinSession, async (req: AuthedRequest, res: Response) => {
+  try {
+    const body = (req.body || {}) as Record<string, unknown>;
+    const saved = await getAppSetting<UploadRoutingConfig>(sqlDb, ROUTING_SETTING_KEY);
+    const config = sanitizeRoutingConfig(saved || DEFAULT_ROUTING_CONFIG);
+    const listed = await listPublicStorageAccounts(
+      sqlDb,
+      B2_CONFIG,
+      process.env.STORAGE_MASTER_KEY,
+      DEFAULT_QUOTA
+    );
+    const resolution = selectUploadDestination({
+      config,
+      accounts: listed.accounts,
+      file: {
+        category: typeof body.category === 'string' ? body.category : 'other',
+        size: Number(body.size || 0),
+        folderId: typeof body.folderId === 'string' ? body.folderId : '',
+      },
+    });
+    res.json(resolution);
+  } catch (err) {
+    res.status(500).json({ error: 'আপলোড গন্তব্য নির্ধারণ করা যায়নি।' });
+  }
+});
+
+app.get('/api/transfer-jobs', requirePinSession, async (_req: AuthedRequest, res: Response) => {
+  try {
+    const jobs = await listPublicTransferJobs(sqlDb);
+    res.json({ jobs });
+  } catch (err) {
+    res.status(500).json({ error: 'ট্রান্সফার কাজের তালিকা লোড করা যায়নি।' });
+  }
+});
+
+app.post('/api/transfer-jobs', requirePinSession, async (req: AuthedRequest, res: Response) => {
+  try {
+    const body = (req.body || {}) as Record<string, unknown>;
+    const fileId = typeof body.fileId === 'string' ? sanitizeId(body.fileId) : null;
+    const targetStorageId =
+      typeof body.targetStorageId === 'string' ? sanitizeId(body.targetStorageId) : null;
+    const kind = body.kind === 'move' || body.kind === 'backup' ? body.kind : 'copy';
+    if (!fileId || !targetStorageId) {
+      res.status(400).json({ error: 'সঠিক ফাইল ও গন্তব্য অ্যাকাউন্ট নির্বাচন করুন।' });
+      return;
+    }
+    const result = await createTransferJob(sqlDb, { kind, fileId, targetStorageId });
+    if (isServiceError(result)) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    res.status(201).json(result);
+  } catch (err) {
+    res.status(500).json({ error: 'ট্রান্সফার কাজ তৈরি করা যায়নি।' });
+  }
+});
+
+app.post('/api/transfer-jobs/:id/step', requirePinSession, async (req: AuthedRequest, res: Response) => {
+  try {
+    const jobId = sanitizeId(String(req.params.id || ''));
+    if (!jobId) {
+      res.status(400).json({ error: 'সঠিক জব আইডি দিন।' });
+      return;
+    }
+    const result = await stepTransferJob(sqlDb, B2_CONFIG, process.env.STORAGE_MASTER_KEY, jobId);
+    if (isServiceError(result)) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ error: 'ট্রান্সফার ধাপ সম্পন্ন করা যায়নি।' });
+  }
+});
+
+app.post('/api/transfer-jobs/:id/pause', requirePinSession, async (req: AuthedRequest, res: Response) => {
+  try {
+    const jobId = sanitizeId(String(req.params.id || ''));
+    if (!jobId) {
+      res.status(400).json({ error: 'সঠিক জব আইডি দিন।' });
+      return;
+    }
+    const result = await pauseTransferJob(sqlDb, jobId);
+    if (isServiceError(result)) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ error: 'ট্রান্সফার বিরত করা যায়নি।' });
+  }
+});
+
+app.post('/api/transfer-jobs/:id/cancel', requirePinSession, async (req: AuthedRequest, res: Response) => {
+  try {
+    const jobId = sanitizeId(String(req.params.id || ''));
+    if (!jobId) {
+      res.status(400).json({ error: 'সঠিক জব আইডি দিন।' });
+      return;
+    }
+    const result = await cancelTransferJob(sqlDb, B2_CONFIG, process.env.STORAGE_MASTER_KEY, jobId);
+    if (isServiceError(result)) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ error: 'ট্রান্সফার বাতিল করা যায়নি।' });
+  }
+});
+
+app.post('/api/storage-accounts/:id/scan', requirePinSession, async (req: AuthedRequest, res: Response) => {
+  try {
+    const id = sanitizeId(String(req.params.id || ''));
+    if (!id) {
+      res.status(400).json({ error: 'সঠিক অ্যাকাউন্ট আইডি দিন।' });
+      return;
+    }
+    const result = await scanStorageAccount(sqlDb, B2_CONFIG, process.env.STORAGE_MASTER_KEY, id);
+    if (isServiceError(result)) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ error: 'স্টোরেজ স্ক্যান করা যায়নি।' });
+  }
+});
+
+app.post('/api/storage-accounts/:id/import-orphans', requirePinSession, async (req: AuthedRequest, res: Response) => {
+  try {
+    const id = sanitizeId(String(req.params.id || ''));
+    if (!id) {
+      res.status(400).json({ error: 'সঠিক অ্যাকাউন্ট আইডি দিন।' });
+      return;
+    }
+    const body = (req.body || {}) as { items?: ImportOrphanRequestItem[] };
+    const result = await importOrphanObjects(sqlDb, id, Array.isArray(body.items) ? body.items : []);
+    if (isServiceError(result)) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ error: 'অবশিষ্ট ফাইল ইমপোর্ট করা যায়নি।' });
+  }
+});
 
 app.get('/api/storage-pools', requirePinSession, async (_req: AuthedRequest, res: Response) => {
   try {

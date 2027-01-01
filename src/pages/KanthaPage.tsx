@@ -2,7 +2,6 @@ import React, { useMemo, useState } from 'react';
 import { Download, Grid3x3, Table2, X } from 'lucide-react';
 import type { FileItem, Folder } from '../types/cloud';
 import {
-  buildSampleKanthaFiles,
   getDensityLabelBn,
   getMotifForCategory,
   getStitchDensityTier,
@@ -21,7 +20,7 @@ import {
   exportKanthaToPng,
   KanthaMotifSvg,
   KanthaPlatePreview,
-} from '../components/prototype/KanthaMotifSvg';
+} from '../components/KanthaMotifSvg';
 
 interface KanthaPageProps {
   files: FileItem[];
@@ -79,15 +78,12 @@ export const KanthaPage: React.FC<KanthaPageProps> = ({
 }) => {
   const activeRealFiles = useMemo(() => files.filter((f) => !f.trashed), [files]);
   const activeFolders = useMemo(() => folders.filter((f) => !f.trashed), [folders]);
-  const [showSampleWhenEmpty, setShowSampleWhenEmpty] = useState(false);
   const [motifFilter, setMotifFilter] = useState<'all' | KanthaMotifKind>('all');
   const [folderFilter, setFolderFilter] = useState<string>('all');
   const [displayMode, setDisplayMode] = useState<'quilt' | 'table'>('quilt');
   const [visibleLimit, setVisibleLimit] = useState<number>(STITCH_BATCH_SIZE);
   const [selectedNode, setSelectedNode] = useState<KanthaStitchNode | null>(null);
   const [exportNotice, setExportNotice] = useState<string | null>(null);
-
-  const usingSample = activeRealFiles.length === 0 && showSampleWhenEmpty;
 
   const folderNameMap = useMemo(() => {
     const map = new Map<string, string>();
@@ -118,17 +114,13 @@ export const KanthaPage: React.FC<KanthaPageProps> = ({
   }, [activeRealFiles]);
 
   const entries = useMemo<KanthaSampleFile[]>(() => {
-    if (activeRealFiles.length > 0) {
-      const scoped =
-        folderFilter === 'all'
-          ? activeRealFiles
-          : activeRealFiles.filter((f) => f.folderId === folderFilter);
-      return scoped.map((f) => toKanthaEntry(f, folderNameMap));
-    }
-    if (!showSampleWhenEmpty) return [];
-    const sample = buildSampleKanthaFiles();
-    return folderFilter === 'all' ? sample : sample.filter((f) => f.folderName === folderFilter);
-  }, [activeRealFiles, folderFilter, folderNameMap, showSampleWhenEmpty]);
+    if (activeRealFiles.length === 0) return [];
+    const scoped =
+      folderFilter === 'all'
+        ? activeRealFiles
+        : activeRealFiles.filter((f) => f.folderId === folderFilter);
+    return scoped.map((f) => toKanthaEntry(f, folderNameMap));
+  }, [activeRealFiles, folderFilter, folderNameMap]);
 
   const monthRows = useMemo(() => groupFilesByMonthRows(entries), [entries]);
 
@@ -169,12 +161,10 @@ export const KanthaPage: React.FC<KanthaPageProps> = ({
   const hiddenCount = Math.max(0, totalFilteredCount - visibleLimit);
 
   const handleOpenNode = (node: KanthaStitchNode) => {
-    if (!usingSample) {
-      const real = activeRealFiles.find((f) => f.id === node.file.id);
-      if (real) {
-        onPreviewFile(real);
-        return;
-      }
+    const real = activeRealFiles.find((f) => f.id === node.file.id);
+    if (real) {
+      onPreviewFile(real);
+      return;
     }
     setSelectedNode(node);
   };
@@ -189,14 +179,14 @@ export const KanthaPage: React.FC<KanthaPageProps> = ({
     window.setTimeout(() => setExportNotice(null), 3200);
   };
 
-  const hasAnySourceFiles = activeRealFiles.length > 0 || showSampleWhenEmpty;
+  const hasAnySourceFiles = activeRealFiles.length > 0;
 
   return (
     <div className="space-y-6">
       <section className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
         <div className="space-y-1.5 max-w-2xl">
           <p className="text-xs tracking-[0.12em] text-[var(--mj-accent)]">
-            {usingSample ? 'নমুনা কাঁথা · প্রদর্শনী' : 'আপনার ফাইলে বোনা জীবন্ত কাঁথা'}
+            আপনার ফাইলে বোনা জীবন্ত কাঁথা
           </p>
           <h1 className="mj-font-display text-3xl sm:text-4xl text-[var(--mj-text)] leading-tight">
             নকশি কাঁথা
@@ -233,7 +223,7 @@ export const KanthaPage: React.FC<KanthaPageProps> = ({
       )}
 
       {/* Folder আলপনা Filter Strip (real vault folders only) */}
-      {!usingSample && activeFolders.length > 0 && (
+      {activeFolders.length > 0 && (
         <section aria-label="খোপের আলপনা অনুযায়ী ছাঁকুন" className="space-y-2.5">
           <div className="flex items-center justify-between gap-3">
             <p className="text-xs tracking-[0.1em] text-[var(--mj-accent)]">খোপের আলপনা</p>
@@ -304,13 +294,6 @@ export const KanthaPage: React.FC<KanthaPageProps> = ({
               className="min-h-[42px] px-5 text-sm font-medium bg-[var(--mj-primary)] text-[var(--mj-primary-fg)] cursor-pointer"
             >
               প্রথম ফাইল যোগ করুন
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowSampleWhenEmpty(true)}
-              className="min-h-[42px] px-5 text-sm border border-[var(--mj-border)] text-[var(--mj-text-muted)] hover:text-[var(--mj-text)] hover:border-[var(--mj-accent)] cursor-pointer"
-            >
-              নমুনা কাঁথা দেখুন
             </button>
           </div>
         </section>

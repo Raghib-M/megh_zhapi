@@ -19,6 +19,12 @@ import type {
 } from '../types/cloud';
 import { detectDeviceMeta, generateEntityId } from '../utils/fileHelpers';
 import { getOfflineCachedBlob } from '../utils/offlineCache';
+import {
+  computeRetryBackoffMs,
+  isRetryableUploadError,
+  parsePendingResumeEntries,
+  type PendingResumeEntry,
+} from '../utils/uploadResilience';
 import { buildZipArchive, type ZipEntryInput } from '../utils/zipBuilder';
 
 const DEVICE_STORAGE_KEY = 'meghjhanpi_device_id';
@@ -93,6 +99,8 @@ function mapFile(raw: Record<string, unknown>): FileItem {
     dominantColor: typeof raw.dominantColor === 'string' ? raw.dominantColor : undefined,
     capturedAt: raw.capturedAt ? toDate(raw.capturedAt) : null,
     offlinePinned: Boolean(raw.offlinePinned),
+    indexedText: typeof raw.indexedText === 'string' && raw.indexedText.trim() ? raw.indexedText : undefined,
+    storageId: typeof raw.storageId === 'string' && raw.storageId.trim() ? raw.storageId : undefined,
     createdAt: toDate(raw.createdAt),
     updatedAt: toDate(raw.updatedAt),
     trashedAt: raw.trashedAt ? toDate(raw.trashedAt) : null,
@@ -139,14 +147,17 @@ function mapDevice(raw: Record<string, unknown>): DeviceSession {
   };
 }
 
-function mapPreferences(raw: Record<string, unknown>): UserPreferences {
+export function mapPreferences(raw: Record<string, unknown>): UserPreferences {
   const autoLock = raw.autoLockMinutes;
   const validAutoLock: AutoLockMinutes =
     autoLock === 0 || autoLock === 5 || autoLock === 15 || autoLock === 30 ? autoLock : 15;
+  const viewRaw = raw.defaultView;
+  const defaultView: ViewMode =
+    viewRaw === 'list' ? 'list' : viewRaw === 'mosaic' ? 'mosaic' : 'grid';
   return {
     ownerId: String(raw.ownerId || 'owner'),
     theme: raw.theme === 'light' ? 'light' : 'dark',
-    defaultView: raw.defaultView === 'list' ? 'list' : 'grid',
+    defaultView,
     storageQuotaBytes: Number(raw.storageQuotaBytes || 10 * 1024 * 1024 * 1024),
     aiSearchConsent: Boolean(raw.aiSearchConsent),
     autoLockMinutes: validAutoLock,
@@ -410,6 +421,27 @@ function readMultipartResumeMap(): Record<string, MultipartResumeRecord> {
   }
 }
 
+export function listPendingMultipartResumeRecords(): PendingResumeEntry[] {
+  try {
+    return parsePendingResumeEntries(localStorage.getItem(MULTIPART_RESUME_KEY));
+  } catch {
+    return [];
+  }
+}
+
+export function removeMultipartResumeRecord(resumeKey: string): void {
+  saveMultipartResumeRecord(resumeKey, null);
+}
+
+export async function fetchUnfinishedUploadSessions(
+  token: string
+): Promise<Array<{ id: string; fileName: string; totalSize: number; folderId: string; status: string }>> {
+  const data = await apiJson<{
+    sessions: Array<{ id: string; fileName: string; totalSize: number; folderId: string; status: string }>;
+  }>('/api/vault/files/multipart/sessions', { token });
+  return Array.isArray(data.sessions) ? data.sessions : [];
+}
+
 function saveMultipartResumeRecord(key: string, rec: MultipartResumeRecord | null): void {
   try {
     const map = readMultipartResumeMap();
@@ -421,42 +453,61 @@ function saveMultipartResumeRecord(key: string, rec: MultipartResumeRecord | nul
   }
 }
 
-function uploadBlobToPresignedUrl(
-  url: string,
+const MULTIPART_PARALLEL_WORKERS = 3;
+const MULTIPART_MAX_RETRIES = 3;
+
+function uploadChunkThroughProxy(
+  token: string,
+  storagePath: string,
+  uploadId: string,
+  partNumber: number,
   chunk: Blob,
-  mimeType: string,
   onProgress: (loaded: number) => void,
-  registerXhr: (xhr: XMLHttpRequest | null) => void
+  registerXhr: (xhr: XMLHttpRequest) => void,
+  unregisterXhr: (xhr: XMLHttpRequest) => void
 ): Promise<string> {
   return new Promise((resolve, reject) => {
+    const qs = new URLSearchParams({
+      storagePath,
+      uploadId,
+      partNumber: String(partNumber),
+    });
     const xhr = new XMLHttpRequest();
     registerXhr(xhr);
-    xhr.open('PUT', url, true);
-    if (mimeType) {
-      xhr.setRequestHeader('Content-Type', mimeType);
-    }
+    xhr.open('POST', `/api/vault/files/multipart/upload-part?${qs.toString()}`, true);
+    xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+    xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+    xhr.setRequestHeader('x-part-size', String(chunk.size));
     xhr.upload.onprogress = (evt) => {
       if (evt.lengthComputable) onProgress(evt.loaded);
     };
     xhr.onload = () => {
-      registerXhr(null);
-      if (xhr.status >= 200 && xhr.status < 300) {
-        const etag = (xhr.getResponseHeader('ETag') || xhr.getResponseHeader('etag') || '').replace(/^"|"$/g, '');
-        if (!etag) {
-          reject(new Error('B2 CORS সেটিংসে ETag expose করা হয়নি। সেটিংস থেকে CORS নিয়মটি যোগ করুন।'));
+      unregisterXhr(xhr);
+      if (xhr.status === 401) {
+        reject(new UnauthorizedError());
+        return;
+      }
+      try {
+        const parsed = JSON.parse(xhr.responseText || '{}') as {
+          partNumber?: number;
+          etag?: string;
+          error?: string;
+        };
+        if (xhr.status >= 200 && xhr.status < 300 && parsed.etag) {
+          resolve(String(parsed.etag).replace(/^"|"$/g, ''));
           return;
         }
-        resolve(etag);
-      } else {
+        reject(new Error(parsed.error || `পার্ট আপলোড ব্যর্থ হয়েছে (HTTP ${xhr.status})।`));
+      } catch {
         reject(new Error(`পার্ট আপলোড ব্যর্থ হয়েছে (HTTP ${xhr.status})।`));
       }
     };
     xhr.onerror = () => {
-      registerXhr(null);
-      reject(new Error('সরাসরি B2 আপলোডে নেটওয়ার্ক/CORS ত্রুটি হয়েছে।'));
+      unregisterXhr(xhr);
+      reject(new Error('নেটওয়ার্ক ত্রুটির কারণে পার্ট আপলোড ব্যর্থ হয়েছে।'));
     };
     xhr.onabort = () => {
-      registerXhr(null);
+      unregisterXhr(xhr);
       const err = new Error('আপলোড বাতিল করা হয়েছে।') as Error & { code?: string };
       err.code = 'upload/canceled';
       reject(err);
@@ -484,6 +535,7 @@ function uploadVaultFileDirect(
     xhr.setRequestHeader('x-original-name', encodeURIComponent(file.name));
     xhr.setRequestHeader('x-folder-id', targetFolderId || '');
     xhr.setRequestHeader('x-mime-type', file.type || 'application/octet-stream');
+    xhr.setRequestHeader('x-file-size', String(file.size));
     if (dims.width) xhr.setRequestHeader('x-image-width', String(dims.width));
     if (dims.height) xhr.setRequestHeader('x-image-height', String(dims.height));
 
@@ -535,9 +587,10 @@ export function uploadVaultFile(
   targetFolderId: string,
   onProgress: (info: UploadProgressInfo) => void,
   options: UploadVaultOptions = {}
-): { promise: Promise<FileItem>; cancel: () => void } {
-  let activeXhr: XMLHttpRequest | null = null;
+): { promise: Promise<FileItem>; cancel: () => void; pause: () => void } {
+  const activeXhrs = new Set<XMLHttpRequest>();
   let cancelled = false;
+  let paused = false;
   let activeMultipart: { storagePath: string; uploadId: string; resumeKey: string } | null = null;
 
   const makeCanceledError = () => {
@@ -546,8 +599,17 @@ export function uploadVaultFile(
     return err;
   };
 
+  const makePausedError = () => {
+    const err = new Error('আপলোড বিরতিতে রাখা হয়েছে।') as Error & { code?: string };
+    err.code = 'upload/paused';
+    return err;
+  };
+
+  const sleep = (ms: number) => new Promise((r) => window.setTimeout(r, ms));
+
   const promise = (async () => {
     const dims = await readImageDimensions(file);
+    if (paused) throw makePausedError();
     if (cancelled) throw makeCanceledError();
 
     const shouldTryMultipart = options.useMultipart !== false && file.size >= MULTIPART_THRESHOLD_BYTES;
@@ -575,7 +637,7 @@ export function uploadVaultFile(
 
       if (!session) {
         const initRes = await apiJson<{
-          mode: 'direct-fallback' | 'b2-multipart';
+          mode: 'direct-fallback' | 'b2-multipart' | 'proxy-multipart';
           fileId?: string;
           uploadId?: string;
           storagePath?: string;
@@ -588,22 +650,25 @@ export function uploadVaultFile(
             name: resolvedName,
             size: file.size,
             mimeType: file.type || 'application/octet-stream',
+            folderId: targetFolderId || '',
           },
         });
 
         if (initRes.mode === 'direct-fallback' || !initRes.fileId || !initRes.uploadId || !initRes.storagePath) {
           if (cancelled) throw makeCanceledError();
           return uploadVaultFileDirect(token, file, resolvedName, targetFolderId, dims, onProgress, (x) => {
-            activeXhr = x;
+            if (x) activeXhrs.add(x);
+            else activeXhrs.clear();
           });
         }
 
+        const defaultPartSize = 16 * 1024 * 1024;
         session = {
           fileId: initRes.fileId,
           uploadId: initRes.uploadId,
           storagePath: initRes.storagePath,
-          partSize: initRes.partSize || MULTIPART_THRESHOLD_BYTES,
-          totalParts: initRes.totalParts || Math.max(1, Math.ceil(file.size / MULTIPART_THRESHOLD_BYTES)),
+          partSize: initRes.partSize || defaultPartSize,
+          totalParts: initRes.totalParts || Math.max(1, Math.ceil(file.size / (initRes.partSize || defaultPartSize))),
           name: resolvedName,
           size: file.size,
           lastModified: file.lastModified,
@@ -620,69 +685,97 @@ export function uploadVaultFile(
       };
 
       const completedMap = new Map<number, string>();
+      const partLoadedMap = new Map<number, number>();
       for (const p of existingParts) {
-        if (p.partNumber >= 1 && p.etag) completedMap.set(p.partNumber, p.etag.replace(/^"|"$/g, ''));
-      }
-
-      const partSize = session.partSize;
-      const totalParts = session.totalParts;
-      let uploadedBeforeCurrent = 0;
-      for (let i = 1; i <= totalParts; i++) {
-        if (completedMap.has(i)) {
-          const start = (i - 1) * partSize;
-          uploadedBeforeCurrent += Math.min(partSize, Math.max(0, file.size - start));
+        if (p.partNumber >= 1 && p.etag) {
+          completedMap.set(p.partNumber, p.etag.replace(/^"|"$/g, ''));
+          const start = (p.partNumber - 1) * session.partSize;
+          partLoadedMap.set(p.partNumber, Math.min(session.partSize, Math.max(0, file.size - start)));
         }
       }
-      if (uploadedBeforeCurrent > 0) {
+
+      const emitAggregateProgress = () => {
+        let sum = 0;
+        for (const v of partLoadedMap.values()) sum += v;
+        const clamped = Math.min(file.size, sum);
         onProgress({
-          progress: Math.min(99, Math.round((uploadedBeforeCurrent / Math.max(1, file.size)) * 100)),
-          bytesTransferred: uploadedBeforeCurrent,
+          progress: Math.min(99, Math.round((clamped / Math.max(1, file.size)) * 100)),
+          bytesTransferred: clamped,
           totalBytes: file.size,
         });
+      };
+
+      if (partLoadedMap.size > 0) emitAggregateProgress();
+
+      const pendingParts: number[] = [];
+      for (let partNumber = 1; partNumber <= session.totalParts; partNumber++) {
+        if (!completedMap.has(partNumber)) pendingParts.push(partNumber);
       }
 
-      for (let partNumber = 1; partNumber <= totalParts; partNumber++) {
-        if (cancelled) throw makeCanceledError();
-        if (completedMap.has(partNumber)) continue;
+      const currentSession = session;
+      let cursor = 0;
+      let firstError: unknown = null;
 
-        const start = (partNumber - 1) * partSize;
-        const end = Math.min(file.size, start + partSize);
-        const chunk = file.slice(start, end);
+      const worker = async () => {
+        while (!cancelled && !paused && !firstError) {
+          const idx = cursor;
+          cursor += 1;
+          if (idx >= pendingParts.length) return;
+          const partNumber = pendingParts[idx];
+          const start = (partNumber - 1) * currentSession.partSize;
+          const end = Math.min(file.size, start + currentSession.partSize);
+          const chunk = file.slice(start, end);
 
-        const signed = await apiJson<{ url: string }>('/api/vault/files/multipart/sign-part', {
-          method: 'POST',
-          token,
-          body: {
-            storagePath: session.storagePath,
-            uploadId: session.uploadId,
-            partNumber,
-          },
-        });
-
-        const etag = await uploadBlobToPresignedUrl(
-          signed.url,
-          chunk,
-          '',
-          (loaded) => {
-            const totalLoaded = uploadedBeforeCurrent + loaded;
-            onProgress({
-              progress: Math.min(99, Math.round((totalLoaded / Math.max(1, file.size)) * 100)),
-              bytesTransferred: totalLoaded,
-              totalBytes: file.size,
-            });
-          },
-          (x) => {
-            activeXhr = x;
+          let lastErr: unknown = null;
+          for (let attempt = 1; attempt <= MULTIPART_MAX_RETRIES; attempt++) {
+            if (cancelled || paused || firstError) return;
+            try {
+              const etag = await uploadChunkThroughProxy(
+                token,
+                currentSession.storagePath,
+                currentSession.uploadId,
+                partNumber,
+                chunk,
+                (loaded) => {
+                  partLoadedMap.set(partNumber, Math.min(chunk.size, loaded));
+                  emitAggregateProgress();
+                },
+                (xhr) => activeXhrs.add(xhr),
+                (xhr) => activeXhrs.delete(xhr)
+              );
+              completedMap.set(partNumber, etag);
+              partLoadedMap.set(partNumber, chunk.size);
+              emitAggregateProgress();
+              currentSession.updatedAt = Date.now();
+              saveMultipartResumeRecord(resumeKey, currentSession);
+              lastErr = null;
+              break;
+            } catch (err) {
+              lastErr = err;
+              partLoadedMap.set(partNumber, 0);
+              emitAggregateProgress();
+              if (paused) throw makePausedError();
+              if (cancelled || !isRetryableUploadError(err)) {
+                throw err;
+              }
+              if (attempt < MULTIPART_MAX_RETRIES) {
+                await sleep(computeRetryBackoffMs(attempt));
+              }
+            }
           }
-        );
+          if (lastErr) {
+            firstError = lastErr;
+            throw lastErr;
+          }
+        }
+      };
 
-        completedMap.set(partNumber, etag);
-        uploadedBeforeCurrent += chunk.size;
-        session.updatedAt = Date.now();
-        saveMultipartResumeRecord(resumeKey, session);
-      }
+      const workerCount = Math.min(MULTIPART_PARALLEL_WORKERS, Math.max(1, pendingParts.length));
+      await Promise.all(Array.from({ length: workerCount }, () => worker()));
 
+      if (paused) throw makePausedError();
       if (cancelled) throw makeCanceledError();
+      if (firstError) throw firstError;
 
       const partsPayload = Array.from(completedMap.entries())
         .sort((a, b) => a[0] - b[0])
@@ -692,9 +785,9 @@ export function uploadVaultFile(
         method: 'POST',
         token,
         body: {
-          fileId: session.fileId,
-          uploadId: session.uploadId,
-          storagePath: session.storagePath,
+          fileId: currentSession.fileId,
+          uploadId: currentSession.uploadId,
+          storagePath: currentSession.storagePath,
           name: resolvedName,
           originalName: file.name,
           folderId: targetFolderId || '',
@@ -713,17 +806,32 @@ export function uploadVaultFile(
     }
 
     return uploadVaultFileDirect(token, file, resolvedName, targetFolderId, dims, onProgress, (x) => {
-      activeXhr = x;
+      if (x) activeXhrs.add(x);
+      else activeXhrs.clear();
     });
   })();
 
+  const abortActiveXhrs = () => {
+    for (const xhr of Array.from(activeXhrs)) {
+      try {
+        xhr.abort();
+      } catch {
+        // ignore
+      }
+    }
+    activeXhrs.clear();
+  };
+
   return {
     promise,
+    pause: () => {
+      paused = true;
+      abortActiveXhrs();
+      // Keep activeMultipart & localStorage resume record intact so resume skips uploaded parts
+    },
     cancel: () => {
       cancelled = true;
-      if (activeXhr) {
-        activeXhr.abort();
-      }
+      abortActiveXhrs();
       if (activeMultipart) {
         const toAbort = activeMultipart;
         activeMultipart = null;
@@ -800,16 +908,47 @@ export async function fetchFileBlobUrl(token: string, fileId: string): Promise<s
   return URL.createObjectURL(blob);
 }
 
+export async function fetchSignedDownloadUrl(
+  token: string,
+  fileId: string,
+  download = false
+): Promise<{ url: string; expiresAt: number }> {
+  return apiJson<{ url: string; expiresAt: number }>(
+    `/api/vault/files/${encodeURIComponent(fileId)}/download-url`,
+    {
+      method: 'POST',
+      token,
+      body: { download },
+    }
+  );
+}
+
 export async function downloadVaultFile(token: string, file: FileItem): Promise<void> {
-  const blob = await fetchFileBlob(token, file.id, true);
-  const objUrl = URL.createObjectURL(blob);
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    const cachedOffline = await getOfflineCachedBlob(file.id);
+    if (!cachedOffline) {
+      throw new Error('অফলাইন মোডে আছেন — এই ফাইলটি অফলাইনের জন্য সংরক্ষিত নেই।');
+    }
+    const objUrl = URL.createObjectURL(cachedOffline);
+    const a = document.createElement('a');
+    a.href = objUrl;
+    a.download = file.name;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    window.setTimeout(() => URL.revokeObjectURL(objUrl), 2500);
+    return;
+  }
+
+  // Stream directly via short-lived signed URL with HTTP Range support (no whole-file memory buffering)
+  const { url } = await fetchSignedDownloadUrl(token, file.id, true);
   const a = document.createElement('a');
-  a.href = objUrl;
+  a.href = url;
   a.download = file.name;
+  a.rel = 'noopener noreferrer';
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
-  window.setTimeout(() => URL.revokeObjectURL(objUrl), 2500);
 }
 
 export async function downloadFilesAsZip(
@@ -1070,3 +1209,721 @@ export async function runAiMetadataSearch(
     body: { query, consent: true, files },
   });
 }
+
+// Phase 1: B2 -> D1 additive in-app migration
+export interface ImportB2MigrationResult {
+  ok: boolean;
+  imported: {
+    folders: number;
+    files: number;
+    notes: number;
+    storagePools: number;
+    activities: number;
+    devices: number;
+    revokedNonces: number;
+    hasPinHash: boolean;
+    hasLockout: boolean;
+  };
+  preservedSourceKey: string;
+}
+
+export async function importB2MigrationToD1(token: string): Promise<ImportB2MigrationResult> {
+  return apiJson<ImportB2MigrationResult>('/api/vault/migration/import-b2', {
+    method: 'POST',
+    token,
+  });
+}
+
+// Phase 1: Save extracted PDF / OCR text in D1
+export async function saveFileIndexedText(
+  token: string,
+  fileId: string,
+  text: string
+): Promise<FileItem> {
+  const data = await apiJson<{ file: Record<string, unknown> }>(
+    `/api/vault/files/${encodeURIComponent(fileId)}/index-text`,
+    {
+      method: 'POST',
+      token,
+      body: { text },
+    }
+  );
+  return mapFile(data.file);
+}
+
+// Phase 1: Real D1 Postcard Sharing
+export interface VaultFileShare {
+  id: string;
+  fileId: string;
+  token: string;
+  title: string;
+  messageBn: string;
+  accentHex: string;
+  expiresAt: string;
+  revoked: boolean;
+  createdAt: string;
+  publicPath?: string;
+}
+
+export async function fetchVaultShares(token: string): Promise<VaultFileShare[]> {
+  const data = await apiJson<{ shares: VaultFileShare[] }>('/api/vault/shares', { token });
+  return Array.isArray(data.shares) ? data.shares : [];
+}
+
+export async function createVaultShare(
+  token: string,
+  payload: {
+    fileId: string;
+    title: string;
+    messageBn: string;
+    accentHex?: string;
+    expiryDays: 1 | 7 | 30;
+  }
+): Promise<VaultFileShare> {
+  const data = await apiJson<{ share: VaultFileShare; publicPath?: string }>('/api/vault/shares', {
+    method: 'POST',
+    token,
+    body: payload,
+  });
+  return { ...data.share, ...(data.publicPath ? { publicPath: data.publicPath } : {}) };
+}
+
+export async function revokeVaultShare(token: string, shareId: string): Promise<void> {
+  await apiJson(`/api/vault/shares/${encodeURIComponent(shareId)}/revoke`, {
+    method: 'POST',
+    token,
+  });
+}
+
+export interface PublicSharePayload {
+  share: {
+    id: string;
+    title: string;
+    messageBn: string;
+    accentHex: string;
+    expiresAt: string;
+    createdAt: string;
+  };
+  file: {
+    id: string;
+    name: string;
+    extension: string;
+    category: FileItem['category'];
+    mimeType: string;
+    size: number;
+    previewUrl: string;
+    downloadUrl: string;
+  };
+}
+
+export async function fetchPublicShare(shareToken: string): Promise<PublicSharePayload> {
+  return apiJson<PublicSharePayload>(`/api/public/share/${encodeURIComponent(shareToken)}`);
+}
+
+// Phase 1: Real D1 Time Capsules
+export interface VaultTimeCapsule {
+  id: string;
+  title: string;
+  unlockDateIso: string;
+  createdAt: string;
+  openedAt?: string | null;
+  unlocked: boolean;
+  fileCount: number;
+  letter?: string;
+  fileIds: string[];
+}
+
+export async function fetchVaultCapsules(token: string): Promise<VaultTimeCapsule[]> {
+  const data = await apiJson<{ capsules: VaultTimeCapsule[] }>('/api/vault/capsules', { token });
+  return Array.isArray(data.capsules) ? data.capsules : [];
+}
+
+export async function createVaultCapsule(
+  token: string,
+  payload: {
+    title: string;
+    letter: string;
+    fileIds: string[];
+    unlockDateIso: string;
+  }
+): Promise<VaultTimeCapsule> {
+  const data = await apiJson<{ capsule: VaultTimeCapsule }>('/api/vault/capsules', {
+    method: 'POST',
+    token,
+    body: payload,
+  });
+  return data.capsule;
+}
+
+export async function openVaultCapsule(token: string, capsuleId: string): Promise<VaultTimeCapsule> {
+  const data = await apiJson<{ capsule: VaultTimeCapsule }>(
+    `/api/vault/capsules/${encodeURIComponent(capsuleId)}/open`,
+    {
+      method: 'POST',
+      token,
+    }
+  );
+  return data.capsule;
+}
+
+export async function deleteVaultCapsule(token: string, capsuleId: string): Promise<void> {
+  await apiJson(`/api/vault/capsules/${encodeURIComponent(capsuleId)}`, {
+    method: 'DELETE',
+    token,
+  });
+}
+
+// Phase 1: Real D1 Constellation Lines
+export interface VaultConstellationLine {
+  id: string;
+  name: string;
+  fromId: string;
+  toId: string;
+  fromLabel: string;
+  toLabel: string;
+  createdAt: string;
+}
+
+export async function fetchConstellationLines(token: string): Promise<VaultConstellationLine[]> {
+  const data = await apiJson<{ lines: VaultConstellationLine[] }>('/api/vault/constellations', { token });
+  return Array.isArray(data.lines) ? data.lines : [];
+}
+
+export async function createConstellationLine(
+  token: string,
+  payload: { fromId: string; toId: string; fromLabel: string; toLabel: string; name?: string }
+): Promise<VaultConstellationLine> {
+  const data = await apiJson<{ line: VaultConstellationLine }>('/api/vault/constellations', {
+    method: 'POST',
+    token,
+    body: payload,
+  });
+  return data.line;
+}
+
+export async function deleteConstellationLine(token: string, lineId: string): Promise<void> {
+  await apiJson(`/api/vault/constellations/${encodeURIComponent(lineId)}`, {
+    method: 'DELETE',
+    token,
+  });
+}
+
+export async function clearVaultConstellationLines(token: string): Promise<void> {
+  await apiJson('/api/vault/constellations', {
+    method: 'DELETE',
+    token,
+  });
+}
+
+// Phase 1: Real D1 PDF Bookmarks
+export interface VaultPdfBookmark {
+  id: string;
+  fileId: string;
+  pageNumber: number;
+  noteBn: string;
+  createdAt: string;
+}
+
+export async function fetchPdfBookmarks(token: string, fileId?: string): Promise<VaultPdfBookmark[]> {
+  const qs = fileId ? `?fileId=${encodeURIComponent(fileId)}` : '';
+  const data = await apiJson<{ bookmarks: VaultPdfBookmark[] }>(`/api/vault/bookmarks${qs}`, { token });
+  return Array.isArray(data.bookmarks) ? data.bookmarks : [];
+}
+
+export async function savePdfBookmark(
+  token: string,
+  payload: { fileId: string; pageNumber: number; noteBn: string }
+): Promise<VaultPdfBookmark> {
+  const data = await apiJson<{ bookmark: VaultPdfBookmark }>('/api/vault/bookmarks', {
+    method: 'POST',
+    token,
+    body: payload,
+  });
+  return data.bookmark;
+}
+
+export async function deletePdfBookmark(token: string, bookmarkId: string): Promise<void> {
+  await apiJson(`/api/vault/bookmarks/${encodeURIComponent(bookmarkId)}`, {
+    method: 'DELETE',
+    token,
+  });
+}
+
+// ============================================================
+// Phase 2 Storage Core: Encrypted S3-Compatible Accounts
+// ============================================================
+export type StorageAccountProvider =
+  | 'backblaze_b2'
+  | 'cloudflare_r2'
+  | 'mega_s4'
+  | 'custom_s3'
+  | 'google_drive';
+export type StorageAccountStatus = 'connected' | 'error' | 'untested' | 'paused';
+
+export interface StorageAccountItem {
+  id: string;
+  name: string;
+  provider: StorageAccountProvider;
+  source: 'env_primary' | 'user';
+  endpointHost: string;
+  region: string;
+  bucket: string;
+  pathPrefix: string;
+  quotaBytes: number;
+  enabled: boolean;
+  status: StorageAccountStatus;
+  lastError?: string | null;
+  lastTestedAt?: string | null;
+  usedBytesCache?: number | null;
+  hasCredentials: boolean;
+  fileCount: number;
+  usedBytesByFiles: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface StorageTestResult {
+  ok: boolean;
+  latencyMs: number;
+  messageBn: string;
+  steps: {
+    write: boolean;
+    read: boolean;
+    delete: boolean;
+  };
+  error?: string;
+  needsReconnect?: boolean;
+}
+
+export interface StorageAccountsResponse {
+  masterKeyConfigured: boolean;
+  masterKeyStatus: 'ok' | 'missing' | 'too_short';
+  masterKeyMessageBn?: string;
+  assignedLegacyFiles: number;
+  accounts: StorageAccountItem[];
+}
+
+export async function fetchStorageAccounts(token: string): Promise<StorageAccountsResponse> {
+  return apiJson<StorageAccountsResponse>('/api/storage-accounts', { token });
+}
+
+export async function testDraftStorageAccountApi(
+  token: string,
+  payload: {
+    provider: StorageAccountProvider;
+    endpointHost: string;
+    region?: string;
+    bucket: string;
+    pathPrefix?: string;
+    keyId: string;
+    applicationKey: string;
+  }
+): Promise<StorageTestResult> {
+  const data = await apiJson<{ ok: boolean; result: StorageTestResult }>(
+    '/api/storage-accounts/test-draft',
+    { method: 'POST', token, body: payload }
+  );
+  return data.result;
+}
+
+export async function createStorageAccountApi(
+  token: string,
+  payload: {
+    name: string;
+    provider: StorageAccountProvider;
+    endpointHost: string;
+    region?: string;
+    bucket: string;
+    pathPrefix?: string;
+    quotaBytes: number;
+    keyId: string;
+    applicationKey: string;
+    runTest?: boolean;
+  }
+): Promise<{ account: StorageAccountItem; testResult?: StorageTestResult }> {
+  return apiJson<{ account: StorageAccountItem; testResult?: StorageTestResult }>(
+    '/api/storage-accounts',
+    { method: 'POST', token, body: payload }
+  );
+}
+
+export async function updateStorageAccountApi(
+  token: string,
+  id: string,
+  patch: {
+    name?: string;
+    quotaBytes?: number;
+    enabled?: boolean;
+    endpointHost?: string;
+    region?: string;
+    bucket?: string;
+    pathPrefix?: string;
+    keyId?: string;
+    applicationKey?: string;
+  }
+): Promise<StorageAccountItem> {
+  const data = await apiJson<{ account: StorageAccountItem }>(
+    `/api/storage-accounts/${encodeURIComponent(id)}`,
+    { method: 'PATCH', token, body: patch }
+  );
+  return data.account;
+}
+
+export async function testStorageAccountApi(
+  token: string,
+  id: string
+): Promise<{ account: StorageAccountItem; testResult: StorageTestResult; usageTruncated?: boolean }> {
+  return apiJson<{ account: StorageAccountItem; testResult: StorageTestResult; usageTruncated?: boolean }>(
+    `/api/storage-accounts/${encodeURIComponent(id)}/test`,
+    { method: 'POST', token }
+  );
+}
+
+export async function deleteStorageAccountApi(
+  token: string,
+  id: string,
+  confirmUnlink = false
+): Promise<{ ok: boolean; unlinkedFiles: number }> {
+  return apiJson<{ ok: boolean; unlinkedFiles: number }>(
+    `/api/storage-accounts/${encodeURIComponent(id)}`,
+    { method: 'DELETE', token, body: { confirmUnlink } }
+  );
+}
+
+// ============================================================
+// Phase 4: Google Drive OAuth & Resumable Chunked Upload API
+// ============================================================
+
+export interface GoogleDriveSettingsResponse {
+  configured: boolean;
+  masterKeyConfigured: boolean;
+  masterKeyStatus: 'ok' | 'missing' | 'too_short';
+  masterKeyMessageBn?: string;
+  clientIdPreview: string;
+  hasClientSecret: boolean;
+  redirectUri: string;
+  scope: string;
+  scopeNoteBn: string;
+}
+
+export async function fetchGoogleDriveSettings(token: string): Promise<GoogleDriveSettingsResponse> {
+  return apiJson<GoogleDriveSettingsResponse>('/api/google-drive/settings', { token });
+}
+
+export async function saveGoogleDriveSettings(
+  token: string,
+  payload: { clientId?: string; clientSecret?: string }
+): Promise<GoogleDriveSettingsResponse> {
+  return apiJson<GoogleDriveSettingsResponse>('/api/google-drive/settings', {
+    method: 'PUT',
+    token,
+    body: payload,
+  });
+}
+
+export async function startGoogleDriveOAuth(token: string, label?: string): Promise<string> {
+  const data = await apiJson<{ url: string }>('/api/google-drive/oauth/start', {
+    method: 'POST',
+    token,
+    body: label ? { label } : {},
+  });
+  return data.url;
+}
+
+export async function reconnectGoogleDriveAccount(token: string, accountId: string): Promise<string> {
+  const data = await apiJson<{ url: string }>(
+    `/api/google-drive/accounts/${encodeURIComponent(accountId)}/reconnect`,
+    { method: 'POST', token }
+  );
+  return data.url;
+}
+
+export async function testGoogleDriveAccountApi(
+  token: string,
+  accountId: string
+): Promise<{ account: StorageAccountItem; testResult: StorageTestResult }> {
+  return apiJson<{ account: StorageAccountItem; testResult: StorageTestResult }>(
+    `/api/google-drive/accounts/${encodeURIComponent(accountId)}/test`,
+    { method: 'POST', token }
+  );
+}
+
+/**
+ * Sequential resumable upload to Google Drive in exact 256 KiB-multiple chunks.
+ */
+export async function uploadFileToGoogleDriveResumable(
+  token: string,
+  accountId: string,
+  file: File,
+  folderId = '',
+  onProgress?: (info: { bytesTransferred: number; totalBytes: number; progress: number }) => void
+): Promise<FileItem> {
+  const init = await apiJson<{
+    fileId: string;
+    storageId: string;
+    sessionUrl: string;
+    chunkSize: number;
+    totalParts: number;
+  }>('/api/google-drive/upload/init', {
+    method: 'POST',
+    token,
+    body: {
+      accountId,
+      name: file.name,
+      mimeType: file.type || 'application/octet-stream',
+      totalSize: file.size,
+      folderId,
+    },
+  });
+
+  const chunkSize = Math.max(256 * 1024, Math.floor(init.chunkSize / (256 * 1024)) * (256 * 1024));
+  let offset = 0;
+  try {
+    while (offset < file.size || (file.size === 0 && offset === 0)) {
+      const end = Math.min(file.size, offset + chunkSize);
+      const blob = file.slice(offset, end);
+      const params = new URLSearchParams({
+        accountId,
+        fileId: init.fileId,
+        sessionUrl: init.sessionUrl,
+        name: file.name,
+        mimeType: file.type || 'application/octet-stream',
+        folderId,
+        start: String(offset),
+        totalSize: String(file.size),
+        chunkLength: String(blob.size),
+      });
+      const res = await fetch(`/api/google-drive/upload/chunk?${params.toString()}`, {
+        method: 'PUT',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': file.type || 'application/octet-stream',
+        },
+        body: blob,
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        done?: boolean;
+        nextByte?: number;
+        file?: FileItem;
+        error?: string;
+      };
+      if (!res.ok) {
+        if (res.status === 401) throw new UnauthorizedError(data.error);
+        throw new Error(data.error || `Google Drive আপলোড ব্যর্থ (${res.status})।`);
+      }
+      if (data.done && data.file) {
+        onProgress?.({ bytesTransferred: file.size, totalBytes: file.size, progress: 100 });
+        return data.file;
+      }
+      offset = typeof data.nextByte === 'number' && data.nextByte > offset ? data.nextByte : end;
+      onProgress?.({
+        bytesTransferred: Math.min(file.size, offset),
+        totalBytes: file.size,
+        progress: file.size > 0 ? Math.min(99, Math.round((offset / file.size) * 100)) : 100,
+      });
+      if (file.size === 0) break;
+    }
+    throw new Error('Google Drive আপলোড অসম্পূর্ণ রয়ে গেছে।');
+  } catch (err) {
+    await apiJson('/api/google-drive/upload/abort', {
+      method: 'POST',
+      token,
+      body: { accountId, sessionUrl: init.sessionUrl },
+    }).catch(() => undefined);
+    throw err;
+  }
+}
+
+// ============================================================
+// Phase 6: Storage Routing, Backup Rules, Transfer Jobs & Scanner
+// ============================================================
+
+export type UploadDestinationMode = 'auto' | 'manual';
+export type AutoStrategy = 'most_free' | 'priority_order';
+export type RoutingCategory = 'any' | 'image' | 'video' | 'document' | 'audio' | 'archive' | 'other';
+
+export interface RoutingRuleItem {
+  id: string;
+  label: string;
+  enabled: boolean;
+  category: RoutingCategory;
+  folderId: string;
+  minSizeBytes: number;
+  maxSizeBytes: number;
+  targetStorageId: string;
+}
+
+export interface FolderBackupRuleItem {
+  id: string;
+  folderId: string;
+  targetStorageId: string;
+  enabled: boolean;
+}
+
+export interface UploadRoutingConfigDto {
+  mode: UploadDestinationMode;
+  manualStorageId: string;
+  autoStrategy: AutoStrategy;
+  priorityOrder: string[];
+  rules: RoutingRuleItem[];
+  folderBackups: FolderBackupRuleItem[];
+}
+
+export interface DestinationResolutionDto {
+  selectedAccount: StorageAccountItem | null;
+  matchedBy: 'rule' | 'manual' | 'most_free' | 'priority_order' | 'fallback' | 'none';
+  matchedRuleId?: string;
+  reasonBn: string;
+  backupTargetIds: string[];
+  skippedAccounts: Array<{ id: string; name: string; reason: 'paused' | 'unhealthy' | 'full' }>;
+}
+
+export async function fetchStorageRouting(token: string): Promise<UploadRoutingConfigDto> {
+  const data = await apiJson<{ config: UploadRoutingConfigDto }>('/api/storage-routing', { token });
+  return data.config;
+}
+
+export async function saveStorageRouting(
+  token: string,
+  config: UploadRoutingConfigDto
+): Promise<UploadRoutingConfigDto> {
+  const data = await apiJson<{ config: UploadRoutingConfigDto }>('/api/storage-routing', {
+    method: 'PUT',
+    token,
+    body: { config },
+  });
+  return data.config;
+}
+
+export async function resolveUploadDestinationApi(
+  token: string,
+  file: { category: string; size: number; folderId?: string }
+): Promise<DestinationResolutionDto> {
+  return apiJson<DestinationResolutionDto>('/api/storage-routing/resolve', {
+    method: 'POST',
+    token,
+    body: file,
+  });
+}
+
+export interface TransferJobItem {
+  id: string;
+  kind: 'copy' | 'move' | 'backup';
+  fileId: string;
+  sourceStorageId: string;
+  targetStorageId: string;
+  sourcePath: string;
+  targetPath: string;
+  targetUploadId?: string | null;
+  totalSize: number;
+  partSize: number;
+  transferredBytes: number;
+  nextPartNumber: number;
+  status: 'pending' | 'running' | 'paused' | 'completed' | 'failed' | 'cancelled';
+  errorMessage?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export async function fetchTransferJobs(token: string): Promise<TransferJobItem[]> {
+  const data = await apiJson<{ jobs: TransferJobItem[] }>('/api/transfer-jobs', { token });
+  return Array.isArray(data.jobs) ? data.jobs : [];
+}
+
+export async function createTransferJobApi(
+  token: string,
+  payload: { kind: 'copy' | 'move' | 'backup'; fileId: string; targetStorageId: string }
+): Promise<TransferJobItem> {
+  const data = await apiJson<{ job: TransferJobItem }>('/api/transfer-jobs', {
+    method: 'POST',
+    token,
+    body: payload,
+  });
+  return data.job;
+}
+
+export async function stepTransferJobApi(
+  token: string,
+  jobId: string
+): Promise<{
+  job: TransferJobItem;
+  done: boolean;
+  verifiedSize?: number;
+  copiedFile?: Record<string, unknown>;
+  warning?: string;
+}> {
+  return apiJson(`/api/transfer-jobs/${encodeURIComponent(jobId)}/step`, {
+    method: 'POST',
+    token,
+  });
+}
+
+export async function pauseTransferJobApi(token: string, jobId: string): Promise<TransferJobItem> {
+  const data = await apiJson<{ job: TransferJobItem }>(
+    `/api/transfer-jobs/${encodeURIComponent(jobId)}/pause`,
+    { method: 'POST', token }
+  );
+  return data.job;
+}
+
+export async function cancelTransferJobApi(token: string, jobId: string): Promise<TransferJobItem> {
+  const data = await apiJson<{ job: TransferJobItem }>(
+    `/api/transfer-jobs/${encodeURIComponent(jobId)}/cancel`,
+    { method: 'POST', token }
+  );
+  return data.job;
+}
+
+export interface ScannedOrphanDto {
+  storagePath: string;
+  name: string;
+  size: number;
+  mimeType: string;
+  category: string;
+  modifiedAt?: string;
+}
+
+export interface ScannedMissingDto {
+  id: string;
+  name: string;
+  storagePath: string;
+  size: number;
+  category: string;
+  createdAt: string;
+}
+
+export interface StorageScanResultDto {
+  storageId: string;
+  accountName: string;
+  provider: string;
+  scannedObjectCount: number;
+  truncated: boolean;
+  orphans: ScannedOrphanDto[];
+  missingFromStorage: ScannedMissingDto[];
+  missingCheckNoteBn?: string;
+}
+
+export async function scanStorageAccountApi(
+  token: string,
+  storageId: string
+): Promise<StorageScanResultDto> {
+  return apiJson<StorageScanResultDto>(
+    `/api/storage-accounts/${encodeURIComponent(storageId)}/scan`,
+    { method: 'POST', token }
+  );
+}
+
+export async function importOrphanObjectsApi(
+  token: string,
+  storageId: string,
+  items: Array<{ storagePath: string; name: string; size: number; mimeType?: string; folderId?: string }>
+): Promise<{ imported: Record<string, unknown>[]; skipped: number }> {
+  return apiJson(`/api/storage-accounts/${encodeURIComponent(storageId)}/import-orphans`, {
+    method: 'POST',
+    token,
+    body: { items },
+  });
+}
+
+
+

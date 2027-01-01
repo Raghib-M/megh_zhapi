@@ -5,41 +5,58 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Pause,
+  Play,
   RotateCcw,
   Trash2,
   Upload,
   X,
 } from 'lucide-react';
 import type { UploadTask } from '../types/cloud';
+import type { PendingResumeEntry } from '../utils/uploadResilience';
+import { formatEtaBn } from '../utils/uploadResilience';
 import { formatBytesBn, formatNumberBn } from '../utils/formatBn';
 import { computeBandwidthSnapshot, formatSpeedBn } from '../utils/spatialHelpers';
 import { RaindropUploadStage } from './RaindropUploadStage';
 
 interface UploadQueueDrawerProps {
   tasks: UploadTask[];
+  pendingResumes?: PendingResumeEntry[];
   minimized: boolean;
   onToggleMinimize: () => void;
+  onPause?: (id: string) => void;
+  onResume?: (id: string) => void;
   onCancel: (id: string) => void;
   onRetry: (id: string) => void;
+  onResumePendingFile?: (entry: PendingResumeEntry, file: File) => void;
+  onDismissPending?: (resumeKey: string) => void;
   onClearFinished: () => void;
   onClose: () => void;
 }
 
 export const UploadQueueDrawer: React.FC<UploadQueueDrawerProps> = ({
   tasks,
+  pendingResumes = [],
   minimized,
   onToggleMinimize,
+  onPause,
+  onResume,
   onCancel,
   onRetry,
+  onResumePendingFile,
+  onDismissPending,
   onClearFinished,
   onClose,
 }) => {
   const prevSampleRef = useRef<{ bytes: number; ts: number } | null>(null);
+  const resumePickerRef = useRef<HTMLInputElement | null>(null);
+  const activeResumeRef = useRef<PendingResumeEntry | null>(null);
   const [speedHistory, setSpeedHistory] = useState<number[]>([]);
   const [liveSpeed, setLiveSpeed] = useState(0);
   const [liveEta, setLiveEta] = useState<number | null>(null);
 
   const activeCount = tasks.filter((t) => t.status === 'uploading' || t.status === 'queued').length;
+  const pausedCount = tasks.filter((t) => t.status === 'paused').length;
   const doneCount = tasks.filter((t) => t.status === 'completed').length;
   const errorCount = tasks.filter((t) => t.status === 'error').length;
 
@@ -62,7 +79,12 @@ export const UploadQueueDrawer: React.FC<UploadQueueDrawerProps> = ({
     }
   }, [tasks, activeCount]);
 
-  if (tasks.length === 0) return null;
+  // Filter out pending resume entries already shown in active tasks list
+  const visiblePending = pendingResumes.filter(
+    (entry) => !tasks.some((t) => t.file.name === entry.name && t.file.size === entry.size)
+  );
+
+  if (tasks.length === 0 && visiblePending.length === 0) return null;
 
   const maxSpeed = Math.max(1, ...speedHistory);
   const sparkPoints =
@@ -81,6 +103,22 @@ export const UploadQueueDrawer: React.FC<UploadQueueDrawerProps> = ({
       aria-label="আপলোডের তালিকা"
       className="fixed bottom-24 md:bottom-5 right-3 md:right-6 z-40 w-[calc(100vw-1.5rem)] max-w-sm rounded-[18px] border border-[var(--mj-border)] bg-[var(--mj-sidebar)]/94 backdrop-blur-xl shadow-[0_24px_60px_-18px_rgba(0,0,0,0.65)] overflow-hidden mj-slide-up"
     >
+      {/* Hidden picker for resuming unfinished multipart uploads after reload */}
+      <input
+        ref={resumePickerRef}
+        type="file"
+        className="hidden"
+        onChange={(e) => {
+          const picked = e.target.files?.[0];
+          const entry = activeResumeRef.current;
+          activeResumeRef.current = null;
+          e.target.value = '';
+          if (picked && entry && onResumePendingFile) {
+            onResumePendingFile(entry, picked);
+          }
+        }}
+      />
+
       {/* Header */}
       <div className="flex items-center justify-between gap-2 px-4 py-3 border-b border-[var(--mj-border)] bg-[var(--mj-panel)]/70">
         <div className="flex items-center gap-2.5 min-w-0">
@@ -93,8 +131,12 @@ export const UploadQueueDrawer: React.FC<UploadQueueDrawerProps> = ({
             <div className="text-sm font-medium truncate">
               {activeCount > 0
                 ? `${formatNumberBn(activeCount)} টি ফাইল আপলোড হচ্ছে`
+                : pausedCount > 0
+                ? `${formatNumberBn(pausedCount)} টি আপলোড বিরতিতে`
                 : errorCount > 0
                 ? `${formatNumberBn(errorCount)} টি ফাইল ব্যর্থ হয়েছে`
+                : visiblePending.length > 0
+                ? `${formatNumberBn(visiblePending.length)} টি অসমাপ্ত আপলোড`
                 : `${formatNumberBn(doneCount)} টি ফাইল সম্পন্ন`}
             </div>
           </div>
@@ -118,7 +160,7 @@ export const UploadQueueDrawer: React.FC<UploadQueueDrawerProps> = ({
           >
             {minimized ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
           </button>
-          {activeCount === 0 && (
+          {activeCount === 0 && pausedCount === 0 && (
             <button
               type="button"
               onClick={onClose}
@@ -134,7 +176,7 @@ export const UploadQueueDrawer: React.FC<UploadQueueDrawerProps> = ({
       {/* Signature moment: thumbnail raindrops falling into rising-water ঝাঁপি */}
       {!minimized && activeCount > 0 && <RaindropUploadStage tasks={tasks} />}
 
-      {/* Real-time bandwidth & velocity visualizer (only shown when uploading) */}
+      {/* Real-time bandwidth & velocity visualizer */}
       {!minimized && activeCount > 0 && (
         <div className="px-4 py-2.5 border-b border-[var(--mj-border)]/70 bg-[var(--mj-bg)]/55 flex items-center justify-between gap-3">
           <div className="space-y-0.5 text-xs tabular-nums min-w-0">
@@ -143,7 +185,7 @@ export const UploadQueueDrawer: React.FC<UploadQueueDrawerProps> = ({
               <span>{formatSpeedBn(liveSpeed)}</span>
             </div>
             <div className="text-[10px] text-[var(--mj-text-muted)]">
-              {liveEta !== null ? `আনুমানিক বাকি ${formatNumberBn(liveEta)} সেকেন্ড` : 'গতি পরিমাপ হচ্ছে…'}
+              {formatEtaBn(liveEta)}
             </div>
           </div>
           <svg
@@ -175,8 +217,49 @@ export const UploadQueueDrawer: React.FC<UploadQueueDrawerProps> = ({
         </div>
       )}
 
+      {/* Unfinished uploads discovered from before reload */}
+      {!minimized && visiblePending.length > 0 && (
+        <div className="px-4 py-3 border-b border-[var(--mj-border)]/70 bg-[var(--mj-accent)]/10 space-y-2">
+          <p className="text-[11px] font-medium text-[var(--mj-accent)]">
+            রিলোডের আগের অসমাপ্ত আপলোড — একই ফাইল বেছে বাকি অংশ থেকে চালু করুন
+          </p>
+          {visiblePending.map((entry) => (
+            <div key={entry.resumeKey} className="flex items-center justify-between gap-2 text-xs">
+              <div className="min-w-0">
+                <div className="truncate font-medium text-[var(--mj-text)]">{entry.name}</div>
+                <div className="text-[10px] text-[var(--mj-text-muted)] tabular-nums">
+                  {formatBytesBn(entry.size)}
+                </div>
+              </div>
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    activeResumeRef.current = entry;
+                    resumePickerRef.current?.click();
+                  }}
+                  className="px-2 py-1 rounded bg-[var(--mj-accent)] text-[#0B1026] text-[10px] font-semibold cursor-pointer"
+                >
+                  চালু করুন
+                </button>
+                {onDismissPending && (
+                  <button
+                    type="button"
+                    onClick={() => onDismissPending(entry.resumeKey)}
+                    aria-label={`${entry.name} তালিকা থেকে সরান`}
+                    className="p-1 rounded text-[var(--mj-text-muted)] hover:text-[var(--mj-danger)] cursor-pointer"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
       {/* Queue list */}
-      {!minimized && (
+      {!minimized && tasks.length > 0 && (
         <div className="max-h-72 overflow-y-auto divide-y divide-[var(--mj-border)]/70">
           {tasks.map((task, idx) => (
             <div
@@ -194,6 +277,7 @@ export const UploadQueueDrawer: React.FC<UploadQueueDrawerProps> = ({
                     <span className="mx-1.5" aria-hidden="true">·</span>
                     {task.status === 'uploading' && `${formatNumberBn(task.progress)}%`}
                     {task.status === 'queued' && 'অপেক্ষমাণ'}
+                    {task.status === 'paused' && `বিরতি (${formatNumberBn(task.progress)}%)`}
                     {task.status === 'completed' && 'সম্পন্ন'}
                     {task.status === 'cancelled' && 'বাতিল'}
                     {task.status === 'error' && 'ব্যর্থ'}
@@ -204,7 +288,27 @@ export const UploadQueueDrawer: React.FC<UploadQueueDrawerProps> = ({
                   {task.status === 'completed' && (
                     <CheckCircle2 className="w-4 h-4 text-[var(--mj-secondary)] mj-check-pop" />
                   )}
-                  {(task.status === 'uploading' || task.status === 'queued') && (
+                  {task.status === 'uploading' && onPause && (
+                    <button
+                      type="button"
+                      onClick={() => onPause(task.id)}
+                      aria-label={`${task.resolvedName} বিরতি দিন`}
+                      className="p-1 rounded hover:bg-[var(--mj-elevated)] text-[var(--mj-accent)] cursor-pointer transition"
+                    >
+                      <Pause className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                  {task.status === 'paused' && onResume && (
+                    <button
+                      type="button"
+                      onClick={() => onResume(task.id)}
+                      aria-label={`${task.resolvedName} পুনরায় চালু করুন`}
+                      className="p-1 rounded hover:bg-[var(--mj-elevated)] text-[var(--mj-secondary)] cursor-pointer transition"
+                    >
+                      <Play className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                  {(task.status === 'uploading' || task.status === 'queued' || task.status === 'paused') && (
                     <button
                       type="button"
                       onClick={() => onCancel(task.id)}
@@ -227,10 +331,14 @@ export const UploadQueueDrawer: React.FC<UploadQueueDrawerProps> = ({
                 </div>
               </div>
 
-              {(task.status === 'uploading' || task.status === 'queued') && (
+              {(task.status === 'uploading' || task.status === 'queued' || task.status === 'paused') && (
                 <div className="h-1.5 w-full rounded-full bg-[var(--mj-bg)] overflow-hidden">
                   <div
-                    className="h-full rounded-full bg-gradient-to-r from-[var(--mj-primary)] to-[var(--mj-secondary)] mj-progress-shimmer transition-all duration-150"
+                    className={`h-full rounded-full transition-all duration-150 ${
+                      task.status === 'paused'
+                        ? 'bg-[var(--mj-accent)]/70'
+                        : 'bg-gradient-to-r from-[var(--mj-primary)] to-[var(--mj-secondary)] mj-progress-shimmer'
+                    }`}
                     style={{ width: `${Math.max(4, task.progress)}%` }}
                   />
                 </div>

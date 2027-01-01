@@ -9,7 +9,8 @@ export const ARCHIVE_EXTENSIONS = ['zip', 'rar', '7z', 'tar', 'gz'];
 // Formats whose active content must never be executed inside preview iframes
 export const DANGEROUS_ACTIVE_EXTENSIONS = ['html', 'htm', 'xhtml', 'svg', 'js', 'mjs', 'cjs', 'php', 'sh'];
 
-export const MAX_UPLOAD_SIZE_BYTES = 500 * 1024 * 1024; // 500 MB per file
+// Large files (>5 MiB) upload in streamed 16-90 MiB multipart chunks with no 90/500 MB cap.
+export const MAX_UPLOAD_SIZE_BYTES = Number.MAX_SAFE_INTEGER;
 
 export const DEFAULT_STORAGE_QUOTA_BYTES = 10 * 1024 * 1024 * 1024; // 10 GB (Backblaze B2 free tier)
 
@@ -113,9 +114,6 @@ export function validateUploadFile(file: { name: string; size: number }): { vali
   }
   if (file.size <= 0) {
     return { valid: false, reasonBn: 'খালি ফাইল আপলোড করা যাবে না।' };
-  }
-  if (file.size > MAX_UPLOAD_SIZE_BYTES) {
-    return { valid: false, reasonBn: 'একক ফাইলের সর্বোচ্চ সীমা ৫০০ এমবি।' };
   }
   return { valid: true };
 }

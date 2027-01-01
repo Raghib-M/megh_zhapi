@@ -152,6 +152,8 @@ export interface FileItem {
   dominantColor?: string;
   capturedAt?: Date | null;
   offlinePinned?: boolean;
+  indexedText?: string;
+  storageId?: string;
   createdAt: Date;
   updatedAt: Date;
   trashedAt?: Date | null;

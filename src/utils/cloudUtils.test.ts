@@ -123,10 +123,10 @@ test('duplicate filename resolution appends incrementing counter', () => {
   assert.equal(resolveDuplicateName('fresh.txt', existing), 'fresh.txt');
 });
 
-test('upload validation rejects empty or oversized files', () => {
+test('upload validation rejects empty files and allows large multipart files', () => {
   assert.equal(validateUploadFile({ name: 'ok.pdf', size: 1024 }).valid, true);
   assert.equal(validateUploadFile({ name: 'empty.txt', size: 0 }).valid, false);
-  assert.equal(validateUploadFile({ name: 'huge.mp4', size: 600 * 1024 * 1024 }).valid, false);
+  assert.equal(validateUploadFile({ name: 'huge.mp4', size: 600 * 1024 * 1024 }).valid, true);
 });
 
 test('storage statistics compute real active/trashed counts and totals', () => {

@@ -10,12 +10,22 @@ import {
   normalizeVaultDb,
   type PinLockState,
   type StoredActivity,
+  type StoredConstellationLine,
   type StoredDevice,
   type StoredFileItem,
+  type StoredFileShare,
   type StoredFolder,
+  type StoredPdfBookmark,
   type StoredPreferences,
   type StoredQuickNote,
+  type StoredStorageAccount,
   type StoredStoragePool,
+  type StoredTimeCapsule,
+  type StoredTransferJob,
+  type StoredUploadSession,
+  type StorageAccountProvider,
+  type StorageAccountSource,
+  type StorageAccountStatus,
   type VaultDb,
 } from './vaultCore';
 
@@ -147,6 +157,126 @@ export const SCHEMA_STATEMENTS: readonly string[] = [
   `CREATE INDEX IF NOT EXISTS idx_folders_parent_trashed ON folders (parent_id, trashed)`,
   `CREATE INDEX IF NOT EXISTS idx_activities_created ON activities (created_at DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_notes_pinned_updated ON notes (pinned DESC, updated_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS file_shares (
+    id TEXT PRIMARY KEY,
+    token TEXT NOT NULL UNIQUE,
+    file_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    message_bn TEXT NOT NULL DEFAULT '',
+    accent_hex TEXT NOT NULL DEFAULT '#5FC9BC',
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    revoked INTEGER NOT NULL DEFAULT 0
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_file_shares_token ON file_shares (token)`,
+  `CREATE INDEX IF NOT EXISTS idx_file_shares_file_id ON file_shares (file_id)`,
+  `CREATE TABLE IF NOT EXISTS time_capsules (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    letter TEXT NOT NULL DEFAULT '',
+    file_ids_json TEXT NOT NULL DEFAULT '[]',
+    unlock_date_iso TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    opened_at TEXT
+  )`,
+  `CREATE TABLE IF NOT EXISTS constellation_lines (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    from_id TEXT NOT NULL,
+    to_id TEXT NOT NULL,
+    from_label TEXT NOT NULL,
+    to_label TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS pdf_bookmarks (
+    id TEXT PRIMARY KEY,
+    file_id TEXT NOT NULL,
+    page_number INTEGER NOT NULL,
+    note_bn TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    UNIQUE(file_id, page_number)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_pdf_bookmarks_file ON pdf_bookmarks (file_id, page_number)`,
+  `CREATE TABLE IF NOT EXISTS storage_accounts (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    provider TEXT NOT NULL DEFAULT 'backblaze_b2',
+    source TEXT NOT NULL DEFAULT 'user',
+    endpoint_host TEXT NOT NULL,
+    region TEXT NOT NULL,
+    bucket TEXT NOT NULL,
+    path_prefix TEXT NOT NULL DEFAULT '',
+    quota_bytes INTEGER NOT NULL DEFAULT 10737418240,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    status TEXT NOT NULL DEFAULT 'untested',
+    last_error TEXT,
+    last_tested_at TEXT,
+    used_bytes_cache INTEGER,
+    credentials_enc TEXT,
+    has_credentials INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS upload_sessions (
+    id TEXT PRIMARY KEY,
+    storage_id TEXT NOT NULL,
+    storage_path TEXT NOT NULL,
+    upload_id TEXT NOT NULL,
+    file_name TEXT NOT NULL,
+    mime_type TEXT NOT NULL DEFAULT 'application/octet-stream',
+    total_size INTEGER NOT NULL DEFAULT 0,
+    part_size INTEGER NOT NULL DEFAULT 16777216,
+    total_parts INTEGER NOT NULL DEFAULT 1,
+    parts_json TEXT NOT NULL DEFAULT '[]',
+    folder_id TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'active',
+    error_message TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_upload_sessions_status ON upload_sessions (status, updated_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_upload_sessions_storage ON upload_sessions (storage_id)`,
+  `CREATE TABLE IF NOT EXISTS transfer_jobs (
+    id TEXT PRIMARY KEY,
+    kind TEXT NOT NULL DEFAULT 'copy',
+    file_id TEXT NOT NULL,
+    source_storage_id TEXT NOT NULL,
+    target_storage_id TEXT NOT NULL,
+    source_path TEXT NOT NULL,
+    target_path TEXT NOT NULL,
+    target_upload_id TEXT,
+    total_size INTEGER NOT NULL DEFAULT 0,
+    part_size INTEGER NOT NULL DEFAULT 16777216,
+    transferred_bytes INTEGER NOT NULL DEFAULT 0,
+    next_part_number INTEGER NOT NULL DEFAULT 1,
+    parts_json TEXT NOT NULL DEFAULT '[]',
+    status TEXT NOT NULL DEFAULT 'pending',
+    error_message TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_transfer_jobs_status ON transfer_jobs (status, updated_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_transfer_jobs_file ON transfer_jobs (file_id)`,
+  `CREATE TABLE IF NOT EXISTS app_secrets (
+    key TEXT PRIMARY KEY,
+    value_enc TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS oauth_states (
+    state TEXT PRIMARY KEY,
+    nonce_hash TEXT NOT NULL,
+    action TEXT NOT NULL DEFAULT 'connect',
+    account_id TEXT,
+    label TEXT,
+    origin TEXT NOT NULL,
+    expires_at TEXT NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_oauth_states_expires ON oauth_states (expires_at)`,
+  `CREATE TABLE IF NOT EXISTS app_settings (
+    key TEXT PRIMARY KEY,
+    value_json TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  )`,
 ];
 
 function safeJsonArray(raw: unknown): string[] {
@@ -170,10 +300,12 @@ export async function ensureSchema(sql: SqlDatabase): Promise<void> {
   );
   await sql.batch(stmts);
 
-  // Additive Phase 4 columns for existing SQLite / D1 databases
+  // Additive Phase 4 + Storage Hub Phase 1 columns for existing SQLite / D1 databases
   for (const colSql of [
     `ALTER TABLE files ADD COLUMN thumb_data_url TEXT`,
     `ALTER TABLE files ADD COLUMN dominant_color TEXT`,
+    `ALTER TABLE files ADD COLUMN indexed_text TEXT`,
+    `ALTER TABLE files ADD COLUMN storage_id TEXT`,
   ]) {
     try {
       await sql.prepare(colSql).run();
@@ -181,9 +313,30 @@ export async function ensureSchema(sql: SqlDatabase): Promise<void> {
       // column already exists
     }
   }
+  try {
+    await sql.prepare(`CREATE INDEX IF NOT EXISTS idx_files_storage_id ON files (storage_id)`).run();
+  } catch {
+    // ignore
+  }
   await sql
     .prepare(`INSERT OR IGNORE INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)`)
     .bind(2, '0002_media_metadata', new Date().toISOString())
+    .run();
+  await sql
+    .prepare(`INSERT OR IGNORE INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)`)
+    .bind(3, '0003_phase1_real_features', new Date().toISOString())
+    .run();
+  await sql
+    .prepare(`INSERT OR IGNORE INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)`)
+    .bind(4, '0004_phase2_storage_core', new Date().toISOString())
+    .run();
+  await sql
+    .prepare(`INSERT OR IGNORE INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)`)
+    .bind(5, '0005_phase4_google_drive', new Date().toISOString())
+    .run();
+  await sql
+    .prepare(`INSERT OR IGNORE INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)`)
+    .bind(6, '0006_phase6_management', new Date().toISOString())
     .run();
 }
 
@@ -232,6 +385,8 @@ function rowToFile(row: Record<string, unknown>): StoredFileItem {
     ...(row.dominant_color != null ? { dominantColor: String(row.dominant_color) } : {}),
     ...(row.captured_at != null ? { capturedAt: String(row.captured_at) } : {}),
     ...(row.offline_pinned != null ? { offlinePinned: Boolean(Number(row.offline_pinned)) } : {}),
+    ...(row.indexed_text != null ? { indexedText: String(row.indexed_text) } : {}),
+    ...(row.storage_id != null && String(row.storage_id) !== '' ? { storageId: String(row.storage_id) } : {}),
     createdAt: String(row.created_at),
     updatedAt: String(row.updated_at),
     trashedAt: row.trashed_at != null ? String(row.trashed_at) : null,
@@ -500,8 +655,8 @@ export async function insertFileRecord(sql: SqlDatabase, item: StoredFileItem): 
       `INSERT OR REPLACE INTO files (
         id, owner_id, name, original_name, storage_path, mime_type, extension, category,
         size, folder_id, starred, trashed, tags_json, description, checksum,
-        width, height, thumb_key, captured_at, offline_pinned, created_at, updated_at, trashed_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        width, height, thumb_key, captured_at, offline_pinned, storage_id, created_at, updated_at, trashed_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
     .bind(
       item.id,
@@ -524,6 +679,7 @@ export async function insertFileRecord(sql: SqlDatabase, item: StoredFileItem): 
       item.thumbKey ?? null,
       item.capturedAt ?? null,
       item.offlinePinned ? 1 : 0,
+      item.storageId ?? null,
       item.createdAt,
       item.updatedAt,
       item.trashedAt ?? null
@@ -565,6 +721,19 @@ export async function updateFileRecord(sql: SqlDatabase, file: StoredFileItem): 
       file.id
     )
     .run();
+}
+
+export async function updateFileIndexedText(
+  sql: SqlDatabase,
+  fileId: string,
+  indexedText: string
+): Promise<boolean> {
+  const cleaned = indexedText.replace(/\s+/g, ' ').trim().slice(0, 20_000);
+  const res = await sql
+    .prepare(`UPDATE files SET indexed_text = ?, updated_at = ? WHERE id = ?`)
+    .bind(cleaned || null, new Date().toISOString(), fileId)
+    .run();
+  return Number(res.meta?.changes || 0) > 0;
 }
 
 export async function deleteFileRecord(sql: SqlDatabase, fileId: string): Promise<void> {
@@ -1111,6 +1280,767 @@ export async function importVaultJsonToSql(
   };
 }
 
+// ============================================================
+// Vault Meta Helpers & Additive B2 -> D1 Migration (INSERT OR IGNORE)
+// ============================================================
+
+export async function getVaultMetaValue(sql: SqlDatabase, key: string): Promise<string | null> {
+  const row = await sql.prepare(`SELECT value FROM vault_meta WHERE key = ?`).bind(key).first();
+  return row && typeof row.value === 'string' ? row.value : null;
+}
+
+export async function setVaultMetaValue(sql: SqlDatabase, key: string, value: string): Promise<void> {
+  await sql
+    .prepare(
+      `INSERT INTO vault_meta (key, value, updated_at) VALUES (?, ?, ?)
+       ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
+    )
+    .bind(key, value, new Date().toISOString())
+    .run();
+}
+
+/**
+ * Strictly additive import of legacy `_meghjhanpi/vault-db.json` into D1/SQLite.
+ * Uses INSERT OR IGNORE so existing records are NEVER overwritten or deleted.
+ * Marks `b2_migration_done` in `vault_meta` so it runs cleanly once.
+ */
+export async function importVaultJsonAdditive(
+  sql: SqlDatabase,
+  rawJson: Partial<VaultDb> | null | undefined,
+  quotaBytes = DEFAULT_QUOTA_BYTES
+): Promise<MigrationSummary> {
+  await ensureSchema(sql);
+  const beforeCounts = await getVaultEntityCounts(sql);
+  const db = normalizeVaultDb(rawJson, quotaBytes);
+  const nowIso = new Date().toISOString();
+  const stmts: SqlPreparedStatement[] = [];
+
+  if (db.pinHash) {
+    stmts.push(
+      sql
+        .prepare(`INSERT OR IGNORE INTO vault_meta (key, value, updated_at) VALUES (?, ?, ?)`)
+        .bind('pin_hash', db.pinHash, nowIso)
+    );
+  }
+
+  for (const nonce of db.revokedNonces || []) {
+    if (nonce) {
+      stmts.push(
+        sql.prepare(`INSERT OR IGNORE INTO revoked_nonces (nonce, revoked_at) VALUES (?, ?)`).bind(nonce, nowIso)
+      );
+    }
+  }
+
+  for (const f of db.folders) {
+    stmts.push(
+      sql
+        .prepare(
+          `INSERT OR IGNORE INTO folders (id, owner_id, name, description, color, icon, parent_id, starred, trashed, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        )
+        .bind(
+          f.id, f.ownerId || 'owner', f.name, f.description ?? null, f.color || 'indigo',
+          f.icon || 'folder', f.parentId || '', f.starred ? 1 : 0, f.trashed ? 1 : 0, f.createdAt, f.updatedAt
+        )
+    );
+  }
+
+  for (const item of db.files) {
+    stmts.push(
+      sql
+        .prepare(
+          `INSERT OR IGNORE INTO files (
+            id, owner_id, name, original_name, storage_path, mime_type, extension, category,
+            size, folder_id, starred, trashed, tags_json, description, checksum,
+            width, height, thumb_key, captured_at, offline_pinned, created_at, updated_at, trashed_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        )
+        .bind(
+          item.id, item.ownerId || 'owner', item.name, item.originalName || item.name,
+          item.storagePath, item.mimeType || 'application/octet-stream', item.extension || '',
+          item.category || 'other', Math.max(0, Number(item.size || 0)), item.folderId || '',
+          item.starred ? 1 : 0, item.trashed ? 1 : 0, JSON.stringify(Array.isArray(item.tags) ? item.tags : []),
+          item.description ?? null, item.checksum ?? null, item.width ?? null, item.height ?? null,
+          item.thumbKey ?? null, item.capturedAt ?? null, item.offlinePinned ? 1 : 0,
+          item.createdAt, item.updatedAt, item.trashedAt ?? null
+        )
+    );
+  }
+
+  for (const n of db.notes) {
+    stmts.push(
+      sql
+        .prepare(
+          `INSERT OR IGNORE INTO notes (id, owner_id, title, content, color, pinned, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+        )
+        .bind(n.id, n.ownerId || 'owner', n.title, n.content, n.color || 'indigo', n.pinned ? 1 : 0, n.createdAt, n.updatedAt)
+    );
+  }
+
+  for (const a of db.activities) {
+    stmts.push(
+      sql
+        .prepare(
+          `INSERT OR IGNORE INTO activities (id, owner_id, action, target_name, target_id, target_type, details, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+        )
+        .bind(a.id, a.ownerId || 'owner', a.action, a.targetName, a.targetId ?? null, a.targetType || 'file', a.details ?? null, a.createdAt)
+    );
+  }
+
+  for (const p of db.storagePools || []) {
+    stmts.push(
+      sql
+        .prepare(
+          `INSERT OR IGNORE INTO storage_pools (
+            id, owner_id, name, provider, quota_bytes, env_prefix, bucket_name,
+            endpoint_host, external_url, routing_rule, notes, enabled, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        )
+        .bind(
+          p.id, p.ownerId || 'owner', p.name, p.provider, p.quotaBytes, p.envPrefix ?? null,
+          p.bucketName ?? null, p.endpointHost ?? null, p.externalUrl ?? null, p.routingRule,
+          p.notes ?? null, p.enabled ? 1 : 0, p.createdAt, p.updatedAt
+        )
+    );
+  }
+
+  const prefs = db.preferences;
+  stmts.push(
+    sql
+      .prepare(
+        `INSERT OR IGNORE INTO preferences (
+          owner_id, theme, default_view, storage_quota_bytes, ai_search_consent,
+          auto_lock_minutes, owner_display_name, font_choice, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .bind(
+        'owner', prefs.theme, prefs.defaultView, prefs.storageQuotaBytes,
+        prefs.aiSearchConsent ? 1 : 0, prefs.autoLockMinutes, prefs.ownerDisplayName,
+        prefs.fontChoice || 'shishir', prefs.updatedAt
+      )
+  );
+
+  for (let i = 0; i < stmts.length; i += 80) {
+    await sql.batch(stmts.slice(i, i + 80));
+  }
+
+  await setVaultMetaValue(sql, 'b2_migration_done', nowIso);
+  const afterCounts = await getVaultEntityCounts(sql);
+
+  return {
+    folders: Math.max(0, afterCounts.folders - beforeCounts.folders),
+    files: Math.max(0, afterCounts.files - beforeCounts.files),
+    notes: Math.max(0, afterCounts.notes - beforeCounts.notes),
+    activities: 0,
+    devices: 0,
+    storagePools: Math.max(0, afterCounts.storagePools - beforeCounts.storagePools),
+    revokedNonces: 0,
+    hasPinHash: Boolean(db.pinHash),
+    hasLockout: false,
+  };
+}
+
+// ============================================================
+// Phase 1 Real Feature Repositories: Shares, Capsules, Constellations, Bookmarks
+// ============================================================
+
+function rowToFileShare(row: Record<string, unknown>): StoredFileShare {
+  return {
+    id: String(row.id),
+    token: String(row.token),
+    fileId: String(row.file_id),
+    title: String(row.title || ''),
+    messageBn: String(row.message_bn || ''),
+    accentHex: String(row.accent_hex || '#5FC9BC'),
+    createdAt: String(row.created_at),
+    expiresAt: String(row.expires_at),
+    revoked: Boolean(Number(row.revoked)),
+  };
+}
+
+export async function listFileShares(sql: SqlDatabase): Promise<StoredFileShare[]> {
+  const res = await sql.prepare(`SELECT * FROM file_shares ORDER BY created_at DESC LIMIT 200`).all();
+  return res.results.map(rowToFileShare);
+}
+
+export async function getFileShareByToken(sql: SqlDatabase, token: string): Promise<StoredFileShare | null> {
+  const row = await sql.prepare(`SELECT * FROM file_shares WHERE token = ?`).bind(token).first();
+  return row ? rowToFileShare(row) : null;
+}
+
+export async function insertFileShare(sql: SqlDatabase, share: StoredFileShare): Promise<void> {
+  await sql
+    .prepare(
+      `INSERT INTO file_shares (id, token, file_id, title, message_bn, accent_hex, created_at, expires_at, revoked)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    )
+    .bind(
+      share.id,
+      share.token,
+      share.fileId,
+      share.title,
+      share.messageBn,
+      share.accentHex,
+      share.createdAt,
+      share.expiresAt,
+      share.revoked ? 1 : 0
+    )
+    .run();
+}
+
+export async function revokeFileShare(sql: SqlDatabase, id: string): Promise<boolean> {
+  const res = await sql.prepare(`UPDATE file_shares SET revoked = 1 WHERE id = ?`).bind(id).run();
+  return Number(res.meta?.changes || 0) > 0;
+}
+
+function rowToTimeCapsule(row: Record<string, unknown>): StoredTimeCapsule {
+  return {
+    id: String(row.id),
+    title: String(row.title || ''),
+    letter: String(row.letter || ''),
+    fileIds: safeJsonArray(row.file_ids_json),
+    unlockDateIso: String(row.unlock_date_iso),
+    createdAt: String(row.created_at),
+    openedAt: row.opened_at != null ? String(row.opened_at) : null,
+  };
+}
+
+export async function listTimeCapsules(sql: SqlDatabase): Promise<StoredTimeCapsule[]> {
+  const res = await sql.prepare(`SELECT * FROM time_capsules ORDER BY created_at DESC LIMIT 200`).all();
+  return res.results.map(rowToTimeCapsule);
+}
+
+export async function getTimeCapsuleById(sql: SqlDatabase, id: string): Promise<StoredTimeCapsule | null> {
+  const row = await sql.prepare(`SELECT * FROM time_capsules WHERE id = ?`).bind(id).first();
+  return row ? rowToTimeCapsule(row) : null;
+}
+
+export async function insertTimeCapsule(sql: SqlDatabase, capsule: StoredTimeCapsule): Promise<void> {
+  await sql
+    .prepare(
+      `INSERT INTO time_capsules (id, title, letter, file_ids_json, unlock_date_iso, created_at, opened_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`
+    )
+    .bind(
+      capsule.id,
+      capsule.title,
+      capsule.letter,
+      JSON.stringify(capsule.fileIds),
+      capsule.unlockDateIso,
+      capsule.createdAt,
+      capsule.openedAt ?? null
+    )
+    .run();
+}
+
+export async function markTimeCapsuleOpened(sql: SqlDatabase, id: string, openedAtIso: string): Promise<void> {
+  await sql.prepare(`UPDATE time_capsules SET opened_at = ? WHERE id = ?`).bind(openedAtIso, id).run();
+}
+
+export async function deleteTimeCapsule(sql: SqlDatabase, id: string): Promise<boolean> {
+  const res = await sql.prepare(`DELETE FROM time_capsules WHERE id = ?`).bind(id).run();
+  return Number(res.meta?.changes || 0) > 0;
+}
+
+function rowToConstellationLine(row: Record<string, unknown>): StoredConstellationLine {
+  return {
+    id: String(row.id),
+    name: String(row.name || ''),
+    fromId: String(row.from_id),
+    toId: String(row.to_id),
+    fromLabel: String(row.from_label || ''),
+    toLabel: String(row.to_label || ''),
+    createdAt: String(row.created_at),
+  };
+}
+
+export async function listConstellationLines(sql: SqlDatabase): Promise<StoredConstellationLine[]> {
+  const res = await sql.prepare(`SELECT * FROM constellation_lines ORDER BY created_at DESC LIMIT 500`).all();
+  return res.results.map(rowToConstellationLine);
+}
+
+export async function insertConstellationLine(sql: SqlDatabase, line: StoredConstellationLine): Promise<void> {
+  await sql
+    .prepare(
+      `INSERT INTO constellation_lines (id, name, from_id, to_id, from_label, to_label, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`
+    )
+    .bind(line.id, line.name, line.fromId, line.toId, line.fromLabel, line.toLabel, line.createdAt)
+    .run();
+}
+
+export async function deleteConstellationLine(sql: SqlDatabase, id: string): Promise<boolean> {
+  const res = await sql.prepare(`DELETE FROM constellation_lines WHERE id = ?`).bind(id).run();
+  return Number(res.meta?.changes || 0) > 0;
+}
+
+export async function clearConstellationLines(sql: SqlDatabase): Promise<void> {
+  await sql.prepare(`DELETE FROM constellation_lines`).run();
+}
+
+function rowToPdfBookmark(row: Record<string, unknown>): StoredPdfBookmark {
+  return {
+    id: String(row.id),
+    fileId: String(row.file_id),
+    pageNumber: Number(row.page_number || 1),
+    noteBn: String(row.note_bn || ''),
+    createdAt: String(row.created_at),
+  };
+}
+
+export async function listPdfBookmarks(sql: SqlDatabase): Promise<StoredPdfBookmark[]> {
+  const res = await sql.prepare(`SELECT * FROM pdf_bookmarks ORDER BY file_id ASC, page_number ASC LIMIT 500`).all();
+  return res.results.map(rowToPdfBookmark);
+}
+
+export async function upsertPdfBookmark(sql: SqlDatabase, bm: StoredPdfBookmark): Promise<StoredPdfBookmark> {
+  await sql
+    .prepare(
+      `INSERT INTO pdf_bookmarks (id, file_id, page_number, note_bn, created_at)
+       VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(file_id, page_number) DO UPDATE SET note_bn = excluded.note_bn`
+    )
+    .bind(bm.id, bm.fileId, bm.pageNumber, bm.noteBn, bm.createdAt)
+    .run();
+  const row = await sql
+    .prepare(`SELECT * FROM pdf_bookmarks WHERE file_id = ? AND page_number = ?`)
+    .bind(bm.fileId, bm.pageNumber)
+    .first();
+  return row ? rowToPdfBookmark(row) : bm;
+}
+
+export async function deletePdfBookmark(sql: SqlDatabase, id: string): Promise<boolean> {
+  const res = await sql.prepare(`DELETE FROM pdf_bookmarks WHERE id = ?`).bind(id).run();
+  return Number(res.meta?.changes || 0) > 0;
+}
+
+// ============================================================
+// Phase 2 Storage Core: storage_accounts, upload_sessions, transfer_jobs
+// ============================================================
+
+function rowToStorageAccount(row: Record<string, unknown>): StoredStorageAccount {
+  return {
+    id: String(row.id),
+    name: String(row.name || ''),
+    provider: (String(row.provider || 'backblaze_b2') as StorageAccountProvider),
+    source: (String(row.source || 'user') as StorageAccountSource),
+    endpointHost: String(row.endpoint_host || ''),
+    region: String(row.region || 'us-east-1'),
+    bucket: String(row.bucket || ''),
+    pathPrefix: String(row.path_prefix || ''),
+    quotaBytes: Math.max(0, Number(row.quota_bytes || DEFAULT_QUOTA_BYTES)),
+    enabled: Boolean(Number(row.enabled ?? 1)),
+    status: (String(row.status || 'untested') as StorageAccountStatus),
+    lastError: row.last_error != null ? String(row.last_error) : null,
+    lastTestedAt: row.last_tested_at != null ? String(row.last_tested_at) : null,
+    usedBytesCache: row.used_bytes_cache != null ? Number(row.used_bytes_cache) : null,
+    credentialsEnc: row.credentials_enc != null ? String(row.credentials_enc) : null,
+    hasCredentials: Boolean(Number(row.has_credentials ?? 0)),
+    createdAt: String(row.created_at),
+    updatedAt: String(row.updated_at),
+  };
+}
+
+export async function listStorageAccounts(sql: SqlDatabase): Promise<StoredStorageAccount[]> {
+  const res = await sql
+    .prepare(
+      `SELECT * FROM storage_accounts ORDER BY CASE WHEN source = 'env_primary' THEN 0 ELSE 1 END, created_at ASC`
+    )
+    .all();
+  return res.results.map(rowToStorageAccount);
+}
+
+export async function getStorageAccountById(
+  sql: SqlDatabase,
+  id: string
+): Promise<StoredStorageAccount | null> {
+  const row = await sql.prepare(`SELECT * FROM storage_accounts WHERE id = ?`).bind(id).first();
+  return row ? rowToStorageAccount(row) : null;
+}
+
+export async function upsertStorageAccount(
+  sql: SqlDatabase,
+  account: StoredStorageAccount
+): Promise<void> {
+  await sql
+    .prepare(
+      `INSERT INTO storage_accounts (
+        id, name, provider, source, endpoint_host, region, bucket, path_prefix,
+        quota_bytes, enabled, status, last_error, last_tested_at, used_bytes_cache,
+        credentials_enc, has_credentials, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        name = excluded.name,
+        provider = excluded.provider,
+        endpoint_host = excluded.endpoint_host,
+        region = excluded.region,
+        bucket = excluded.bucket,
+        path_prefix = excluded.path_prefix,
+        quota_bytes = excluded.quota_bytes,
+        enabled = excluded.enabled,
+        status = excluded.status,
+        last_error = excluded.last_error,
+        last_tested_at = excluded.last_tested_at,
+        used_bytes_cache = excluded.used_bytes_cache,
+        credentials_enc = excluded.credentials_enc,
+        has_credentials = excluded.has_credentials,
+        updated_at = excluded.updated_at`
+    )
+    .bind(
+      account.id,
+      account.name,
+      account.provider,
+      account.source,
+      account.endpointHost,
+      account.region,
+      account.bucket,
+      account.pathPrefix || '',
+      Math.max(0, Math.round(account.quotaBytes)),
+      account.enabled ? 1 : 0,
+      account.status,
+      account.lastError ?? null,
+      account.lastTestedAt ?? null,
+      account.usedBytesCache ?? null,
+      account.credentialsEnc ?? null,
+      account.hasCredentials ? 1 : 0,
+      account.createdAt,
+      account.updatedAt
+    )
+    .run();
+}
+
+export async function updateStorageAccountHealth(
+  sql: SqlDatabase,
+  id: string,
+  patch: {
+    status: StorageAccountStatus;
+    lastError: string | null;
+    lastTestedAt: string;
+    usedBytesCache?: number | null;
+  }
+): Promise<void> {
+  await sql
+    .prepare(
+      `UPDATE storage_accounts
+       SET status = ?, last_error = ?, last_tested_at = ?,
+           used_bytes_cache = COALESCE(?, used_bytes_cache), updated_at = ?
+       WHERE id = ?`
+    )
+    .bind(
+      patch.status,
+      patch.lastError,
+      patch.lastTestedAt,
+      patch.usedBytesCache ?? null,
+      patch.lastTestedAt,
+      id
+    )
+    .run();
+}
+
+export async function deleteStorageAccount(sql: SqlDatabase, id: string): Promise<boolean> {
+  const res = await sql
+    .prepare(`DELETE FROM storage_accounts WHERE id = ? AND source != 'env_primary'`)
+    .bind(id)
+    .run();
+  return Number(res.meta?.changes || 0) > 0;
+}
+
+/**
+ * Unlinks files from a removed storage account WITHOUT deleting any stored files.
+ */
+export async function unlinkFilesFromStorageAccount(sql: SqlDatabase, storageId: string): Promise<number> {
+  const res = await sql
+    .prepare(`UPDATE files SET storage_id = NULL WHERE storage_id = ?`)
+    .bind(storageId)
+    .run();
+  return Number(res.meta?.changes || 0);
+}
+
+/**
+ * Returns live D1 file counts and byte totals grouped by storage_id.
+ */
+export async function getStorageAccountFileStats(
+  sql: SqlDatabase
+): Promise<Map<string, { fileCount: number; usedBytesByFiles: number }>> {
+  const res = await sql
+    .prepare(
+      `SELECT storage_id, COUNT(*) AS cnt, COALESCE(SUM(size), 0) AS total_bytes
+       FROM files
+       WHERE storage_id IS NOT NULL AND storage_id != ''
+       GROUP BY storage_id`
+    )
+    .all<{ storage_id: string; cnt: number; total_bytes: number }>();
+  const map = new Map<string, { fileCount: number; usedBytesByFiles: number }>();
+  for (const row of res.results) {
+    map.set(String(row.storage_id), {
+      fileCount: Number(row.cnt || 0),
+      usedBytesByFiles: Number(row.total_bytes || 0),
+    });
+  }
+  return map;
+}
+
+/**
+ * Registers the current environment B2 bucket as the primary account (metadata only —
+ * secrets stay in Cloudflare env vars) and assigns all existing files with no storage_id
+ * to it WITHOUT moving any file.
+ */
+export async function ensurePrimaryStorageAccount(
+  sql: SqlDatabase,
+  primary: { id: string; host: string; region: string; bucket: string; quotaBytes: number }
+): Promise<{ account: StoredStorageAccount; assignedFiles: number }> {
+  const now = new Date().toISOString();
+  const existing = await getStorageAccountById(sql, primary.id);
+  const account: StoredStorageAccount = existing
+    ? {
+        ...existing,
+        endpointHost: primary.host,
+        region: primary.region,
+        bucket: primary.bucket,
+        quotaBytes: existing.quotaBytes || primary.quotaBytes,
+        updatedAt: now,
+      }
+    : {
+        id: primary.id,
+        name: `প্রাথমিক Backblaze B2 (${primary.bucket})`,
+        provider: 'backblaze_b2',
+        source: 'env_primary',
+        endpointHost: primary.host,
+        region: primary.region,
+        bucket: primary.bucket,
+        pathPrefix: '',
+        quotaBytes: primary.quotaBytes,
+        enabled: true,
+        status: 'untested',
+        lastError: null,
+        lastTestedAt: null,
+        usedBytesCache: null,
+        credentialsEnc: null,
+        hasCredentials: false,
+        createdAt: now,
+        updatedAt: now,
+      };
+
+  await upsertStorageAccount(sql, account);
+  const assignRes = await sql
+    .prepare(`UPDATE files SET storage_id = ? WHERE storage_id IS NULL OR storage_id = ''`)
+    .bind(primary.id)
+    .run();
+
+  return { account, assignedFiles: Number(assignRes.meta?.changes || 0) };
+}
+
+function rowToUploadSession(row: Record<string, unknown>): StoredUploadSession {
+  return {
+    id: String(row.id),
+    storageId: String(row.storage_id),
+    storagePath: String(row.storage_path),
+    uploadId: String(row.upload_id),
+    fileName: String(row.file_name || ''),
+    mimeType: String(row.mime_type || 'application/octet-stream'),
+    totalSize: Number(row.total_size || 0),
+    partSize: Number(row.part_size || 16 * 1024 * 1024),
+    totalParts: Number(row.total_parts || 1),
+    partsJson: String(row.parts_json || '[]'),
+    folderId: String(row.folder_id || ''),
+    status: String(row.status || 'active') as StoredUploadSession['status'],
+    errorMessage: row.error_message != null ? String(row.error_message) : null,
+    createdAt: String(row.created_at),
+    updatedAt: String(row.updated_at),
+  };
+}
+
+export async function upsertUploadSession(sql: SqlDatabase, session: StoredUploadSession): Promise<void> {
+  await sql
+    .prepare(
+      `INSERT INTO upload_sessions (
+        id, storage_id, storage_path, upload_id, file_name, mime_type,
+        total_size, part_size, total_parts, parts_json, folder_id,
+        status, error_message, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        parts_json = excluded.parts_json,
+        status = excluded.status,
+        error_message = excluded.error_message,
+        updated_at = excluded.updated_at`
+    )
+    .bind(
+      session.id,
+      session.storageId,
+      session.storagePath,
+      session.uploadId,
+      session.fileName,
+      session.mimeType,
+      Math.max(0, Math.round(session.totalSize)),
+      Math.max(1, Math.round(session.partSize)),
+      Math.max(1, Math.round(session.totalParts)),
+      session.partsJson,
+      session.folderId || '',
+      session.status,
+      session.errorMessage ?? null,
+      session.createdAt,
+      session.updatedAt
+    )
+    .run();
+}
+
+export async function listUploadSessions(sql: SqlDatabase): Promise<StoredUploadSession[]> {
+  const res = await sql.prepare(`SELECT * FROM upload_sessions ORDER BY updated_at DESC LIMIT 100`).all();
+  return res.results.map(rowToUploadSession);
+}
+
+export async function updateUploadSessionStatusByUploadId(
+  sql: SqlDatabase,
+  uploadId: string,
+  status: StoredUploadSession['status'],
+  errorMessage: string | null = null
+): Promise<boolean> {
+  const res = await sql
+    .prepare(
+      `UPDATE upload_sessions SET status = ?, error_message = ?, updated_at = ? WHERE upload_id = ?`
+    )
+    .bind(status, errorMessage, new Date().toISOString(), uploadId)
+    .run();
+  return Number(res.meta?.changes || 0) > 0;
+}
+
+function rowToTransferJob(row: Record<string, unknown>): StoredTransferJob {
+  return {
+    id: String(row.id),
+    kind: String(row.kind || 'copy') as StoredTransferJob['kind'],
+    fileId: String(row.file_id),
+    sourceStorageId: String(row.source_storage_id),
+    targetStorageId: String(row.target_storage_id),
+    sourcePath: String(row.source_path),
+    targetPath: String(row.target_path),
+    targetUploadId: row.target_upload_id != null ? String(row.target_upload_id) : null,
+    totalSize: Number(row.total_size || 0),
+    partSize: Number(row.part_size || 16 * 1024 * 1024),
+    transferredBytes: Number(row.transferred_bytes || 0),
+    nextPartNumber: Number(row.next_part_number || 1),
+    partsJson: String(row.parts_json || '[]'),
+    status: String(row.status || 'pending') as StoredTransferJob['status'],
+    errorMessage: row.error_message != null ? String(row.error_message) : null,
+    createdAt: String(row.created_at),
+    updatedAt: String(row.updated_at),
+  };
+}
+
+export async function upsertTransferJob(sql: SqlDatabase, job: StoredTransferJob): Promise<void> {
+  await sql
+    .prepare(
+      `INSERT INTO transfer_jobs (
+        id, kind, file_id, source_storage_id, target_storage_id, source_path, target_path,
+        target_upload_id, total_size, part_size, transferred_bytes, next_part_number,
+        parts_json, status, error_message, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        target_upload_id = excluded.target_upload_id,
+        transferred_bytes = excluded.transferred_bytes,
+        next_part_number = excluded.next_part_number,
+        parts_json = excluded.parts_json,
+        status = excluded.status,
+        error_message = excluded.error_message,
+        updated_at = excluded.updated_at`
+    )
+    .bind(
+      job.id,
+      job.kind,
+      job.fileId,
+      job.sourceStorageId,
+      job.targetStorageId,
+      job.sourcePath,
+      job.targetPath,
+      job.targetUploadId ?? null,
+      Math.max(0, Math.round(job.totalSize)),
+      Math.max(1, Math.round(job.partSize)),
+      Math.max(0, Math.round(job.transferredBytes)),
+      Math.max(1, Math.round(job.nextPartNumber)),
+      job.partsJson,
+      job.status,
+      job.errorMessage ?? null,
+      job.createdAt,
+      job.updatedAt
+    )
+    .run();
+}
+
+export async function listTransferJobs(sql: SqlDatabase): Promise<StoredTransferJob[]> {
+  const res = await sql.prepare(`SELECT * FROM transfer_jobs ORDER BY updated_at DESC LIMIT 100`).all();
+  return res.results.map(rowToTransferJob);
+}
+
+export async function getTransferJobById(sql: SqlDatabase, jobId: string): Promise<StoredTransferJob | null> {
+  const row = await sql.prepare(`SELECT * FROM transfer_jobs WHERE id = ?`).bind(jobId).first();
+  return row ? rowToTransferJob(row) : null;
+}
+
+export async function listAllFileRecords(sql: SqlDatabase, storageId?: string): Promise<StoredFileItem[]> {
+  if (storageId && storageId.trim()) {
+    const res = await sql
+      .prepare(`SELECT * FROM files WHERE storage_id = ? ORDER BY created_at DESC`)
+      .bind(storageId.trim())
+      .all();
+    return res.results.map(rowToFile);
+  }
+  const res = await sql.prepare(`SELECT * FROM files ORDER BY created_at DESC`).all();
+  return res.results.map(rowToFile);
+}
+
+export async function findFileByStoragePath(
+  sql: SqlDatabase,
+  storageId: string,
+  storagePath: string
+): Promise<StoredFileItem | null> {
+  const row = await sql
+    .prepare(`SELECT * FROM files WHERE storage_id = ? AND storage_path = ? LIMIT 1`)
+    .bind(storageId, storagePath)
+    .first();
+  return row ? rowToFile(row) : null;
+}
+
+export async function updateFileStorageLocation(
+  sql: SqlDatabase,
+  fileId: string,
+  storageId: string,
+  storagePath: string
+): Promise<boolean> {
+  const res = await sql
+    .prepare(`UPDATE files SET storage_id = ?, storage_path = ?, updated_at = ? WHERE id = ?`)
+    .bind(storageId, storagePath, new Date().toISOString(), fileId)
+    .run();
+  return Number(res.meta?.changes || 0) > 0;
+}
+
+// ============================================================
+// Phase 6: Non-sensitive App Settings (routing & backup rules)
+// ============================================================
+
+export async function getAppSetting<T = unknown>(sql: SqlDatabase, key: string): Promise<T | null> {
+  const row = await sql
+    .prepare(`SELECT value_json FROM app_settings WHERE key = ?`)
+    .bind(key)
+    .first<{ value_json?: string }>();
+  if (!row || typeof row.value_json !== 'string') return null;
+  try {
+    return JSON.parse(row.value_json) as T;
+  } catch {
+    return null;
+  }
+}
+
+export async function setAppSetting(sql: SqlDatabase, key: string, value: unknown): Promise<void> {
+  await sql
+    .prepare(
+      `INSERT INTO app_settings (key, value_json, updated_at) VALUES (?, ?, ?)
+       ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at`
+    )
+    .bind(key, JSON.stringify(value), new Date().toISOString())
+    .run();
+}
+
 export async function exportSqlToVaultJson(
   sql: SqlDatabase,
   quotaBytes = DEFAULT_QUOTA_BYTES,
@@ -1287,3 +2217,89 @@ export function buildD1MigrationSql(rawJson: Partial<VaultDb> | null | undefined
 
   return lines.join('\n') + '\n';
 }
+
+// ============================================================
+// Phase 4: Encrypted App Secrets & Single-Use OAuth CSRF States
+// ============================================================
+
+export interface StoredOAuthState {
+  state: string;
+  nonceHash: string;
+  action: 'connect' | 'reconnect';
+  accountId: string | null;
+  label: string | null;
+  origin: string;
+  expiresAt: string;
+}
+
+export async function getAppSecret(sql: SqlDatabase, key: string): Promise<string | null> {
+  const row = await sql
+    .prepare(`SELECT value_enc FROM app_secrets WHERE key = ?`)
+    .bind(key)
+    .first<{ value_enc?: string }>();
+  return row && typeof row.value_enc === 'string' ? row.value_enc : null;
+}
+
+export async function setAppSecret(sql: SqlDatabase, key: string, valueEnc: string): Promise<void> {
+  await sql
+    .prepare(
+      `INSERT INTO app_secrets (key, value_enc, updated_at) VALUES (?, ?, ?)
+       ON CONFLICT(key) DO UPDATE SET value_enc = excluded.value_enc, updated_at = excluded.updated_at`
+    )
+    .bind(key, valueEnc, new Date().toISOString())
+    .run();
+}
+
+export async function insertOAuthState(sql: SqlDatabase, rec: StoredOAuthState): Promise<void> {
+  // Prune expired rows opportunistically so the table stays tiny on D1 free tier
+  await sql
+    .prepare(`DELETE FROM oauth_states WHERE expires_at <= ?`)
+    .bind(new Date().toISOString())
+    .run();
+  await sql
+    .prepare(
+      `INSERT INTO oauth_states (state, nonce_hash, action, account_id, label, origin, expires_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`
+    )
+    .bind(
+      rec.state,
+      rec.nonceHash,
+      rec.action,
+      rec.accountId ?? null,
+      rec.label ?? null,
+      rec.origin,
+      rec.expiresAt
+    )
+    .run();
+}
+
+/**
+ * Atomically reads and deletes a single-use OAuth CSRF state record.
+ * Returns null if missing, already consumed, or expired.
+ */
+export async function consumeOAuthState(
+  sql: SqlDatabase,
+  state: string
+): Promise<StoredOAuthState | null> {
+  if (!state || typeof state !== 'string') return null;
+  const row = await sql
+    .prepare(`SELECT * FROM oauth_states WHERE state = ?`)
+    .bind(state)
+    .first<Record<string, unknown>>();
+  if (!row) return null;
+  await sql.prepare(`DELETE FROM oauth_states WHERE state = ?`).bind(state).run();
+  const expiresAt = String(row.expires_at || '');
+  if (!expiresAt || expiresAt <= new Date().toISOString()) {
+    return null;
+  }
+  return {
+    state: String(row.state),
+    nonceHash: String(row.nonce_hash),
+    action: row.action === 'reconnect' ? 'reconnect' : 'connect',
+    accountId: row.account_id != null ? String(row.account_id) : null,
+    label: row.label != null ? String(row.label) : null,
+    origin: String(row.origin || ''),
+    expiresAt,
+  };
+}
+

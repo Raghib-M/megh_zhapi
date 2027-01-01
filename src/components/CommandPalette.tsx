@@ -51,6 +51,7 @@ const NAV_COMMANDS: Array<{ id: NavSection; label: string }> = [
   { id: 'activity', label: 'কাজের ইতিহাস' },
   { id: 'trash', label: 'ফেলে রাখা' },
   { id: 'storage', label: 'জায়গার হিসাব' },
+  { id: 'storage-pools', label: 'স্টোরেজ হাব' },
   { id: 'devices', label: 'আমার ডিভাইস' },
   { id: 'settings', label: 'সেটিংস' },
 ];

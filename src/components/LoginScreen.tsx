@@ -4,6 +4,9 @@ import {
   ArrowRight,
   CloudRain,
   Delete,
+  Eye,
+  EyeOff,
+  KeyRound,
   Lock,
   Moon,
   ShieldCheck,
@@ -17,7 +20,13 @@ import {
 } from './MeghjhanpiWordmark';
 import { JhanpiVessel } from './JhanpiVessel';
 import { getSkyPhase } from '../utils/skyTheme';
-import { toAsciiDigits, toBengaliDigits } from '../utils/phoneHelpers';
+import {
+  isValidPinOrPassphrase,
+  MAX_PIN_LENGTH,
+  MIN_PIN_LENGTH,
+  toAsciiDigits,
+  toBengaliDigits,
+} from '../utils/phoneHelpers';
 import type { ThemeMode } from '../types/cloud';
 
 interface LoginScreenProps {
@@ -48,6 +57,8 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
 }) => {
   const activeWordmark = wordmarkStyle || readStoredWordmarkStyle();
   const [pin, setPin] = useState('');
+  const [passphraseMode, setPassphraseMode] = useState(false);
+  const [showPassphrase, setShowPassphrase] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
   const [shakeKey, setShakeKey] = useState(0);
   const [unlocking, setUnlocking] = useState(false);
@@ -64,14 +75,19 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
 
   const attemptLogin = useCallback(
     async (pinValue: string) => {
-      if (pinValue.length !== PIN_LENGTH) {
-        triggerError('অনুগ্রহ করে ৪ সংখ্যার সিকিউরিটি পিন লিখুন।');
+      const cleaned = toAsciiDigits(pinValue).trim();
+      if (!isValidPinOrPassphrase(cleaned)) {
+        triggerError(
+          passphraseMode
+            ? `পিন বা পাসফ্রেজ ${toBengaliDigits(MIN_PIN_LENGTH)}–${toBengaliDigits(MAX_PIN_LENGTH)} অক্ষরের মধ্যে হতে হবে।`
+            : 'অনুগ্রহ করে ৪ সংখ্যার সিকিউরিটি পিন লিখুন।'
+        );
         return;
       }
 
       setLocalError(null);
       setHasErrorFlash(false);
-      const ok = await onSignIn(pinValue);
+      const ok = await onSignIn(cleaned);
       if (ok) {
         setUnlocking(true);
       } else {
@@ -79,7 +95,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
         triggerError();
       }
     },
-    [onSignIn, triggerError]
+    [onSignIn, passphraseMode, triggerError]
   );
 
   const handleDigit = useCallback(
@@ -105,8 +121,9 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
     [authError, hasErrorFlash, localError, onClearError, signingIn, unlocking]
   );
 
-  // Support physical keyboard, Backspace, Enter, and Paste
+  // Support physical keyboard, Backspace, Enter, and Paste in keypad mode
   useEffect(() => {
+    if (passphraseMode) return;
     const onKeyDown = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA') return;
@@ -144,7 +161,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('paste', onPaste);
     };
-  }, [attemptLogin, authError, handleDigit, localError, onClearError, pin]);
+  }, [attemptLogin, authError, handleDigit, localError, onClearError, passphraseMode, pin]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -153,7 +170,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
 
   const displayError = localError || authError;
   const lidOpen = unlocking || signingIn;
-  const lidProgress = lidOpen ? 1 : pin.length / PIN_LENGTH;
+  const lidProgress = lidOpen ? 1 : Math.min(1, pin.length / (passphraseMode ? 8 : PIN_LENGTH));
   const horizonGradient =
     theme === 'dark' ? skyPhase.darkHorizonGradient : skyPhase.lightHorizonGradient;
 
@@ -263,60 +280,147 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
           >
             <div className="flex items-center justify-between gap-2">
               <span className="text-sm font-medium text-[var(--mj-text)]">
-                ৪ সংখ্যার পিন দিন
+                {passphraseMode ? 'দীর্ঘ পিন / পাসফ্রেজ দিন' : '৪ সংখ্যার পিন দিন'}
               </span>
               <span className="text-xs tabular-nums text-[var(--mj-text-muted)]">
-                {toBengaliDigits(pin.length)}/{toBengaliDigits(PIN_LENGTH)}
+                {passphraseMode
+                  ? `${toBengaliDigits(pin.length)}/${toBengaliDigits(MAX_PIN_LENGTH)}`
+                  : `${toBengaliDigits(pin.length)}/${toBengaliDigits(PIN_LENGTH)}`}
               </span>
             </div>
 
-            {/* Raindrop PIN indicator dots */}
-            <div className="relative flex items-center justify-center gap-5 py-3 rounded-[10px] border border-[var(--mj-border)] bg-[var(--mj-panel)]/70">
-              <input
-                id="vault-pin"
-                name="pin"
-                type="password"
-                inputMode="numeric"
-                autoComplete="off"
-                maxLength={PIN_LENGTH}
-                value={pin}
-                onChange={(e) => {
-                  const digits = toAsciiDigits(e.target.value)
-                    .replace(/\D/g, '')
-                    .slice(0, PIN_LENGTH);
-                  setPin(digits);
-                  if (localError) setLocalError(null);
-                  if (authError) onClearError();
-                  if (hasErrorFlash) setHasErrorFlash(false);
-                }}
-                aria-label="৪ সংখ্যার সিকিউরিটি পিন"
-                className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
-              />
-              {Array.from({ length: PIN_LENGTH }).map((_, idx) => {
-                const filled = idx < pin.length;
-                const errorState = hasErrorFlash || Boolean(displayError && pin.length === 0);
-                return (
-                  <motion.span
-                    key={idx}
-                    aria-hidden="true"
-                    style={{ borderRadius: '0 50% 50% 50%' }}
-                    animate={
-                      filled
-                        ? { rotate: 45, scale: [0.7, 1.2, 1], y: [2, -1, 0] }
-                        : { rotate: 45, scale: 1, y: 0 }
-                    }
-                    transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-                    className={`w-3.5 h-3.5 border-2 transition-colors duration-150 ${
-                      errorState
-                        ? 'bg-[var(--mj-danger)]/20 border-[var(--mj-danger)]'
-                        : filled
-                          ? 'bg-[var(--mj-secondary)] border-[var(--mj-secondary)]'
-                          : 'bg-transparent border-[var(--mj-border)]'
-                    }`}
+            {passphraseMode ? (
+              <div className="relative flex items-center">
+                <input
+                  id="vault-pin"
+                  name="pin"
+                  type={showPassphrase ? 'text' : 'password'}
+                  autoComplete="current-password"
+                  maxLength={MAX_PIN_LENGTH}
+                  value={pin}
+                  autoFocus
+                  onChange={(e) => {
+                    setPin(e.target.value.slice(0, MAX_PIN_LENGTH));
+                    if (localError) setLocalError(null);
+                    if (authError) onClearError();
+                    if (hasErrorFlash) setHasErrorFlash(false);
+                  }}
+                  placeholder="৪–৬৪ অক্ষরের পিন বা পাসফ্রেজ"
+                  aria-label="দীর্ঘ সিকিউরিটি পিন বা পাসফ্রেজ"
+                  className="w-full min-h-[46px] rounded-[10px] border border-[var(--mj-border)] bg-[var(--mj-panel)]/70 pl-3.5 pr-11 text-sm text-[var(--mj-text)] outline-none focus:border-[var(--mj-secondary)]"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassphrase((v) => !v)}
+                  aria-label={showPassphrase ? 'পাসফ্রেজ লুকান' : 'পাসফ্রেজ দেখুন'}
+                  className="absolute right-2.5 p-1.5 text-[var(--mj-text-muted)] hover:text-[var(--mj-text)] cursor-pointer"
+                >
+                  {showPassphrase ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
+            ) : (
+              <>
+                {/* Raindrop PIN indicator dots */}
+                <div className="relative flex items-center justify-center gap-5 py-3 rounded-[10px] border border-[var(--mj-border)] bg-[var(--mj-panel)]/70">
+                  <input
+                    id="vault-pin"
+                    name="pin"
+                    type="password"
+                    inputMode="numeric"
+                    autoComplete="off"
+                    maxLength={PIN_LENGTH}
+                    value={pin}
+                    onChange={(e) => {
+                      const digits = toAsciiDigits(e.target.value)
+                        .replace(/\D/g, '')
+                        .slice(0, PIN_LENGTH);
+                      setPin(digits);
+                      if (localError) setLocalError(null);
+                      if (authError) onClearError();
+                      if (hasErrorFlash) setHasErrorFlash(false);
+                    }}
+                    aria-label="৪ সংখ্যার সিকিউরিটি পিন"
+                    className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
                   />
-                );
-              })}
-            </div>
+                  {Array.from({ length: PIN_LENGTH }).map((_, idx) => {
+                    const filled = idx < pin.length;
+                    const errorState = hasErrorFlash || Boolean(displayError && pin.length === 0);
+                    return (
+                      <motion.span
+                        key={idx}
+                        aria-hidden="true"
+                        style={{ borderRadius: '0 50% 50% 50%' }}
+                        animate={
+                          filled
+                            ? { rotate: 45, scale: [0.7, 1.2, 1], y: [2, -1, 0] }
+                            : { rotate: 45, scale: 1, y: 0 }
+                        }
+                        transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+                        className={`w-3.5 h-3.5 border-2 transition-colors duration-150 ${
+                          errorState
+                            ? 'bg-[var(--mj-danger)]/20 border-[var(--mj-danger)]'
+                            : filled
+                              ? 'bg-[var(--mj-secondary)] border-[var(--mj-secondary)]'
+                              : 'bg-transparent border-[var(--mj-border)]'
+                        }`}
+                      />
+                    );
+                  })}
+                </div>
+
+                {/* Compact tactile numeric keypad (fits single 390×844 screen cleanly) */}
+                <div className="grid grid-cols-3 gap-2" aria-label="পিন কিপ্যাড">
+                  {KEYPAD_KEYS.map((key) => {
+                    const isClear = key === 'C';
+                    const isDel = key === 'DEL';
+                    return (
+                      <motion.button
+                        key={key}
+                        type="button"
+                        whileTap={{ scale: 0.94 }}
+                        transition={{ duration: 0.12 }}
+                        onClick={() => handleDigit(key)}
+                        aria-label={
+                          isClear
+                            ? 'পিন মুছে ফেলুন'
+                            : isDel
+                              ? 'একটি সংখ্যা মুছুন'
+                              : `সংখ্যা ${toBengaliDigits(key)}`
+                        }
+                        className={`min-h-[44px] sm:min-h-[48px] rounded-[10px] border transition-colors duration-150 cursor-pointer flex items-center justify-center ${
+                          isClear || isDel
+                            ? 'text-xs font-medium border-[var(--mj-border)] bg-[var(--mj-panel)]/55 text-[var(--mj-text-muted)] hover:text-[var(--mj-text)] hover:border-[var(--mj-primary)]/40'
+                            : 'text-lg font-semibold border-[var(--mj-border)] bg-[var(--mj-panel)]/85 text-[var(--mj-text)] tabular-nums hover:border-[var(--mj-secondary)]/55 hover:bg-[var(--mj-elevated)]'
+                        }`}
+                      >
+                        {isDel ? (
+                          <Delete className="w-4 h-4" />
+                        ) : isClear ? (
+                          <span>মুছুন</span>
+                        ) : (
+                          <span>{toBengaliDigits(key)}</span>
+                        )}
+                      </motion.button>
+                    );
+                  })}
+                </div>
+              </>
+            )}
+
+            <button
+              type="button"
+              onClick={() => {
+                setPassphraseMode((v) => !v);
+                setPin('');
+                setShowPassphrase(false);
+                setLocalError(null);
+                if (authError) onClearError();
+              }}
+              className="w-full inline-flex items-center justify-center gap-1.5 text-xs text-[var(--mj-secondary)] hover:underline cursor-pointer py-0.5"
+            >
+              <KeyRound className="w-3.5 h-3.5 shrink-0" />
+              <span>{passphraseMode ? '৪ সংখ্যার কিপ্যাডে ফিরুন' : 'দীর্ঘ পিন / পাসফ্রেজ ব্যবহার করুন'}</span>
+            </button>
 
             {displayError && (
               <div
@@ -326,43 +430,6 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                 {displayError}
               </div>
             )}
-
-            {/* Compact tactile numeric keypad (fits single 390×844 screen cleanly) */}
-            <div className="grid grid-cols-3 gap-2" aria-label="পিন কিপ্যাড">
-              {KEYPAD_KEYS.map((key) => {
-                const isClear = key === 'C';
-                const isDel = key === 'DEL';
-                return (
-                  <motion.button
-                    key={key}
-                    type="button"
-                    whileTap={{ scale: 0.94 }}
-                    transition={{ duration: 0.12 }}
-                    onClick={() => handleDigit(key)}
-                    aria-label={
-                      isClear
-                        ? 'পিন মুছে ফেলুন'
-                        : isDel
-                          ? 'একটি সংখ্যা মুছুন'
-                          : `সংখ্যা ${toBengaliDigits(key)}`
-                    }
-                    className={`min-h-[44px] sm:min-h-[48px] rounded-[10px] border transition-colors duration-150 cursor-pointer flex items-center justify-center ${
-                      isClear || isDel
-                        ? 'text-xs font-medium border-[var(--mj-border)] bg-[var(--mj-panel)]/55 text-[var(--mj-text-muted)] hover:text-[var(--mj-text)] hover:border-[var(--mj-primary)]/40'
-                        : 'text-lg font-semibold border-[var(--mj-border)] bg-[var(--mj-panel)]/85 text-[var(--mj-text)] tabular-nums hover:border-[var(--mj-secondary)]/55 hover:bg-[var(--mj-elevated)]'
-                    }`}
-                  >
-                    {isDel ? (
-                      <Delete className="w-4 h-4" />
-                    ) : isClear ? (
-                      <span>মুছুন</span>
-                    ) : (
-                      <span>{toBengaliDigits(key)}</span>
-                    )}
-                  </motion.button>
-                );
-              })}
-            </div>
 
             <button
               type="submit"

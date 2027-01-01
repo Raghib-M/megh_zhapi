@@ -21,6 +21,8 @@ import {
 } from 'lucide-react';
 import type {
   EnvPoolStatus,
+  FileItem,
+  Folder,
   PoolRoutingRule,
   StoragePool,
   StoragePoolProvider,
@@ -33,6 +35,7 @@ import {
   fetchStoragePools,
   updateStoragePool,
   type PrimaryPoolInfo,
+  type StorageAccountItem,
 } from '../services/vaultApi';
 import {
   buildEnvSnippet,
@@ -47,6 +50,11 @@ import { formatBytesBn, formatNumberBn, formatPercentBn } from '../utils/formatB
 import { AnimatedCounter } from '../components/AnimatedCounter';
 import { AnimatedText } from '../components/AnimatedText';
 import { CloudTopologyMap } from '../components/CloudTopologyMap';
+import { StorageAccountsPanel } from '../components/StorageAccountsPanel';
+import { MegaExperimentalPanel } from '../components/MegaExperimentalPanel';
+import { StorageRoutingPanel } from '../components/StorageRoutingPanel';
+import { TransferJobsPanel } from '../components/TransferJobsPanel';
+import { StorageScanPanel } from '../components/StorageScanPanel';
 
 const CloudTopology3D = React.lazy(() =>
   import('../components/three/CloudTopology3D').then((m) => ({ default: m.CloudTopology3D }))
@@ -55,6 +63,9 @@ const CloudTopology3D = React.lazy(() =>
 interface StorageHubPageProps {
   token: string;
   stats: StorageStats;
+  files?: FileItem[];
+  folders?: Folder[];
+  onVaultChanged?: () => void;
   onNotify: (message: string, tone?: ToastNotice['tone']) => void;
   onError: (err: unknown, fallback: string) => void;
 }
@@ -92,10 +103,14 @@ function emptyForm(provider: StoragePoolProvider = 'backblaze_b2'): PoolFormStat
 export const StorageHubPage: React.FC<StorageHubPageProps> = ({
   token,
   stats,
+  files = [],
+  folders = [],
+  onVaultChanged,
   onNotify,
   onError,
 }) => {
   const [pools, setPools] = useState<StoragePool[]>([]);
+  const [connectedAccounts, setConnectedAccounts] = useState<StorageAccountItem[]>([]);
   const [envPools, setEnvPools] = useState<EnvPoolStatus[]>([]);
   const [primaryPool, setPrimaryPool] = useState<PrimaryPoolInfo | null>(null);
   const [loading, setLoading] = useState(true);
@@ -311,13 +326,41 @@ export const StorageHubPage: React.FC<StorageHubPageProps> = ({
         </div>
       </div>
 
-      {/* Security Honesty Notice */}
-      <div className="rounded-xl border border-[var(--mj-secondary)]/30 bg-[var(--mj-secondary)]/8 px-4 py-3 flex items-start gap-3 text-xs leading-relaxed">
-        <ShieldCheck className="w-4 h-4 text-[var(--mj-secondary)] shrink-0 mt-0.5" />
-        <p className="text-[var(--mj-text)]">
-          <strong className="font-semibold">নিরাপদ নকশা:</strong> এখানে কখনোই কোনো প্রাইভেট API Key বা পাসওয়ার্ড সংরক্ষণ করা হয় না। অতিরিক্ত Backblaze B2/R2 অ্যাকাউন্টের গোপন কী কেবল সার্ভার এনভায়রনমেন্ট ভ্যারিয়েবলে থাকে; আর Google Drive, MEGA বা Proton Drive-এর নিরাপদ ফোল্ডার লিংক ও কোটা এখানে গুছিয়ে রাখা হয়।
-        </p>
-      </div>
+      {/* Phase 2 Storage Core: Real Encrypted Accounts */}
+      <StorageAccountsPanel
+        token={token}
+        onNotify={onNotify}
+        onError={onError}
+        onAccountsChange={(list) => setConnectedAccounts(list)}
+      />
+
+      {/* Phase 6: Upload Routing & Backup Rules */}
+      <StorageRoutingPanel
+        token={token}
+        accounts={connectedAccounts}
+        folders={folders}
+        onNotify={onNotify}
+        onError={onError}
+      />
+
+      {/* Phase 6: Resumable Cross-Account Transfer Jobs */}
+      <TransferJobsPanel
+        token={token}
+        accounts={connectedAccounts}
+        files={files}
+        onNotify={onNotify}
+        onError={onError}
+        onVaultChanged={onVaultChanged}
+      />
+
+      {/* Phase 6: Storage Scanner & Orphan Recovery */}
+      <StorageScanPanel
+        token={token}
+        accounts={connectedAccounts}
+        onNotify={onNotify}
+        onError={onError}
+        onVaultChanged={onVaultChanged}
+      />
 
       {/* Combined Capacity Visualizer */}
       <section className="rounded-2xl border border-[var(--mj-border)] bg-[var(--mj-surface)]/95 p-5 sm:p-6 space-y-5">
@@ -521,6 +564,12 @@ export const StorageHubPage: React.FC<StorageHubPageProps> = ({
 
       {/* Connected / Planned Pools List */}
       <section className="space-y-3.5">
+        {/* Experimental browser-only MEGA free account panel + Proton Drive link-only notice */}
+        <MegaExperimentalPanel
+          onNotify={onNotify}
+          onSaveAsLinkPool={() => openAddModal('mega')}
+        />
+
         <div className="flex items-center justify-between gap-2">
           <h2 className="mj-font-display text-lg">আপনার যুক্ত করা স্টোরেজ পুল ({formatNumberBn(pools.length)})</h2>
           <span className="text-xs text-[var(--mj-text-muted)]">এখানে যোগ, সম্পাদনা, সক্রিয়/স্থগিত ও মুছতে পারবেন</span>

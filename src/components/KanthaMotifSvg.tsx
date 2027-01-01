@@ -4,8 +4,8 @@ import {
   type KanthaMonthRow,
   type KanthaMotifKind,
   type KanthaSampleFile,
-} from '../../utils/kanthaLayout';
-import { formatBytesBn, formatNumberBn } from '../../utils/formatBn';
+} from '../utils/kanthaLayout';
+import { formatBytesBn, formatNumberBn } from '../utils/formatBn';
 
 interface KanthaMotifSvgProps {
   motif: KanthaMotifKind;
@@ -44,7 +44,6 @@ export const KanthaMotifSvg: React.FC<KanthaMotifSvgProps> = ({
       className={className}
       aria-hidden="true"
     >
-      {/* Subtle outer kantha framing ring for large / densely woven files */}
       {densityTier === 3 && (
         <circle
           cx="32"
@@ -59,7 +58,6 @@ export const KanthaMotifSvg: React.FC<KanthaMotifSvgProps> = ({
 
       {motif === 'phul' && (
         <g transform="translate(32 32)">
-          {/* 8-petal Bengali shiuli/kantha rosette */}
           {[0, 45, 90, 135, 180, 225, 270, 315].map((deg) => (
             <path
               key={deg}
@@ -107,7 +105,6 @@ export const KanthaMotifSvg: React.FC<KanthaMotifSvgProps> = ({
 
       {motif === 'kolka' && (
         <g transform="translate(32 33)">
-          {/* Traditional paisley teardrop scroll */}
           <path
             d="M0 20 C -15 20, -20 4, -12 -9 C -6 -19, 7 -23, 13 -14 C 16 -9, 10 -6, 8 -10 C 4 -15, -3 -12, -5 -6 C -8 2, -2 9, 6 9 C 14 9, 16 1, 13 -5 C 19 3, 15 20, 0 20 Z"
             stroke={primary}
@@ -118,7 +115,6 @@ export const KanthaMotifSvg: React.FC<KanthaMotifSvgProps> = ({
             fill={densityTier >= 2 ? primary : 'none'}
             fillOpacity={densityTier === 3 ? 0.2 : 0.1}
           />
-          {/* Inner echo scroll */}
           <path
             d="M-1 14 C -9 14, -12 4, -7 -4 C -3 -10, 4 -11, 6 -6"
             stroke={secondary}
@@ -146,7 +142,6 @@ export const KanthaMotifSvg: React.FC<KanthaMotifSvgProps> = ({
 
       {motif === 'dheu' && (
         <g>
-          {/* Three flowing monsoon wave crests (audio rhythm) */}
           <path
             d="M8 22 Q 16 12, 24 22 T 40 22 T 56 22"
             stroke={secondary}
@@ -194,7 +189,6 @@ export const KanthaMotifSvg: React.FC<KanthaMotifSvgProps> = ({
 
       {motif === 'mach' && (
         <g transform="translate(32 32)">
-          {/* Folk Jamdani fish motif */}
           <path
             d="M-21 0 C -13 -11, 1 -13, 12 -4 L 22 -11 L 19 0 L 22 11 L 12 4 C 1 13, -13 11, -21 0 Z"
             stroke={primary}
@@ -204,11 +198,8 @@ export const KanthaMotifSvg: React.FC<KanthaMotifSvgProps> = ({
             fill={densityTier >= 2 ? primary : 'none'}
             fillOpacity={densityTier === 3 ? 0.22 : 0.11}
           />
-          {/* Eye */}
           <circle cx="-12" cy="-1.5" r="2.1" stroke={secondary} strokeWidth="1.1" fill={dayMode ? '#141B2D' : '#F6F1E7'} />
-          {/* Gill curve */}
           <path d="M-7 -6 Q -4 0, -7 6" stroke={secondary} strokeWidth="1.2" strokeLinecap="round" />
-          {/* Diamond folk scales */}
           {densityTier >= 2 && (
             <path
               d="M-2 -5 L 3 0 L -2 5 M 4 -5 L 9 0 L 4 5"
@@ -231,7 +222,6 @@ export const KanthaMotifSvg: React.FC<KanthaMotifSvgProps> = ({
 
       {motif === 'dhan' && (
         <g transform="translate(32 32)">
-          {/* Central paddy stalk curving gracefully */}
           <path
             d="M0 24 Q -2 4, 2 -20"
             stroke={primary}
@@ -271,10 +261,6 @@ export const KanthaMotifSvg: React.FC<KanthaMotifSvgProps> = ({
   );
 };
 
-/**
- * Serene procedural preview plate for the Museum Accession Detail Card
- * (zero external image URLs, never shows a broken image).
- */
 export const KanthaPlatePreview: React.FC<{
   file: KanthaSampleFile;
   motif: KanthaMotifKind;
@@ -297,7 +283,6 @@ export const KanthaPlatePreview: React.FC<{
         borderColor: dayMode ? 'rgba(141, 103, 32, 0.35)' : 'rgba(201, 164, 92, 0.35)',
       }}
     >
-      {/* Jamdani corner diamond lines */}
       <svg viewBox="0 0 240 180" className="absolute inset-0 w-full h-full opacity-25" aria-hidden="true">
         <path
           d="M12 12 H228 V168 H12 Z"
@@ -499,7 +484,6 @@ export function exportKanthaToPng(
   const muted = dayMode ? '#525B6F' : 'rgba(246,241,231,0.68)';
   const brass = dayMode ? '#8D6720' : '#C9A45C';
 
-  // Background wash
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, width, height);
   const grad = ctx.createRadialGradient(width * 0.5, height * 0.32, 40, width * 0.5, height * 0.32, width * 0.72);
@@ -508,7 +492,6 @@ export function exportKanthaToPng(
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, width, height);
 
-  // Subtle cotton weave crosshatch
   ctx.save();
   ctx.strokeStyle = dayMode ? 'rgba(20,27,45,0.04)' : 'rgba(246,241,231,0.035)';
   ctx.lineWidth = 1;
@@ -527,7 +510,6 @@ export function exportKanthaToPng(
   }
   ctx.restore();
 
-  // Double brass & kantha running-stitch border
   const pad = mode === 'poster' ? 48 : 42;
   ctx.save();
   ctx.strokeStyle = brass;
@@ -540,7 +522,6 @@ export function exportKanthaToPng(
   ctx.strokeRect(pad + 16, pad + 16, width - (pad + 16) * 2, height - (pad + 16) * 2);
   ctx.restore();
 
-  // Header
   ctx.fillStyle = brass;
   ctx.textAlign = 'center';
   ctx.font = `500 ${mode === 'poster' ? 20 : 18}px "Hind Siliguri", sans-serif`;
@@ -560,7 +541,6 @@ export function exportKanthaToPng(
     pad + (mode === 'poster' ? 192 : 154)
   );
 
-  // Quilt grid of monthly rows
   const gridTop = pad + (mode === 'poster' ? 245 : 190);
   const gridBottom = height - pad - (mode === 'poster' ? 120 : 92);
   const usableH = gridBottom - gridTop;
@@ -572,7 +552,6 @@ export function exportKanthaToPng(
 
   rows.forEach((row, ri) => {
     const cy = gridTop + ri * rowH + rowH * 0.5;
-    // Kantha row stitch divider
     if (ri > 0) {
       ctx.save();
       ctx.setLineDash([8, 9]);
@@ -606,7 +585,6 @@ export function exportKanthaToPng(
     });
   });
 
-  // Footer legend
   const legendY = height - pad - (mode === 'poster' ? 56 : 44);
   ctx.textAlign = 'center';
   ctx.fillStyle = muted;

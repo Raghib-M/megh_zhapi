@@ -12,15 +12,21 @@ import {
 } from '../utils/phase6Helpers';
 import {
   buildCollectionPairKey,
-  STAR_COLLECTIONS_STORAGE_KEY,
   type StarCollectionLine,
 } from '../utils/lotusAndStars';
+import {
+  clearVaultConstellationLines,
+  createConstellationLine,
+  deleteConstellationLine,
+  fetchConstellationLines,
+} from '../services/vaultApi';
 
 const FileGalaxy3D = React.lazy(() =>
   import('../components/three/FileGalaxy3D').then((m) => ({ default: m.FileGalaxy3D }))
 );
 
 interface ConstellationMapPageProps {
+  token: string;
   files: FileItem[];
   folders: Folder[];
   onOpenFolder: (folderId: string) => void;
@@ -56,6 +62,7 @@ const VIEW_W = 1000;
 const VIEW_H = 620;
 
 export const ConstellationMapPage: React.FC<ConstellationMapPageProps> = ({
+  token,
   files,
   folders,
   onOpenFolder,
@@ -71,24 +78,23 @@ export const ConstellationMapPage: React.FC<ConstellationMapPageProps> = ({
   const [viewMode, setViewMode] = useState<'2d' | '3d'>('2d');
   const [connectMode, setConnectMode] = useState(false);
   const [pendingStarId, setPendingStarId] = useState<string | null>(null);
-  const [collectionLines, setCollectionLines] = useState<StarCollectionLine[]>(() => {
-    if (typeof window === 'undefined') return [];
-    try {
-      const raw = window.localStorage.getItem(STAR_COLLECTIONS_STORAGE_KEY);
-      return raw ? (JSON.parse(raw) as StarCollectionLine[]) : [];
-    } catch {
-      return [];
-    }
-  });
+  const [collectionLines, setCollectionLines] = useState<StarCollectionLine[]>([]);
   const dragRef = useRef<{ startX: number; startY: number; origX: number; origY: number } | null>(null);
 
   useEffect(() => {
-    try {
-      window.localStorage.setItem(STAR_COLLECTIONS_STORAGE_KEY, JSON.stringify(collectionLines));
-    } catch {
-      // ignore storage quota failures
-    }
-  }, [collectionLines]);
+    if (!token) return;
+    let active = true;
+    fetchConstellationLines(token)
+      .then((lines) => {
+        if (active) setCollectionLines(lines);
+      })
+      .catch(() => {
+        // non-fatal load failure
+      });
+    return () => {
+      active = false;
+    };
+  }, [token]);
 
   const activeFolders = useMemo(() => {
     const base = folders.filter((f) => !f.trashed);
@@ -570,21 +576,24 @@ export const ConstellationMapPage: React.FC<ConstellationMapPageProps> = ({
                         const firstNode = nodes.find((n) => n.id === pendingStarId);
                         if (firstNode) {
                           const pairKey = buildCollectionPairKey(firstNode.id, node.id);
-                          setCollectionLines((prev) => {
-                            if (prev.some((l) => l.id === pairKey)) return prev;
-                            return [
-                              ...prev,
-                              {
-                                id: pairKey,
-                                name: `${firstNode.label.slice(0, 12)} — ${node.label.slice(0, 12)}`,
-                                fromId: firstNode.id,
-                                toId: node.id,
-                                fromLabel: firstNode.label,
-                                toLabel: node.label,
-                                createdAt: new Date().toISOString(),
-                              },
-                            ];
-                          });
+                          const name = `${firstNode.label.slice(0, 12)} — ${node.label.slice(0, 12)}`;
+                          if (!collectionLines.some((l) => l.id === pairKey)) {
+                            void createConstellationLine(token, {
+                              fromId: firstNode.id,
+                              toId: node.id,
+                              fromLabel: firstNode.label,
+                              toLabel: node.label,
+                              name,
+                            })
+                              .then((saved) => {
+                                setCollectionLines((prev) =>
+                                  prev.some((l) => l.id === saved.id) ? prev : [saved, ...prev]
+                                );
+                              })
+                              .catch(() => {
+                                // ignore transient save failure
+                              });
+                          }
                         }
                       }
                       setPendingStarId(null);
@@ -700,7 +709,11 @@ export const ConstellationMapPage: React.FC<ConstellationMapPageProps> = ({
             </h2>
             <button
               type="button"
-              onClick={() => setCollectionLines([])}
+              onClick={() => {
+                void clearVaultConstellationLines(token)
+                  .then(() => setCollectionLines([]))
+                  .catch(() => undefined);
+              }}
               className="text-[11px] text-[var(--mj-text-muted)] hover:text-[#F0803C] cursor-pointer transition-colors"
             >
               সব মুছুন
@@ -714,7 +727,13 @@ export const ConstellationMapPage: React.FC<ConstellationMapPageProps> = ({
                 </span>
                 <button
                   type="button"
-                  onClick={() => setCollectionLines((prev) => prev.filter((item) => item.id !== line.id))}
+                  onClick={() => {
+                    void deleteConstellationLine(token, line.id)
+                      .then(() =>
+                        setCollectionLines((prev) => prev.filter((item) => item.id !== line.id))
+                      )
+                      .catch(() => undefined);
+                  }}
                   className="text-[var(--mj-text-muted)] hover:text-[#F0803C] cursor-pointer shrink-0"
                   aria-label={`${line.name} সংগ্রহ মুছুন`}
                 >

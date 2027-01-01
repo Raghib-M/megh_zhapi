@@ -85,16 +85,16 @@ export const STORAGE_PROVIDERS: ProviderMeta[] = [
   },
   {
     id: 'proton_drive',
-    label: 'Proton Drive',
+    label: 'Proton Drive (শুধু লিংক)',
     shortLabel: 'Proton Drive',
     freeQuotaGb: 5,
     cardFree: true,
     s3Compatible: false,
     color: '#A78BFA',
-    description: 'কার্ড ছাড়াই ৫ জিবি এন্ড-টু-এন্ড এনক্রিপ্টেড প্রাইভেট স্টোরেজ — সংবেদনশীল কাগজপত্রের জন্য আদর্শ।',
+    description: 'কোনো পাবলিক ওয়েব API না থাকায় এটি শুধুমাত্র সেভড লিংক হিসেবে থাকে। কার্ড ছাড়াই ৫ জিবি এনক্রিপ্টেড ফোল্ডার লিংক এখানে সাজিয়ে রাখুন।',
     setupSteps: [
       'drive.proton.me-এ ফ্রি অ্যাকাউন্ট খুলে ফোল্ডার সাজিয়ে নিন।',
-      'এখানে পুল হিসেবে লিংক ও কোটা লিখে রাখুন।',
+      'এখানে শুধু লিংক ও কোটা সংরক্ষণ করুন (সরাসরি API সংযোগ নেই)।',
     ],
   },
   {

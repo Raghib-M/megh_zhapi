@@ -35,10 +35,18 @@ export function isValidPhoneInput(input: string): boolean {
   return digits.length >= 6 && digits.length <= 15;
 }
 
+export const MIN_PIN_LENGTH = 4;
+export const MAX_PIN_LENGTH = 64;
+
 export function isValidPinFormat(pin: string, length = 4): boolean {
   const clean = toAsciiDigits(pin).trim();
   const re = new RegExp(`^\\d{${length}}$`);
   return re.test(clean);
+}
+
+export function isValidPinOrPassphrase(value: string): boolean {
+  const clean = toAsciiDigits(value).trim();
+  return clean.length >= MIN_PIN_LENGTH && clean.length <= MAX_PIN_LENGTH;
 }
 
 export function maskPhoneDisplay(phone: string): string {
